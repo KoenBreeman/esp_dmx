@@ -1,3 +1,16 @@
+# ESP-DMX – ESPHome Fork
+
+This repository is a fork of [ESP-DMX](https://github.com/someweisguy/esp_dmx), originally created by [@someweisguy](https://github.com/someweisguy).
+
+Many thanks to someweisguy for the original work and contribution to the ESP community.
+
+As the original project is no longer actively maintained, this fork is maintained to provide continued development and compatibility with [ESPHome](https://esphome.io/).
+
+This fork includes modifications and updates specifically for ESPHome integration and may differ from the original project.
+
+All credit for the original implementation goes to the original author.
+
+
 # esp_dmx
 
 This library allows for transmitting and receiving ANSI-ESTA E1.11 DMX-512A and ANSI-ESTA E1.20 RDM using an Espressif ESP32. It provides control and analysis of the packet configuration and allows the user to read or write synchronously or asynchronously from the DMX bus using whichever hardware UART port that is desired. This library also includes tools for data error-checking to safely process DMX and RDM commands as well as DMX packet metadata extraction to assist with troubleshooting errors.
