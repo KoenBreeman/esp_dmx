@@ -51,9 +51,20 @@ bool rdm_send_response(dmx_port_t dmx_num) {
 
   // Get parameter definition
   size_t packet_size;  // Size of the response packet
-  const rdm_parameter_definition_t *def =
-      rdm_definition_get(dmx_num, header.sub_device, header.pid);
-  if (def == NULL) {
+  const rdm_parameter_definition_t *def = NULL;
+  if (header.sub_device < RDM_SUB_DEVICE_MAX) {
+    def = rdm_definition_get(dmx_num, header.sub_device, header.pid);
+  }
+  if (header.sub_device >= RDM_SUB_DEVICE_MAX) {
+    // Parameters cannot be looked up on RDM_SUB_DEVICE_ALL or on an invalid
+    // sub-device, and this device has no sub-devices
+    if (header.cc == RDM_CC_DISC_COMMAND) {
+      packet_size = 0;  // Cannot send NACK to RDM_CC_DISC_COMMAND
+    } else {
+      packet_size = rdm_write_nack_reason(dmx_num, &header,
+                                          RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+    }
+  } else if (def == NULL) {
     // Unknown PID
     packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_UNKNOWN_PID);
   } else if ((header.sub_device >= RDM_SUB_DEVICE_MAX &&
@@ -130,8 +141,10 @@ bool rdm_send_response(dmx_port_t dmx_num) {
   }
 
   // Call the after-response callback
-  const dmx_parameter_t *parameter =
-      dmx_parameter_get_entry(dmx_num, header.sub_device, header.pid);
+  const dmx_parameter_t *parameter = NULL;
+  if (header.sub_device < RDM_SUB_DEVICE_MAX) {
+    parameter = dmx_parameter_get_entry(dmx_num, header.sub_device, header.pid);
+  }
   if (parameter != NULL && parameter->callback != NULL) {
     rdm_header_t response_header;
     if (!rdm_read_header(dmx_num, &response_header)) {
