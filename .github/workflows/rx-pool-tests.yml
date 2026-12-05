@@ -1,0 +1,31 @@
+
+name: RX Pool Tests
+
+on:
+  push:
+    branches:
+      - feature/lossless-rx-frames
+  pull_request:
+    branches:
+      - feature/lossless-rx-frames
+  workflow_dispatch:
+
+jobs:
+  rx-pool-tests:
+    name: Build and test RX pool
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install GCC
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc
+
+      - name: Check patch formatting
+        run: git diff --check
+
+      - name: Run RX pool tests
+        run: sh tests/run_rx_pool_tests.sh
