@@ -1,0 +1,106 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Three fixed RX frame buffers per port. These primitives are intentionally
+ * isolated from the UART ISR until BREAK/FIFO attribution is validated. The
+ * caller must protect each operation with the owning port's portMUX (and use
+ * ISR critical-section macros when integrating with an ISR). */
+enum {
+  DMX_RX_POOL_BUFFER_COUNT = 3,
+  DMX_RX_POOL_BUFFER_SIZE = 513,
+  DMX_RX_POOL_INVALID_INDEX = 0xff,
+};
+
+typedef enum {
+  DMX_RX_BUFFER_FREE = 0,
+  DMX_RX_BUFFER_ACTIVE,
+  DMX_RX_BUFFER_READY,
+  DMX_RX_BUFFER_LEASED,
+} dmx_rx_buffer_state_t;
+
+typedef enum {
+  DMX_RX_FRAME_KIND_NONE = 0,
+  DMX_RX_FRAME_KIND_DMX,
+  DMX_RX_FRAME_KIND_RDM,
+} dmx_rx_frame_kind_t;
+
+typedef struct {
+  size_t size; /* Captured bytes, including the start code. */
+  uint8_t start_code;
+  int32_t error; /* Integer representation of a dmx_err_t value. */
+  uint32_t sequence;
+  uint32_t dropped_before;
+} dmx_rx_frame_metadata_t;
+
+typedef struct {
+  uint8_t data[DMX_RX_POOL_BUFFER_SIZE];
+  dmx_rx_buffer_state_t state;
+  dmx_rx_frame_kind_t kind;
+  uint64_t generation;
+  dmx_rx_frame_metadata_t metadata;
+} dmx_rx_buffer_t;
+
+typedef struct {
+  uint8_t indices[DMX_RX_POOL_BUFFER_COUNT];
+  uint8_t head;
+  uint8_t tail;
+  uint8_t count;
+} dmx_rx_ready_ring_t;
+
+typedef struct dmx_rx_pool_t {
+  dmx_rx_buffer_t buffers[DMX_RX_POOL_BUFFER_COUNT];
+  dmx_rx_ready_ring_t dmx_ready;
+  dmx_rx_ready_ring_t rdm_ready;
+  uint64_t epoch;
+  uint64_t next_generation;
+  uint32_t next_sequence;
+  uint32_t dropped_total;
+  uint32_t dropped_dmx;
+  uint32_t dropped_rdm;
+} dmx_rx_pool_t;
+
+typedef struct {
+  const dmx_rx_pool_t *owner;
+  const uint8_t *data;
+  dmx_rx_frame_metadata_t metadata;
+  uint64_t epoch;
+  uint64_t generation;
+  uint8_t index;
+  dmx_rx_frame_kind_t kind;
+  bool valid;
+} dmx_rx_lease_t;
+
+/* init requires a nonzero epoch unique for this pool's lifetime. Driver setup
+ * supplies a monotonically increasing epoch; host tests use explicit epochs. */
+void dmx_rx_pool_init(dmx_rx_pool_t *pool, uint64_t epoch);
+
+/* RDM prefers reserved buffer 0, then falls back to general buffers 1 and 2.
+ * Ordinary DMX can reserve only buffers 1 and 2. Exhaustion increments drops. */
+uint8_t dmx_rx_pool_reserve(dmx_rx_pool_t *pool,
+                            dmx_rx_frame_kind_t kind);
+
+/* Publish an active buffer into its type-specific ready ring. */
+bool dmx_rx_pool_publish(dmx_rx_pool_t *pool, uint8_t index,
+                         const dmx_rx_frame_metadata_t *metadata);
+
+/* Abort/discard an active buffer and update the drop counters. */
+bool dmx_rx_pool_abort_active(dmx_rx_pool_t *pool, uint8_t index);
+
+/* Pop the requested ring and atomically transition READY -> LEASED. */
+bool dmx_rx_pool_acquire(dmx_rx_pool_t *pool, dmx_rx_frame_kind_t kind,
+                         dmx_rx_lease_t *lease);
+
+/* Validate owner, epoch, index, state, generation, kind and payload pointer;
+ * on success transition LEASED -> FREE and invalidate this lease value. */
+bool dmx_rx_pool_release(dmx_rx_pool_t *pool, dmx_rx_lease_t *lease);
+
+#ifdef __cplusplus
+}
+#endif
