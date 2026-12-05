@@ -49,53 +49,59 @@ bool rdm_send_response(dmx_port_t dmx_num) {
   // Update PID of the last request to target this device
   driver->dmx.last_request_pid = header.pid;
 
-  // Get parameter definition
+  // Validate request fields before looking up any parameter. ALL is a valid RDM
+  // address, but cannot be used as a parameter-table index.
   size_t packet_size;  // Size of the response packet
-  const rdm_parameter_definition_t *def =
-      rdm_definition_get(dmx_num, header.sub_device, header.pid);
-  if (def == NULL) {
-    // Unknown PID
-    packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_UNKNOWN_PID);
-  } else if ((header.sub_device >= RDM_SUB_DEVICE_MAX &&
-              header.sub_device != RDM_SUB_DEVICE_ALL) ||
-             header.pdl >= RDM_PD_SIZE_MAX) {
-    // Header format is invalid
+  if ((header.sub_device >= RDM_SUB_DEVICE_MAX &&
+       header.sub_device != RDM_SUB_DEVICE_ALL) ||
+      header.pdl >= RDM_PD_SIZE_MAX) {
     packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_FORMAT_ERROR);
   } else {
-    // Request is valid, handle the response
-
-    // Validate the header against definition information
-    const rdm_pid_cc_t pid_cc = def->pid_cc;
-    if (pid_cc == RDM_CC_DISC && header.cc != RDM_CC_DISC_COMMAND) {
-      packet_size = 0;  // Cannot send NACK to RDM_CC_DISC_COMMAND
-    } else if ((pid_cc == RDM_CC_GET_SET && header.cc == RDM_CC_DISC_COMMAND) ||
-               (pid_cc == RDM_CC_GET && header.cc != RDM_CC_GET_COMMAND) ||
-               (pid_cc == RDM_CC_SET && header.cc != RDM_CC_SET_COMMAND)) {
-      // Unsupported command class
-      packet_size = rdm_write_nack_reason(dmx_num, &header,
-                                          RDM_NR_UNSUPPORTED_COMMAND_CLASS);
+    // ALL requests use the ROOT definition for PID metadata. Keep header intact
+    // so the response handler sees the original ALL sub-device address.
+    const rdm_sub_device_t definition_sub_device =
+        header.sub_device == RDM_SUB_DEVICE_ALL ? RDM_SUB_DEVICE_ROOT
+                                               : header.sub_device;
+    const rdm_parameter_definition_t *def =
+        rdm_definition_get(dmx_num, definition_sub_device, header.pid);
+    if (def == NULL) {
+      // Unknown PID
+      packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_UNKNOWN_PID);
     } else {
-      // Call the response handler for the parameter
-      if (header.cc == RDM_CC_SET_COMMAND) {
-        packet_size = def->set.handler(dmx_num, def, &header);
+      // Validate the header against definition information
+      const rdm_pid_cc_t pid_cc = def->pid_cc;
+      if (pid_cc == RDM_CC_DISC && header.cc != RDM_CC_DISC_COMMAND) {
+        packet_size = 0;  // Cannot send NACK to RDM_CC_DISC_COMMAND
+      } else if ((pid_cc == RDM_CC_GET_SET &&
+                  header.cc == RDM_CC_DISC_COMMAND) ||
+                 (pid_cc == RDM_CC_GET && header.cc != RDM_CC_GET_COMMAND) ||
+                 (pid_cc == RDM_CC_SET && header.cc != RDM_CC_SET_COMMAND)) {
+        // Unsupported command class
+        packet_size = rdm_write_nack_reason(
+            dmx_num, &header, RDM_NR_UNSUPPORTED_COMMAND_CLASS);
       } else {
-        // RDM_CC_DISC_COMMAND uses get.handler()
-        packet_size = def->get.handler(dmx_num, def, &header);
-      }
+        // Call the response handler for the parameter
+        if (header.cc == RDM_CC_SET_COMMAND) {
+          packet_size = def->set.handler(dmx_num, def, &header);
+        } else {
+          // RDM_CC_DISC_COMMAND uses get.handler()
+          packet_size = def->get.handler(dmx_num, def, &header);
+        }
 
-      // Validate the response
-      if (header.pid == RDM_PID_DISC_UNIQUE_BRANCH &&
-          ((packet_size > 0 && packet_size < 17) || packet_size > 24)) {
-        // Invalid RDM_CC_DISC_COMMAND_RESPONSE packet size
-        packet_size = 0;  // Silence invalid discovery responses
-        rdm_set_boot_loader(dmx_num);
-      } else if (packet_size > 255 ||
-                 (packet_size == 0 &&
-                  !rdm_uid_is_broadcast(&header.dest_uid))) {
-        // Response size is too large or zero after a non-broadcast request
-        packet_size =
-            rdm_write_nack_reason(dmx_num, &header, RDM_NR_HARDWARE_FAULT);
-        rdm_set_boot_loader(dmx_num);
+        // Validate the response
+        if (header.pid == RDM_PID_DISC_UNIQUE_BRANCH &&
+            ((packet_size > 0 && packet_size < 17) || packet_size > 24)) {
+          // Invalid RDM_CC_DISC_COMMAND_RESPONSE packet size
+          packet_size = 0;  // Silence invalid discovery responses
+          rdm_set_boot_loader(dmx_num);
+        } else if (packet_size > 255 ||
+                   (packet_size == 0 &&
+                    !rdm_uid_is_broadcast(&header.dest_uid))) {
+          // Response size is too large or zero after a non-broadcast request
+          packet_size =
+              rdm_write_nack_reason(dmx_num, &header, RDM_NR_HARDWARE_FAULT);
+          rdm_set_boot_loader(dmx_num);
+        }
       }
     }
   }
@@ -129,17 +135,23 @@ bool rdm_send_response(dmx_port_t dmx_num) {
     }
   }
 
-  // Call the after-response callback
-  const dmx_parameter_t *parameter =
-      dmx_parameter_get_entry(dmx_num, header.sub_device, header.pid);
-  if (parameter != NULL && parameter->callback != NULL) {
-    rdm_header_t response_header;
-    if (!rdm_read_header(dmx_num, &response_header)) {
-      // Set the response header to NULL if an RDM header can't be read
-      memset(&response_header, 0, sizeof(response_header));
+  // ALL SET handlers may update multiple devices, so there is no single device
+  // context for an after-response callback. Skip callbacks for ALL requests.
+  // The range check also ensures invalid addresses never reach the parameter API.
+  if (header.sub_device < RDM_SUB_DEVICE_MAX) {
+    const dmx_parameter_t *parameter =
+        dmx_parameter_get_entry(dmx_num, header.sub_device, header.pid);
+    if (parameter != NULL && parameter->callback != NULL) {
+      rdm_header_t response_header;
+      if (!rdm_read_header(dmx_num, &response_header)) {
+        // Set the response header to NULL if an RDM header can't be read
+        memset(&response_header, 0, sizeof(response_header));
+      }
+      parameter->callback(dmx_num, &header, &response_header,
+                          parameter->context);
     }
-    parameter->callback(dmx_num, &header, &response_header, parameter->context);
   }
 
+  xSemaphoreGiveRecursive(driver->mux);
   return (packet_size > 0);
 }
