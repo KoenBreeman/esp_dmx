@@ -137,8 +137,9 @@ bool rdm_send_response(dmx_port_t dmx_num) {
 
   // ALL SET handlers may update multiple devices, so there is no single device
   // context for an after-response callback. Skip callbacks for ALL requests.
-  // The range check also ensures invalid addresses never reach the parameter API.
-  if (header.sub_device < RDM_SUB_DEVICE_MAX) {
+  // Check both validated request fields before using the parameter API.
+  if (header.sub_device < RDM_SUB_DEVICE_MAX &&
+      header.pdl < RDM_PD_SIZE_MAX) {
     const dmx_parameter_t *parameter =
         dmx_parameter_get_entry(dmx_num, header.sub_device, header.pid);
     if (parameter != NULL && parameter->callback != NULL) {
