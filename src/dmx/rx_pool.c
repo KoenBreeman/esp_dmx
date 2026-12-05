@@ -1,0 +1,148 @@
+#include "dmx/rx_pool.h"
+
+#include <string.h>
+
+static bool kind_is_valid(dmx_rx_frame_kind_t kind) {
+  return kind == DMX_RX_FRAME_KIND_DMX || kind == DMX_RX_FRAME_KIND_RDM;
+}
+
+static void free_buffer(dmx_rx_buffer_t *buffer) {
+  buffer->state = DMX_RX_BUFFER_FREE;
+  buffer->kind = DMX_RX_FRAME_KIND_NONE;
+  memset(&buffer->metadata, 0, sizeof(buffer->metadata));
+}
+
+static void count_drop(dmx_rx_pool_t *pool, dmx_rx_frame_kind_t kind) {
+  ++pool->dropped_total;
+  if (kind == DMX_RX_FRAME_KIND_RDM) ++pool->dropped_rdm;
+  if (kind == DMX_RX_FRAME_KIND_DMX) ++pool->dropped_dmx;
+}
+
+static bool ring_push(dmx_rx_ready_ring_t *ring, uint8_t index) {
+  if (ring->count >= DMX_RX_POOL_BUFFER_COUNT) return false;
+  ring->indices[ring->tail] = index;
+  ring->tail = (uint8_t)((ring->tail + 1u) % DMX_RX_POOL_BUFFER_COUNT);
+  ++ring->count;
+  return true;
+}
+
+static bool ring_pop(dmx_rx_ready_ring_t *ring, uint8_t *index) {
+  if (ring->count == 0) return false;
+  *index = ring->indices[ring->head];
+  ring->head = (uint8_t)((ring->head + 1u) % DMX_RX_POOL_BUFFER_COUNT);
+  --ring->count;
+  return true;
+}
+
+void dmx_rx_pool_init(dmx_rx_pool_t *pool, uint64_t epoch) {
+  if (pool == NULL) return;
+  memset(pool, 0, sizeof(*pool));
+  pool->epoch = epoch;
+  pool->next_generation = 1;
+  pool->next_sequence = 1;
+}
+
+static bool reserve_index(dmx_rx_pool_t *pool, uint8_t index,
+                          dmx_rx_frame_kind_t kind) {
+  dmx_rx_buffer_t *buffer = &pool->buffers[index];
+  if (buffer->state != DMX_RX_BUFFER_FREE) return false;
+  buffer->state = DMX_RX_BUFFER_ACTIVE;
+  buffer->kind = kind;
+  buffer->generation = pool->next_generation++;
+  if (pool->next_generation == 0) pool->next_generation = 1;
+  buffer->metadata.sequence = pool->next_sequence++;
+  if (pool->next_sequence == 0) pool->next_sequence = 1;
+  return true;
+}
+
+uint8_t dmx_rx_pool_reserve(dmx_rx_pool_t *pool,
+                            dmx_rx_frame_kind_t kind) {
+  if (pool == NULL || !kind_is_valid(kind)) return DMX_RX_POOL_INVALID_INDEX;
+  if (kind == DMX_RX_FRAME_KIND_RDM && reserve_index(pool, 0, kind)) return 0;
+  for (uint8_t index = 1; index < DMX_RX_POOL_BUFFER_COUNT; ++index) {
+    if (reserve_index(pool, index, kind)) return index;
+  }
+  count_drop(pool, kind);
+  return DMX_RX_POOL_INVALID_INDEX;
+}
+
+bool dmx_rx_pool_publish(dmx_rx_pool_t *pool, uint8_t index,
+                         const dmx_rx_frame_metadata_t *metadata) {
+  if (pool == NULL || metadata == NULL ||
+      index >= DMX_RX_POOL_BUFFER_COUNT) return false;
+  dmx_rx_buffer_t *buffer = &pool->buffers[index];
+  if (buffer->state != DMX_RX_BUFFER_ACTIVE || !kind_is_valid(buffer->kind))
+    return false;
+  dmx_rx_frame_kind_t kind = buffer->kind;
+  if (metadata->size == 0 || metadata->size > DMX_RX_POOL_BUFFER_SIZE) {
+    count_drop(pool, kind);
+    free_buffer(buffer);
+    return false;
+  }
+  dmx_rx_ready_ring_t *ring = kind == DMX_RX_FRAME_KIND_RDM
+                                  ? &pool->rdm_ready
+                                  : &pool->dmx_ready;
+  if (!ring_push(ring, index)) {
+    count_drop(pool, kind);
+    free_buffer(buffer);
+    return false;
+  }
+  uint64_t generation = buffer->generation;
+  uint32_t sequence = buffer->metadata.sequence;
+  buffer->metadata = *metadata;
+  buffer->metadata.sequence = sequence;
+  buffer->generation = generation;
+  buffer->state = DMX_RX_BUFFER_READY;
+  return true;
+}
+
+bool dmx_rx_pool_abort_active(dmx_rx_pool_t *pool, uint8_t index) {
+  if (pool == NULL || index >= DMX_RX_POOL_BUFFER_COUNT) return false;
+  dmx_rx_buffer_t *buffer = &pool->buffers[index];
+  if (buffer->state != DMX_RX_BUFFER_ACTIVE || !kind_is_valid(buffer->kind))
+    return false;
+  count_drop(pool, buffer->kind);
+  free_buffer(buffer);
+  return true;
+}
+
+bool dmx_rx_pool_acquire(dmx_rx_pool_t *pool, dmx_rx_frame_kind_t kind,
+                         dmx_rx_lease_t *lease) {
+  if (pool == NULL || lease == NULL || !kind_is_valid(kind)) return false;
+  memset(lease, 0, sizeof(*lease));
+  dmx_rx_ready_ring_t *ring = kind == DMX_RX_FRAME_KIND_RDM
+                                  ? &pool->rdm_ready
+                                  : &pool->dmx_ready;
+  uint8_t index;
+  while (ring_pop(ring, &index)) {
+    if (index >= DMX_RX_POOL_BUFFER_COUNT) continue;
+    dmx_rx_buffer_t *buffer = &pool->buffers[index];
+    if (buffer->state != DMX_RX_BUFFER_READY || buffer->kind != kind) continue;
+    buffer->state = DMX_RX_BUFFER_LEASED;
+    lease->owner = pool;
+    lease->data = buffer->data;
+    lease->metadata = buffer->metadata;
+    lease->epoch = pool->epoch;
+    lease->generation = buffer->generation;
+    lease->index = index;
+    lease->kind = kind;
+    lease->valid = true;
+    return true;
+  }
+  return false;
+}
+
+bool dmx_rx_pool_release(dmx_rx_pool_t *pool, dmx_rx_lease_t *lease) {
+  if (pool == NULL || lease == NULL || !lease->valid || lease->owner != pool ||
+      lease->epoch != pool->epoch || lease->index >= DMX_RX_POOL_BUFFER_COUNT ||
+      !kind_is_valid(lease->kind)) return false;
+  dmx_rx_buffer_t *buffer = &pool->buffers[lease->index];
+  if (buffer->state != DMX_RX_BUFFER_LEASED || buffer->kind != lease->kind ||
+      buffer->generation != lease->generation || lease->data != buffer->data)
+    return false;
+  free_buffer(buffer);
+  lease->valid = false;
+  lease->data = NULL;
+  lease->owner = NULL;
+  return true;
+}
