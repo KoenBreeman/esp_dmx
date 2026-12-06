@@ -115,6 +115,14 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   dmx_driver_t *driver = heap_caps_malloc(driver_size, MALLOC_CAP_8BIT);
   DMX_CHECK(driver != NULL, false, "DMX driver malloc error");
   dmx_driver[dmx_num] = driver;
+
+  // Initialize RX frame pool
+  if (!dmx_rx_pool_init(&driver->rx_pool, (uint64_t) dmx_num)) {
+    dmx_driver[dmx_num] = NULL;
+    heap_caps_free(driver);
+    DMX_CHECK(false, false, "RX pool init error");
+  }
+
   driver->mux = NULL;
 #ifdef DMX_USE_SPINLOCK
   driver->spinlock = (dmx_spinlock_t)DMX_SPINLOCK_INIT;

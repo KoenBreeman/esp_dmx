@@ -10,6 +10,7 @@
 
 #include "dmx/include/parameter.h"
 #include "dmx/include/types.h"
+#include "dmx/rx_pool.h"
 #include "esp_check.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -124,6 +125,8 @@ typedef struct dmx_driver_t {
 #ifdef DMX_USE_SPINLOCK
   dmx_spinlock_t spinlock;  // The spinlock used for critical sections.
 #endif
+  // RX frame pool
+  dmx_rx_pool_t rx_pool;
 
   // Data buffer
   struct dmx_driver_dmx_t {
