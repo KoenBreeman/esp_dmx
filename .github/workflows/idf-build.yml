@@ -1,0 +1,28 @@
+name: ESP-IDF Build
+
+on:
+  push:
+    branches:
+      - feature/lossless-rx-frames
+  pull_request:
+    branches:
+      - feature/lossless-rx-frames
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ESP-IDF 5.3.2 - ESP32
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build ESP-DMX component
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.3.2
+          target: esp32
+          path: tests/idf_build
