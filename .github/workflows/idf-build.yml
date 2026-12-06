@@ -36,34 +36,80 @@ jobs:
           target: ${{ matrix.target }}
           path: tests/idf_build
 
+      
+      - name: Install ELF inspection dependency
+        run: python -m pip install --disable-pip-version-check pyelftools
+
       - name: Inspect RX pool IRAM symbols
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
-          ELF=$(find tests/idf_build/build -name '*.elf' -print -quit)
-          if [ -z "$ELF" ]; then
-            echo "ERROR: ELF file not found"
-            exit 1
-          fi
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          from elftools.elf.elffile import ELFFile
+          from elftools.elf.sections import SymbolTableSection
 
-          case "${{ matrix.target }}" in
-            esp32|esp32s3)
-              NM=xtensa-esp32-elf-nm
-              ;;
-            esp32c3)
-              NM=riscv32-esp-elf-nm
-              ;;
-          esac
+          elf_path = next(Path("tests/idf_build/build").rglob("*.elf"), None)
+          if elf_path is None:
+              raise SystemExit("ERROR: ELF file not found")
 
-          if ! command -v "$NM" >/dev/null 2>&1; then
-            echo "ERROR: $NM not found"
-            exit 1
-          fi
+          print(f"Target: {os.environ['TARGET']}")
+          print(f"ELF: {elf_path}")
 
-          echo "=== RX pool symbols ==="
-          "$NM" -n "$ELF" | grep 'dmx_rx_pool_' || true
+          with elf_path.open("rb") as f:
+              elf = ELFFile(f)
 
-          echo "=== 64-bit helper symbols ==="
-          "$NM" "$ELF" | grep -E '__.*(di3|ti3)' || true
+              print("=== RX pool symbols ===")
+              print("Symbol | Address | Section")
+
+              found = False
+              for section in elf.iter_sections():
+                  if not isinstance(section, SymbolTableSection):
+                      continue
+
+                  for symbol in section.iter_symbols():
+                      name = symbol.name
+                      if not name.startswith("dmx_rx_pool_"):
+                          continue
+
+                      index = symbol["st_shndx"]
+                      if isinstance(index, int):
+                          section_name = elf.get_section(index).name
+                      else:
+                          section_name = str(index)
+
+                      print(
+                          f"{name} | "
+                          f"0x{symbol['st_value']:x} | "
+                          f"{section_name}"
+                      )
+                      found = True
+
+              if not found:
+                  raise SystemExit("ERROR: No RX pool symbols found")
+
+              print("=== 64-bit compiler helper symbols ===")
+              for section in elf.iter_sections():
+                  if not isinstance(section, SymbolTableSection):
+                      continue
+
+                  for symbol in section.iter_symbols():
+                      if re.search(r"__.*(di3|ti3)", symbol.name):
+                          index = symbol["st_shndx"]
+                          if isinstance(index, int):
+                              section_name = elf.get_section(index).name
+                          else:
+                              section_name = str(index)
+
+                          print(
+                              f"{symbol.name} | "
+                              f"0x{symbol['st_value']:x} | "
+                              f"{section_name}"
+                          )
+          PY
 
       - name: Upload ESP-IDF build artifacts
         uses: actions/upload-artifact@v4
