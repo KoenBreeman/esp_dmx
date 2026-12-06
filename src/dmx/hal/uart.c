@@ -385,10 +385,9 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
       return false;
     }
     
-    bool baud_set = uart_ll_set_baudrate(uart->dev, DMX_BAUD_RATE, sclk_freq);
-    
+    uart_ll_set_baudrate(uart->dev, DMX_BAUD_RATE, sclk_freq);
+
     printf("UART clock: %lu Hz\n", (unsigned long)sclk_freq);
-    printf("UART baud set: %s\n", baud_set ? "OK" : "FAILED");
   #else
     uart_ll_set_sclk(uart->dev, UART_SCLK_APB);
     uart_ll_set_baudrate(uart->dev, DMX_BAUD_RATE);
