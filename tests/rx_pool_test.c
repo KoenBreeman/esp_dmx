@@ -34,6 +34,7 @@ static void test_reserved_policy_and_rdm_fallback(void) {
   assert(pool.dropped_dmx == 1);
 
   assert(dmx_rx_pool_abort_active(&pool, 1));
+  assert(dmx_rx_pool_abort_active(&pool, 2));
 
   uint8_t reserved = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_RDM);
   assert(reserved == 0);
@@ -262,4 +263,3 @@ int main(void) {
   puts("RX pool tests passed");
   return 0;
 }
-
