@@ -41,6 +41,7 @@ idf_component_register(
        "src/dmx/device.c"
        "src/dmx/parameter.c"
        "src/dmx/sniffer.c"
+       "src/dmx/rx_pool.c"
 
        # RDM driver
        "src/rdm/driver.c"
