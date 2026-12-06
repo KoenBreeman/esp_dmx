@@ -374,6 +374,26 @@ static void test_maximum_frame_size(void) {
   assert(dmx_rx_pool_release(&pool, &lease));
 }
 
+static void test_dropped_before_metadata_is_preserved(void) {
+  dmx_rx_pool_t pool;
+  assert(dmx_rx_pool_init(&pool, 34));
+
+  const uint32_t dropped_before_values[] = {0, 7};
+  for (size_t i = 0; i < sizeof(dropped_before_values) /
+                              sizeof(dropped_before_values[0]);
+       ++i) {
+    uint8_t index = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_DMX);
+    dmx_rx_frame_metadata_t info = metadata_for_kind(DMX_RX_FRAME_KIND_DMX);
+    info.dropped_before = dropped_before_values[i];
+    assert(dmx_rx_pool_publish(&pool, index, &info));
+
+    dmx_rx_lease_t lease;
+    assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
+    assert(lease.metadata.dropped_before == dropped_before_values[i]);
+    assert(dmx_rx_pool_release(&pool, &lease));
+  }
+}
+
 static void test_frame_kind_start_code_consistency(void) {
   dmx_rx_pool_t pool;
   dmx_rx_pool_init(&pool, 32);
@@ -565,6 +585,7 @@ int main(void) {
   test_invalid_kinds_and_indices();
   test_invalid_metadata_abort_and_drop_counts();
   test_maximum_frame_size();
+  test_dropped_before_metadata_is_preserved();
   test_frame_kind_start_code_consistency();
   test_rdm_fallback_for_buffer_states();
   test_invalid_state_transitions_and_repeated_operations();

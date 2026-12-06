@@ -9,9 +9,9 @@ extern "C" {
 #endif
 
 /* Three fixed RX frame buffers per port. These primitives are intentionally
- * isolated from the UART ISR until BREAK/FIFO attribution is validated. The
- * caller must protect each operation with the owning port's portMUX (and use
- * ISR critical-section macros when integrating with an ISR). */
+ * isolated from the UART ISR until BREAK/FIFO attribution is validated. All
+ * current pool operations are task-context-only and are not ISR-safe. Callers
+ * must serialize operations per pool with its owning port's portMUX. */
 enum {
   DMX_RX_POOL_BUFFER_COUNT = 3,
   DMX_RX_POOL_BUFFER_SIZE = 513,
@@ -36,7 +36,7 @@ typedef struct {
   uint8_t start_code;
   int32_t error; /* Integer representation of a dmx_err_t value. */
   uint32_t sequence;
-  uint32_t dropped_before;
+  uint32_t dropped_before; /* Supplied by the RX producer; preserved by pool. */
 } dmx_rx_frame_metadata_t;
 
 typedef struct {
@@ -60,7 +60,7 @@ typedef struct dmx_rx_pool_t {
   dmx_rx_ready_ring_t rdm_ready;
   uint64_t epoch;
   uint64_t incarnation;
-  uint64_t next_generation;
+  uint64_t next_generation; /* Zero means generation tokens are exhausted. */
   uint32_t next_sequence;
   uint32_t dropped_total;
   uint32_t dropped_dmx;
@@ -81,20 +81,23 @@ typedef struct {
 
 /* epoch is caller context and may be zero or reused. An internal incarnation
  * distinguishes pool initializations when validating leases. Initialization
- * must be exclusive with pool operations and must not run from an ISR. */
+ * must be exclusive with all other operations on the pool. */
 /* Returns false for a NULL pool or after the global incarnation token space is
  * exhausted. On failure, the pool is left uninitialized and all operations
  * reject it. */
 bool dmx_rx_pool_init(dmx_rx_pool_t *pool, uint64_t epoch);
 
 /* RDM prefers reserved buffer 0, then falls back to general buffers 1 and 2.
- * Ordinary DMX can reserve only buffers 1 and 2. Exhaustion increments drops. */
+ * Ordinary DMX can reserve only buffers 1 and 2. Buffer or generation-token
+ * exhaustion increments drops; generation exhaustion lasts until reinit. */
 uint8_t dmx_rx_pool_reserve(dmx_rx_pool_t *pool,
                             dmx_rx_frame_kind_t kind);
 
 /* Publish an active buffer into its type-specific ready ring. The start code
  * must agree with the kind: the three codes recognized by
  * dmx_start_code_is_rdm() require RDM; other start codes require DMX.
+ * The RX producer supplies dropped_before; the pool preserves it and does not
+ * calculate UART frame loss.
  *
  * If index identifies an ACTIVE buffer, every failed publish consumes it,
  * returns it to FREE and counts a drop; the caller must not abort it. Invalid

@@ -6,9 +6,10 @@
 
 static dmx_rx_pool_lock_t incarnation_lock = DMX_RX_POOL_LOCK_INITIALIZER;
 
-#if defined(DMX_RX_POOL_TEST_FIRST_INCARNATION) && \
+#if (defined(DMX_RX_POOL_TEST_FIRST_INCARNATION) || \
+     defined(DMX_RX_POOL_TEST_FIRST_GENERATION)) && \
     !defined(DMX_RX_POOL_HOST_TEST)
-#error "The incarnation test counter is only available to host tests"
+#error "RX pool test counters are only available to host tests"
 #endif
 
 #if defined(DMX_RX_POOL_TEST_FIRST_INCARNATION)
@@ -79,7 +80,11 @@ bool dmx_rx_pool_init(dmx_rx_pool_t *pool, uint64_t epoch) {
   memset(pool, 0, sizeof(*pool));
   if (!allocate_incarnation(&pool->incarnation)) return false;
   pool->epoch = epoch;
+#if defined(DMX_RX_POOL_TEST_FIRST_GENERATION)
+  pool->next_generation = DMX_RX_POOL_TEST_FIRST_GENERATION;
+#else
   pool->next_generation = 1;
+#endif
   pool->next_sequence = 1;
   return true;
 }
@@ -87,11 +92,16 @@ bool dmx_rx_pool_init(dmx_rx_pool_t *pool, uint64_t epoch) {
 static bool reserve_index(dmx_rx_pool_t *pool, uint8_t index,
                           dmx_rx_frame_kind_t kind) {
   dmx_rx_buffer_t *buffer = &pool->buffers[index];
-  if (buffer->state != DMX_RX_BUFFER_FREE) return false;
+  if (buffer->state != DMX_RX_BUFFER_FREE || pool->next_generation == 0)
+    return false;
   buffer->state = DMX_RX_BUFFER_ACTIVE;
   buffer->kind = kind;
-  buffer->generation = pool->next_generation++;
-  if (pool->next_generation == 0) pool->next_generation = 1;
+  buffer->generation = pool->next_generation;
+  if (pool->next_generation == UINT64_MAX) {
+    pool->next_generation = 0;
+  } else {
+    ++pool->next_generation;
+  }
   buffer->metadata.sequence = pool->next_sequence++;
   if (pool->next_sequence == 0) pool->next_sequence = 1;
   return true;
