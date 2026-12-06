@@ -52,46 +52,67 @@ jobs:
           from elftools.elf.elffile import ELFFile
           from elftools.elf.sections import SymbolTableSection
 
-          elf_path = next(Path("tests/idf_build/build").rglob("*.elf"), None)
-          if elf_path is None:
-              raise SystemExit("ERROR: ELF file not found")
+          build_dir = Path("tests/idf_build/build")
+          candidates = list(build_dir.rglob("*rx_pool.c.obj"))
+
+          if not candidates:
+              candidates = list(build_dir.rglob("*rx_pool.c.o"))
+
+          if not candidates:
+              print("Object files containing rx_pool:")
+              for path in build_dir.rglob("*rx_pool*"):
+                  print(path)
+              raise SystemExit("ERROR: rx_pool object file not found")
+
+          obj_path = candidates[0]
 
           print(f"Target: {os.environ['TARGET']}")
-          print(f"ELF: {elf_path}")
+          print(f"Object: {obj_path}")
 
-          with elf_path.open("rb") as f:
+          with obj_path.open("rb") as f:
               elf = ELFFile(f)
 
               print("=== RX pool symbols ===")
-              print("Symbol | Address | Section")
+              print("Symbol | Section")
 
               found = False
+
               for section in elf.iter_sections():
                   if not isinstance(section, SymbolTableSection):
                       continue
 
                   for symbol in section.iter_symbols():
                       name = symbol.name
-                      if not name.startswith("dmx_rx_pool_"):
+
+                      if not (
+                          name.startswith("dmx_rx_pool_")
+                          or name in {
+                              "pool_is_initialized",
+                              "kind_is_valid",
+                              "start_code_is_rdm",
+                              "free_buffer_isr",
+                              "count_drop",
+                              "ring_push",
+                              "reserve_index",
+                          }
+                      ):
                           continue
 
                       index = symbol["st_shndx"]
+
                       if isinstance(index, int):
                           section_name = elf.get_section(index).name
                       else:
                           section_name = str(index)
 
-                      print(
-                          f"{name} | "
-                          f"0x{symbol['st_value']:x} | "
-                          f"{section_name}"
-                      )
+                      print(f"{name} | {section_name}")
                       found = True
 
               if not found:
                   raise SystemExit("ERROR: No RX pool symbols found")
 
               print("=== 64-bit compiler helper symbols ===")
+
               for section in elf.iter_sections():
                   if not isinstance(section, SymbolTableSection):
                       continue
@@ -99,16 +120,13 @@ jobs:
                   for symbol in section.iter_symbols():
                       if re.search(r"__.*(di3|ti3)", symbol.name):
                           index = symbol["st_shndx"]
+
                           if isinstance(index, int):
                               section_name = elf.get_section(index).name
                           else:
                               section_name = str(index)
 
-                          print(
-                              f"{symbol.name} | "
-                              f"0x{symbol['st_value']:x} | "
-                              f"{section_name}"
-                          )
+                          print(f"{symbol.name} | {section_name}")
           PY
 
       - name: Upload ESP-IDF build artifacts
