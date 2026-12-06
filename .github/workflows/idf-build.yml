@@ -35,3 +35,13 @@ jobs:
           esp_idf_version: v5.3.2
           target: ${{ matrix.target }}
           path: tests/idf_build
+
+      - name: Upload ESP-IDF build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp-idf-elf-${{ matrix.target }}
+          path: |
+            tests/idf_build/build/*.elf
+            tests/idf_build/build/*.map
+          if-no-files-found: error
+          retention-days: 7
