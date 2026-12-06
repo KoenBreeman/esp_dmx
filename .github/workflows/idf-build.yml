@@ -20,6 +20,13 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Verify ESP-IDF project files
+        run: |
+          pwd
+          ls -la tests/idf_build
+          test -f tests/idf_build/CMakeLists.txt
+          git rev-parse HEAD
+
       - name: Build ESP-DMX component
         uses: espressif/esp-idf-ci-action@v1
         with:
