@@ -8,10 +8,12 @@
 extern "C" {
 #endif
 
-/* Three fixed RX frame buffers per port. These primitives are intentionally
- * isolated from the UART ISR until BREAK/FIFO attribution is validated. All
- * current pool operations are task-context-only and are not ISR-safe. Callers
- * must serialize operations per pool with its owning port's portMUX. */
+/* Three fixed RX frame buffers per port.
+ * Task-context operations require serialization with the owning port's
+ * portMUX. ISR variants require the caller to hold that same portMUX
+ * using taskENTER_CRITICAL_ISR().
+ * Initialization must be exclusive with all other operations.
+ */
 enum {
   DMX_RX_POOL_BUFFER_COUNT = 3,
   DMX_RX_POOL_BUFFER_SIZE = 513,
@@ -107,6 +109,23 @@ bool dmx_rx_pool_publish(dmx_rx_pool_t *pool, uint8_t index,
 
 /* Abort/discard an active buffer and update the drop counters. */
 bool dmx_rx_pool_abort_active(dmx_rx_pool_t *pool, uint8_t index);
+
+/* ISR-context variants.
+ * Caller must hold the owning driver's portMUX using
+ * portENTER_CRITICAL_ISR() and portEXIT_CRITICAL_ISR().
+ *
+ * These functions must not block, allocate memory, log, or call
+ * task-context-only functions.
+ */
+uint8_t dmx_rx_pool_reserve_isr(dmx_rx_pool_t *pool,
+                                dmx_rx_frame_kind_t kind);
+
+bool dmx_rx_pool_publish_isr(
+    dmx_rx_pool_t *pool, uint8_t index,
+    const dmx_rx_frame_metadata_t *metadata);
+
+bool dmx_rx_pool_abort_active_isr(dmx_rx_pool_t *pool,
+                                  uint8_t index);
 
 /* Pop the requested ring and atomically transition READY -> LEASED. A
  * non-NULL output lease is cleared on every failed call. */

@@ -573,6 +573,103 @@ static void test_all_buffers_unavailable_drops_rdm(void) {
   assert(dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_RDM) == 0);
 }
 
+static void test_isr_reserve_publish_and_acquire(void) {
+  dmx_rx_pool_t pool;
+  assert(dmx_rx_pool_init(&pool, 90));
+
+  uint8_t index =
+      dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+
+  assert(index == 1);
+  assert(pool.buffers[index].state == DMX_RX_BUFFER_ACTIVE);
+
+  uint32_t reserved = reserved_sequence(&pool, index);
+
+  /* The pool must preserve its reserved sequence number. */
+  dmx_rx_frame_metadata_t info = metadata(65, 0x00);
+  info.sequence = 999;
+  info.error = 17;
+  info.dropped_before = 4;
+
+  assert(dmx_rx_pool_publish_isr(&pool, index, &info));
+  assert(pool.buffers[index].state == DMX_RX_BUFFER_READY);
+
+  dmx_rx_lease_t lease;
+  assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
+
+  assert(lease.index == index);
+  assert(lease.metadata.sequence == reserved);
+  assert(lease.metadata.sequence != 999);
+  assert(lease.metadata.size == 65);
+  assert(lease.metadata.start_code == 0x00);
+  assert(lease.metadata.error == 17);
+  assert(lease.metadata.dropped_before == 4);
+
+  assert(dmx_rx_pool_release(&pool, &lease));
+}
+
+static void test_isr_rdm_reservation_and_fallback(void) {
+  dmx_rx_pool_t pool;
+  assert(dmx_rx_pool_init(&pool, 91));
+
+  uint8_t rdm_reserved =
+      dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_RDM);
+  uint8_t dmx_reserved =
+      dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  uint8_t rdm_fallback =
+      dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_RDM);
+
+  assert(rdm_reserved == 0);
+  assert(dmx_reserved == 1);
+  assert(rdm_fallback == 2);
+
+  dmx_rx_frame_metadata_t rdm_info = metadata(26, 0xcc);
+
+  assert(dmx_rx_pool_publish_isr(&pool, rdm_reserved, &rdm_info));
+  assert(dmx_rx_pool_publish_isr(&pool, rdm_fallback, &rdm_info));
+
+  dmx_rx_lease_t first;
+  dmx_rx_lease_t second;
+
+  assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_RDM, &first));
+  assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_RDM, &second));
+
+  assert(first.index == 0);
+  assert(second.index == 2);
+
+  assert(dmx_rx_pool_release(&pool, &first));
+  assert(dmx_rx_pool_release(&pool, &second));
+}
+
+static void test_isr_abort_and_invalid_publish(void) {
+  dmx_rx_pool_t pool;
+  assert(dmx_rx_pool_init(&pool, 92));
+
+  uint8_t index =
+      dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+
+  assert(index == 1);
+
+  /* Invalid start code for a DMX frame must be rejected. */
+  dmx_rx_frame_metadata_t invalid = metadata(65, 0xcc);
+
+  assert(!dmx_rx_pool_publish_isr(&pool, index, &invalid));
+  assert(pool.buffers[index].state == DMX_RX_BUFFER_FREE);
+  assert(pool.dropped_dmx == 1);
+  assert(pool.dropped_total == 1);
+
+  /* The buffer must be reusable after the failed publication. */
+  index = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  assert(index == 1);
+
+  assert(dmx_rx_pool_abort_active_isr(&pool, index));
+  assert(pool.buffers[index].state == DMX_RX_BUFFER_FREE);
+  assert(pool.dropped_dmx == 2);
+  assert(pool.dropped_total == 2);
+
+  assert(!dmx_rx_pool_abort_active_isr(&pool, index));
+}
+
 int main(void) {
   test_reserved_policy_and_rdm_fallback();
   test_dmx_ring_fifo_and_independent_leases();
@@ -591,6 +688,10 @@ int main(void) {
   test_invalid_state_transitions_and_repeated_operations();
   test_active_and_ready_exhaustion_recovery();
   test_all_buffers_unavailable_drops_rdm();
+
+  test_isr_reserve_publish_and_acquire();
+  test_isr_rdm_reservation_and_fallback();
+  test_isr_abort_and_invalid_publish();
 
   puts("RX pool tests passed");
   return 0;

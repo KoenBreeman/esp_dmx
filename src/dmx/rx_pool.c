@@ -1,3 +1,4 @@
+
 #include "dmx/rx_pool.h"
 
 #include "rx_pool_lock.h"
@@ -39,18 +40,27 @@ static bool pool_is_initialized(const dmx_rx_pool_t *pool) {
 }
 
 static bool kind_is_valid(dmx_rx_frame_kind_t kind) {
-  return kind == DMX_RX_FRAME_KIND_DMX || kind == DMX_RX_FRAME_KIND_RDM;
+  return kind == DMX_RX_FRAME_KIND_DMX ||
+         kind == DMX_RX_FRAME_KIND_RDM;
 }
 
 static bool start_code_is_rdm(uint8_t start_code) {
   /* Keep these values aligned with dmx_start_code_is_rdm() in types.h. */
-  return start_code == 0xccu || start_code == 0xfeu || start_code == 0xaau;
+  return start_code == 0xccu ||
+         start_code == 0xfeu ||
+         start_code == 0xaau;
 }
 
 static void free_buffer(dmx_rx_buffer_t *buffer) {
   buffer->state = DMX_RX_BUFFER_FREE;
   buffer->kind = DMX_RX_FRAME_KIND_NONE;
   memset(&buffer->metadata, 0, sizeof(buffer->metadata));
+}
+
+/* ISR-safe variant: no memset or library calls. */
+static void free_buffer_isr(dmx_rx_buffer_t *buffer) {
+  buffer->state = DMX_RX_BUFFER_FREE;
+  buffer->kind = DMX_RX_FRAME_KIND_NONE;
 }
 
 static void count_drop(dmx_rx_pool_t *pool, dmx_rx_frame_kind_t kind) {
@@ -61,30 +71,39 @@ static void count_drop(dmx_rx_pool_t *pool, dmx_rx_frame_kind_t kind) {
 
 static bool ring_push(dmx_rx_ready_ring_t *ring, uint8_t index) {
   if (ring->count >= DMX_RX_POOL_BUFFER_COUNT) return false;
+
   ring->indices[ring->tail] = index;
-  ring->tail = (uint8_t)((ring->tail + 1u) % DMX_RX_POOL_BUFFER_COUNT);
+  ring->tail =
+      (uint8_t)((ring->tail + 1u) % DMX_RX_POOL_BUFFER_COUNT);
   ++ring->count;
   return true;
 }
 
 static bool ring_pop(dmx_rx_ready_ring_t *ring, uint8_t *index) {
   if (ring->count == 0) return false;
+
   *index = ring->indices[ring->head];
-  ring->head = (uint8_t)((ring->head + 1u) % DMX_RX_POOL_BUFFER_COUNT);
+  ring->head =
+      (uint8_t)((ring->head + 1u) % DMX_RX_POOL_BUFFER_COUNT);
   --ring->count;
   return true;
 }
 
 bool dmx_rx_pool_init(dmx_rx_pool_t *pool, uint64_t epoch) {
   if (pool == NULL) return false;
+
   memset(pool, 0, sizeof(*pool));
+
   if (!allocate_incarnation(&pool->incarnation)) return false;
+
   pool->epoch = epoch;
+
 #if defined(DMX_RX_POOL_TEST_FIRST_GENERATION)
   pool->next_generation = DMX_RX_POOL_TEST_FIRST_GENERATION;
 #else
   pool->next_generation = 1;
 #endif
+
   pool->next_sequence = 1;
   return true;
 }
@@ -92,46 +111,94 @@ bool dmx_rx_pool_init(dmx_rx_pool_t *pool, uint64_t epoch) {
 static bool reserve_index(dmx_rx_pool_t *pool, uint8_t index,
                           dmx_rx_frame_kind_t kind) {
   dmx_rx_buffer_t *buffer = &pool->buffers[index];
-  if (buffer->state != DMX_RX_BUFFER_FREE || pool->next_generation == 0)
+
+  if (buffer->state != DMX_RX_BUFFER_FREE ||
+      pool->next_generation == 0) {
     return false;
+  }
+
   buffer->state = DMX_RX_BUFFER_ACTIVE;
   buffer->kind = kind;
   buffer->generation = pool->next_generation;
+
   if (pool->next_generation == UINT64_MAX) {
     pool->next_generation = 0;
   } else {
     ++pool->next_generation;
   }
+
   buffer->metadata.sequence = pool->next_sequence++;
   if (pool->next_sequence == 0) pool->next_sequence = 1;
+
   return true;
 }
 
 uint8_t dmx_rx_pool_reserve(dmx_rx_pool_t *pool,
                             dmx_rx_frame_kind_t kind) {
-  if (!pool_is_initialized(pool) || !kind_is_valid(kind))
+  if (!pool_is_initialized(pool) || !kind_is_valid(kind)) {
     return DMX_RX_POOL_INVALID_INDEX;
-  if (kind == DMX_RX_FRAME_KIND_RDM && reserve_index(pool, 0, kind)) return 0;
-  for (uint8_t index = 1; index < DMX_RX_POOL_BUFFER_COUNT; ++index) {
+  }
+
+  if (kind == DMX_RX_FRAME_KIND_RDM &&
+      reserve_index(pool, 0, kind)) {
+    return 0;
+  }
+
+  for (uint8_t index = 1;
+       index < DMX_RX_POOL_BUFFER_COUNT;
+       ++index) {
     if (reserve_index(pool, index, kind)) return index;
   }
+
+  count_drop(pool, kind);
+  return DMX_RX_POOL_INVALID_INDEX;
+}
+
+/* ISR-context variant.
+ * Caller must hold the owning driver's portMUX.
+ */
+uint8_t dmx_rx_pool_reserve_isr(dmx_rx_pool_t *pool,
+                                dmx_rx_frame_kind_t kind) {
+  if (!pool_is_initialized(pool) || !kind_is_valid(kind)) {
+    return DMX_RX_POOL_INVALID_INDEX;
+  }
+
+  if (kind == DMX_RX_FRAME_KIND_RDM &&
+      reserve_index(pool, 0, kind)) {
+    return 0;
+  }
+
+  for (uint8_t index = 1;
+       index < DMX_RX_POOL_BUFFER_COUNT;
+       ++index) {
+    if (reserve_index(pool, index, kind)) return index;
+  }
+
   count_drop(pool, kind);
   return DMX_RX_POOL_INVALID_INDEX;
 }
 
 bool dmx_rx_pool_publish(dmx_rx_pool_t *pool, uint8_t index,
                          const dmx_rx_frame_metadata_t *metadata) {
-  if (!pool_is_initialized(pool) || index >= DMX_RX_POOL_BUFFER_COUNT)
+  if (!pool_is_initialized(pool) ||
+      index >= DMX_RX_POOL_BUFFER_COUNT) {
     return false;
+  }
+
   dmx_rx_buffer_t *buffer = &pool->buffers[index];
+
   if (buffer->state != DMX_RX_BUFFER_ACTIVE) return false;
+
   dmx_rx_frame_kind_t kind = buffer->kind;
+
   if (!kind_is_valid(kind)) {
     ++pool->dropped_total;
     free_buffer(buffer);
     return false;
   }
-  if (metadata == NULL || metadata->size == 0 ||
+
+  if (metadata == NULL ||
+      metadata->size == 0 ||
       metadata->size > DMX_RX_POOL_BUFFER_SIZE ||
       (kind == DMX_RX_FRAME_KIND_RDM) !=
           start_code_is_rdm(metadata->start_code)) {
@@ -139,48 +206,154 @@ bool dmx_rx_pool_publish(dmx_rx_pool_t *pool, uint8_t index,
     free_buffer(buffer);
     return false;
   }
-  dmx_rx_ready_ring_t *ring = kind == DMX_RX_FRAME_KIND_RDM
-                                  ? &pool->rdm_ready
-                                  : &pool->dmx_ready;
+
+  dmx_rx_ready_ring_t *ring =
+      kind == DMX_RX_FRAME_KIND_RDM
+          ? &pool->rdm_ready
+          : &pool->dmx_ready;
+
   if (!ring_push(ring, index)) {
     count_drop(pool, kind);
     free_buffer(buffer);
     return false;
   }
+
   uint64_t generation = buffer->generation;
   uint32_t sequence = buffer->metadata.sequence;
+
   buffer->metadata = *metadata;
   buffer->metadata.sequence = sequence;
   buffer->generation = generation;
   buffer->state = DMX_RX_BUFFER_READY;
+
+  return true;
+}
+
+/* ISR-context variant.
+ * Caller must hold the owning driver's portMUX.
+ */
+bool dmx_rx_pool_publish_isr(
+    dmx_rx_pool_t *pool, uint8_t index,
+    const dmx_rx_frame_metadata_t *metadata) {
+  if (!pool_is_initialized(pool) ||
+      index >= DMX_RX_POOL_BUFFER_COUNT) {
+    return false;
+  }
+
+  dmx_rx_buffer_t *buffer = &pool->buffers[index];
+
+  if (buffer->state != DMX_RX_BUFFER_ACTIVE) return false;
+
+  dmx_rx_frame_kind_t kind = buffer->kind;
+
+  if (!kind_is_valid(kind)) {
+    ++pool->dropped_total;
+    free_buffer_isr(buffer);
+    return false;
+  }
+
+  if (metadata == NULL ||
+      metadata->size == 0 ||
+      metadata->size > DMX_RX_POOL_BUFFER_SIZE ||
+      (kind == DMX_RX_FRAME_KIND_RDM) !=
+          start_code_is_rdm(metadata->start_code)) {
+    count_drop(pool, kind);
+    free_buffer_isr(buffer);
+    return false;
+  }
+
+  dmx_rx_ready_ring_t *ring =
+      kind == DMX_RX_FRAME_KIND_RDM
+          ? &pool->rdm_ready
+          : &pool->dmx_ready;
+
+  if (!ring_push(ring, index)) {
+    count_drop(pool, kind);
+    free_buffer_isr(buffer);
+    return false;
+  }
+
+  /* Explicit field assignments avoid a structure-copy helper. */
+  buffer->metadata.size = metadata->size;
+  buffer->metadata.start_code = metadata->start_code;
+  buffer->metadata.error = metadata->error;
+  buffer->metadata.dropped_before = metadata->dropped_before;
+
+  buffer->state = DMX_RX_BUFFER_READY;
+
   return true;
 }
 
 bool dmx_rx_pool_abort_active(dmx_rx_pool_t *pool, uint8_t index) {
-  if (!pool_is_initialized(pool) || index >= DMX_RX_POOL_BUFFER_COUNT)
+  if (!pool_is_initialized(pool) ||
+      index >= DMX_RX_POOL_BUFFER_COUNT) {
     return false;
+  }
+
   dmx_rx_buffer_t *buffer = &pool->buffers[index];
-  if (buffer->state != DMX_RX_BUFFER_ACTIVE || !kind_is_valid(buffer->kind))
+
+  if (buffer->state != DMX_RX_BUFFER_ACTIVE ||
+      !kind_is_valid(buffer->kind)) {
     return false;
+  }
+
   count_drop(pool, buffer->kind);
   free_buffer(buffer);
   return true;
 }
 
-bool dmx_rx_pool_acquire(dmx_rx_pool_t *pool, dmx_rx_frame_kind_t kind,
+/* ISR-context variant.
+ * Caller must hold the owning driver's portMUX.
+ */
+bool dmx_rx_pool_abort_active_isr(dmx_rx_pool_t *pool,
+                                  uint8_t index) {
+  if (!pool_is_initialized(pool) ||
+      index >= DMX_RX_POOL_BUFFER_COUNT) {
+    return false;
+  }
+
+  dmx_rx_buffer_t *buffer = &pool->buffers[index];
+
+  if (buffer->state != DMX_RX_BUFFER_ACTIVE ||
+      !kind_is_valid(buffer->kind)) {
+    return false;
+  }
+
+  count_drop(pool, buffer->kind);
+  free_buffer_isr(buffer);
+  return true;
+}
+
+bool dmx_rx_pool_acquire(dmx_rx_pool_t *pool,
+                         dmx_rx_frame_kind_t kind,
                          dmx_rx_lease_t *lease) {
   if (lease == NULL) return false;
+
   memset(lease, 0, sizeof(*lease));
-  if (!pool_is_initialized(pool) || !kind_is_valid(kind)) return false;
-  dmx_rx_ready_ring_t *ring = kind == DMX_RX_FRAME_KIND_RDM
-                                  ? &pool->rdm_ready
-                                  : &pool->dmx_ready;
+
+  if (!pool_is_initialized(pool) || !kind_is_valid(kind)) {
+    return false;
+  }
+
+  dmx_rx_ready_ring_t *ring =
+      kind == DMX_RX_FRAME_KIND_RDM
+          ? &pool->rdm_ready
+          : &pool->dmx_ready;
+
   uint8_t index;
+
   while (ring_pop(ring, &index)) {
     if (index >= DMX_RX_POOL_BUFFER_COUNT) continue;
+
     dmx_rx_buffer_t *buffer = &pool->buffers[index];
-    if (buffer->state != DMX_RX_BUFFER_READY || buffer->kind != kind) continue;
+
+    if (buffer->state != DMX_RX_BUFFER_READY ||
+        buffer->kind != kind) {
+      continue;
+    }
+
     buffer->state = DMX_RX_BUFFER_LEASED;
+
     lease->owner = pool;
     lease->data = buffer->data;
     lease->metadata = buffer->metadata;
@@ -190,24 +363,40 @@ bool dmx_rx_pool_acquire(dmx_rx_pool_t *pool, dmx_rx_frame_kind_t kind,
     lease->index = index;
     lease->kind = kind;
     lease->valid = true;
+
     return true;
   }
+
   return false;
 }
 
-bool dmx_rx_pool_release(dmx_rx_pool_t *pool, dmx_rx_lease_t *lease) {
-  if (!pool_is_initialized(pool) || lease == NULL || !lease->valid ||
+bool dmx_rx_pool_release(dmx_rx_pool_t *pool,
+                         dmx_rx_lease_t *lease) {
+  if (!pool_is_initialized(pool) ||
+      lease == NULL ||
+      !lease->valid ||
       lease->owner != pool ||
-      lease->epoch != pool->epoch || lease->incarnation != pool->incarnation ||
+      lease->epoch != pool->epoch ||
+      lease->incarnation != pool->incarnation ||
       lease->index >= DMX_RX_POOL_BUFFER_COUNT ||
-      !kind_is_valid(lease->kind)) return false;
-  dmx_rx_buffer_t *buffer = &pool->buffers[lease->index];
-  if (buffer->state != DMX_RX_BUFFER_LEASED || buffer->kind != lease->kind ||
-      buffer->generation != lease->generation || lease->data != buffer->data)
+      !kind_is_valid(lease->kind)) {
     return false;
+  }
+
+  dmx_rx_buffer_t *buffer = &pool->buffers[lease->index];
+
+  if (buffer->state != DMX_RX_BUFFER_LEASED ||
+      buffer->kind != lease->kind ||
+      buffer->generation != lease->generation ||
+      lease->data != buffer->data) {
+    return false;
+  }
+
   free_buffer(buffer);
+
   lease->valid = false;
   lease->data = NULL;
   lease->owner = NULL;
+
   return true;
 }
