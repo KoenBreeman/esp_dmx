@@ -1,3 +1,4 @@
+
 name: ESP-IDF Build
 
 on:
@@ -11,8 +12,16 @@ on:
 
 jobs:
   build:
-    name: ESP-IDF 5.3.2 - ESP32
+    name: ESP-IDF 5.3.2 - ${{ matrix.target }}
     runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - esp32
+          - esp32c3
+          - esp32s3
 
     steps:
       - name: Checkout repository
@@ -20,16 +29,9 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Verify ESP-IDF project files
-        run: |
-          pwd
-          ls -la tests/idf_build
-          test -f tests/idf_build/CMakeLists.txt
-          git rev-parse HEAD
-
       - name: Build ESP-DMX component
         uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: v5.3.2
-          target: esp32
+          target: ${{ matrix.target }}
           path: tests/idf_build
