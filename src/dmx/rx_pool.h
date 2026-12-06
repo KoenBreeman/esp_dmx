@@ -59,6 +59,7 @@ typedef struct dmx_rx_pool_t {
   dmx_rx_ready_ring_t dmx_ready;
   dmx_rx_ready_ring_t rdm_ready;
   uint64_t epoch;
+  uint64_t incarnation;
   uint64_t next_generation;
   uint32_t next_sequence;
   uint32_t dropped_total;
@@ -71,29 +72,41 @@ typedef struct {
   const uint8_t *data;
   dmx_rx_frame_metadata_t metadata;
   uint64_t epoch;
+  uint64_t incarnation;
   uint64_t generation;
   uint8_t index;
   dmx_rx_frame_kind_t kind;
   bool valid;
 } dmx_rx_lease_t;
 
-/* init requires a nonzero epoch unique for this pool's lifetime. Driver setup
- * supplies a monotonically increasing epoch; host tests use explicit epochs. */
-void dmx_rx_pool_init(dmx_rx_pool_t *pool, uint64_t epoch);
+/* epoch is caller context and may be zero or reused. An internal incarnation
+ * distinguishes pool initializations when validating leases. Initialization
+ * must be exclusive with pool operations and must not run from an ISR. */
+/* Returns false for a NULL pool or after the global incarnation token space is
+ * exhausted. On failure, the pool is left uninitialized and all operations
+ * reject it. */
+bool dmx_rx_pool_init(dmx_rx_pool_t *pool, uint64_t epoch);
 
 /* RDM prefers reserved buffer 0, then falls back to general buffers 1 and 2.
  * Ordinary DMX can reserve only buffers 1 and 2. Exhaustion increments drops. */
 uint8_t dmx_rx_pool_reserve(dmx_rx_pool_t *pool,
                             dmx_rx_frame_kind_t kind);
 
-/* Publish an active buffer into its type-specific ready ring. */
+/* Publish an active buffer into its type-specific ready ring. The start code
+ * must agree with the kind: the three codes recognized by
+ * dmx_start_code_is_rdm() require RDM; other start codes require DMX.
+ *
+ * If index identifies an ACTIVE buffer, every failed publish consumes it,
+ * returns it to FREE and counts a drop; the caller must not abort it. Invalid
+ * pool/index/state arguments do not consume a buffer. */
 bool dmx_rx_pool_publish(dmx_rx_pool_t *pool, uint8_t index,
                          const dmx_rx_frame_metadata_t *metadata);
 
 /* Abort/discard an active buffer and update the drop counters. */
 bool dmx_rx_pool_abort_active(dmx_rx_pool_t *pool, uint8_t index);
 
-/* Pop the requested ring and atomically transition READY -> LEASED. */
+/* Pop the requested ring and atomically transition READY -> LEASED. A
+ * non-NULL output lease is cleared on every failed call. */
 bool dmx_rx_pool_acquire(dmx_rx_pool_t *pool, dmx_rx_frame_kind_t kind,
                          dmx_rx_lease_t *lease);
 

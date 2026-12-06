@@ -1,9 +1,49 @@
 #include "dmx/rx_pool.h"
 
+#include "rx_pool_lock.h"
+
 #include <string.h>
+
+static dmx_rx_pool_lock_t incarnation_lock = DMX_RX_POOL_LOCK_INITIALIZER;
+
+#if defined(DMX_RX_POOL_TEST_FIRST_INCARNATION) && \
+    !defined(DMX_RX_POOL_HOST_TEST)
+#error "The incarnation test counter is only available to host tests"
+#endif
+
+#if defined(DMX_RX_POOL_TEST_FIRST_INCARNATION)
+static uint64_t next_incarnation = DMX_RX_POOL_TEST_FIRST_INCARNATION;
+#else
+static uint64_t next_incarnation = 1;
+#endif
+static bool incarnation_exhausted = false;
+
+static bool allocate_incarnation(uint64_t *incarnation) {
+  dmx_rx_pool_lock(&incarnation_lock);
+  bool allocated = !incarnation_exhausted;
+  if (allocated) {
+    *incarnation = next_incarnation;
+    if (next_incarnation == UINT64_MAX) {
+      incarnation_exhausted = true;
+    } else {
+      ++next_incarnation;
+    }
+  }
+  dmx_rx_pool_unlock(&incarnation_lock);
+  return allocated;
+}
+
+static bool pool_is_initialized(const dmx_rx_pool_t *pool) {
+  return pool != NULL && pool->incarnation != 0;
+}
 
 static bool kind_is_valid(dmx_rx_frame_kind_t kind) {
   return kind == DMX_RX_FRAME_KIND_DMX || kind == DMX_RX_FRAME_KIND_RDM;
+}
+
+static bool start_code_is_rdm(uint8_t start_code) {
+  /* Keep these values aligned with dmx_start_code_is_rdm() in types.h. */
+  return start_code == 0xccu || start_code == 0xfeu || start_code == 0xaau;
 }
 
 static void free_buffer(dmx_rx_buffer_t *buffer) {
@@ -34,12 +74,14 @@ static bool ring_pop(dmx_rx_ready_ring_t *ring, uint8_t *index) {
   return true;
 }
 
-void dmx_rx_pool_init(dmx_rx_pool_t *pool, uint64_t epoch) {
-  if (pool == NULL) return;
+bool dmx_rx_pool_init(dmx_rx_pool_t *pool, uint64_t epoch) {
+  if (pool == NULL) return false;
   memset(pool, 0, sizeof(*pool));
+  if (!allocate_incarnation(&pool->incarnation)) return false;
   pool->epoch = epoch;
   pool->next_generation = 1;
   pool->next_sequence = 1;
+  return true;
 }
 
 static bool reserve_index(dmx_rx_pool_t *pool, uint8_t index,
@@ -57,7 +99,8 @@ static bool reserve_index(dmx_rx_pool_t *pool, uint8_t index,
 
 uint8_t dmx_rx_pool_reserve(dmx_rx_pool_t *pool,
                             dmx_rx_frame_kind_t kind) {
-  if (pool == NULL || !kind_is_valid(kind)) return DMX_RX_POOL_INVALID_INDEX;
+  if (!pool_is_initialized(pool) || !kind_is_valid(kind))
+    return DMX_RX_POOL_INVALID_INDEX;
   if (kind == DMX_RX_FRAME_KIND_RDM && reserve_index(pool, 0, kind)) return 0;
   for (uint8_t index = 1; index < DMX_RX_POOL_BUFFER_COUNT; ++index) {
     if (reserve_index(pool, index, kind)) return index;
@@ -68,13 +111,20 @@ uint8_t dmx_rx_pool_reserve(dmx_rx_pool_t *pool,
 
 bool dmx_rx_pool_publish(dmx_rx_pool_t *pool, uint8_t index,
                          const dmx_rx_frame_metadata_t *metadata) {
-  if (pool == NULL || metadata == NULL ||
-      index >= DMX_RX_POOL_BUFFER_COUNT) return false;
-  dmx_rx_buffer_t *buffer = &pool->buffers[index];
-  if (buffer->state != DMX_RX_BUFFER_ACTIVE || !kind_is_valid(buffer->kind))
+  if (!pool_is_initialized(pool) || index >= DMX_RX_POOL_BUFFER_COUNT)
     return false;
+  dmx_rx_buffer_t *buffer = &pool->buffers[index];
+  if (buffer->state != DMX_RX_BUFFER_ACTIVE) return false;
   dmx_rx_frame_kind_t kind = buffer->kind;
-  if (metadata->size == 0 || metadata->size > DMX_RX_POOL_BUFFER_SIZE) {
+  if (!kind_is_valid(kind)) {
+    ++pool->dropped_total;
+    free_buffer(buffer);
+    return false;
+  }
+  if (metadata == NULL || metadata->size == 0 ||
+      metadata->size > DMX_RX_POOL_BUFFER_SIZE ||
+      (kind == DMX_RX_FRAME_KIND_RDM) !=
+          start_code_is_rdm(metadata->start_code)) {
     count_drop(pool, kind);
     free_buffer(buffer);
     return false;
@@ -97,7 +147,8 @@ bool dmx_rx_pool_publish(dmx_rx_pool_t *pool, uint8_t index,
 }
 
 bool dmx_rx_pool_abort_active(dmx_rx_pool_t *pool, uint8_t index) {
-  if (pool == NULL || index >= DMX_RX_POOL_BUFFER_COUNT) return false;
+  if (!pool_is_initialized(pool) || index >= DMX_RX_POOL_BUFFER_COUNT)
+    return false;
   dmx_rx_buffer_t *buffer = &pool->buffers[index];
   if (buffer->state != DMX_RX_BUFFER_ACTIVE || !kind_is_valid(buffer->kind))
     return false;
@@ -108,8 +159,9 @@ bool dmx_rx_pool_abort_active(dmx_rx_pool_t *pool, uint8_t index) {
 
 bool dmx_rx_pool_acquire(dmx_rx_pool_t *pool, dmx_rx_frame_kind_t kind,
                          dmx_rx_lease_t *lease) {
-  if (pool == NULL || lease == NULL || !kind_is_valid(kind)) return false;
+  if (lease == NULL) return false;
   memset(lease, 0, sizeof(*lease));
+  if (!pool_is_initialized(pool) || !kind_is_valid(kind)) return false;
   dmx_rx_ready_ring_t *ring = kind == DMX_RX_FRAME_KIND_RDM
                                   ? &pool->rdm_ready
                                   : &pool->dmx_ready;
@@ -123,6 +175,7 @@ bool dmx_rx_pool_acquire(dmx_rx_pool_t *pool, dmx_rx_frame_kind_t kind,
     lease->data = buffer->data;
     lease->metadata = buffer->metadata;
     lease->epoch = pool->epoch;
+    lease->incarnation = pool->incarnation;
     lease->generation = buffer->generation;
     lease->index = index;
     lease->kind = kind;
@@ -133,8 +186,10 @@ bool dmx_rx_pool_acquire(dmx_rx_pool_t *pool, dmx_rx_frame_kind_t kind,
 }
 
 bool dmx_rx_pool_release(dmx_rx_pool_t *pool, dmx_rx_lease_t *lease) {
-  if (pool == NULL || lease == NULL || !lease->valid || lease->owner != pool ||
-      lease->epoch != pool->epoch || lease->index >= DMX_RX_POOL_BUFFER_COUNT ||
+  if (!pool_is_initialized(pool) || lease == NULL || !lease->valid ||
+      lease->owner != pool ||
+      lease->epoch != pool->epoch || lease->incarnation != pool->incarnation ||
+      lease->index >= DMX_RX_POOL_BUFFER_COUNT ||
       !kind_is_valid(lease->kind)) return false;
   dmx_rx_buffer_t *buffer = &pool->buffers[lease->index];
   if (buffer->state != DMX_RX_BUFFER_LEASED || buffer->kind != lease->kind ||
