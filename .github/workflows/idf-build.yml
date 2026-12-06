@@ -36,6 +36,35 @@ jobs:
           target: ${{ matrix.target }}
           path: tests/idf_build
 
+      - name: Inspect RX pool IRAM symbols
+        shell: bash
+        run: |
+          ELF=$(find tests/idf_build/build -name '*.elf' -print -quit)
+          if [ -z "$ELF" ]; then
+            echo "ERROR: ELF file not found"
+            exit 1
+          fi
+
+          case "${{ matrix.target }}" in
+            esp32|esp32s3)
+              NM=xtensa-esp32-elf-nm
+              ;;
+            esp32c3)
+              NM=riscv32-esp-elf-nm
+              ;;
+          esac
+
+          if ! command -v "$NM" >/dev/null 2>&1; then
+            echo "ERROR: $NM not found"
+            exit 1
+          fi
+
+          echo "=== RX pool symbols ==="
+          "$NM" -n "$ELF" | grep 'dmx_rx_pool_' || true
+
+          echo "=== 64-bit helper symbols ==="
+          "$NM" "$ELF" | grep -E '__.*(di3|ti3)' || true
+
       - name: Upload ESP-IDF build artifacts
         uses: actions/upload-artifact@v4
         with:
