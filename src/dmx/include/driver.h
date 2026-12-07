@@ -8,6 +8,7 @@
 #pragma once
 
 #include "dmx/include/types.h"
+#include "dmx/rx_pool.h"
 
 #ifdef __cplusplus
 extern "C" {
