@@ -116,22 +116,51 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
       // Handle DMX break condition
       if (intr_flags & DMX_INTR_RX_BREAK) {
-        // Handle possible condition where expected packet size is too large
+        // If we were receiving data, publish the completed frame
         if (driver->dmx.progress == DMX_PROGRESS_IN_DATA && dmx_head > 0) {
           taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-          driver->dmx.size = dmx_head - 1;  // Attempt to fix packet size
-          if (driver->task_waiting) {
-            xTaskNotifyFromISR(driver->task_waiting, DMX_ERR_NOT_ENOUGH_SLOTS,
-                               eSetValueWithOverwrite, &task_awoken);
+          
+          // Update the learned frame size for next frame
+          driver->dmx.size = dmx_head - 1;
+          
+          // Publish the completed frame to the pool if one is reserved
+          uint8_t active_index = driver->rx_active_index;
+          if (active_index != DMX_RX_POOL_INVALID_INDEX) {
+            uint8_t start_code = driver->dmx.data[0];
+            
+            // Prepare metadata with actual received size
+            dmx_rx_frame_metadata_t metadata;
+            metadata.size = dmx_head;  // Include start code
+            metadata.start_code = start_code;
+            metadata.error = DMX_OK;
+            metadata.dropped_before = 0;
+            
+            // Publish to pool (must be under spinlock per rx_pool.h requirements)
+            if (dmx_rx_pool_publish_isr(&driver->rx_pool, active_index, &metadata)) {
+              // Successfully published
+              driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
+            } else {
+              // Publish failed; buffer was consumed/freed
+              driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
+            }
           }
+          
+          // Set progress to complete and notify task
+          driver->dmx.progress = DMX_PROGRESS_COMPLETE;
+          if (driver->task_waiting) {
+            xTaskNotifyFromISR(driver->task_waiting, DMX_OK, eSetValueWithOverwrite, &task_awoken);
+          }
+          
           taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
         }
 
         // Reset for next frame. Pool buffer will be reserved after start code is known.
         taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-        // Abort active pool buffer if one is reserved; free it safely before resetting
+        // Active buffer is already handled above (published or still marked if not reserved yet)
+        // Only abort if still in progress (wasn't published as DMX)
         uint8_t active_index = driver->rx_active_index;
         if (active_index != DMX_RX_POOL_INVALID_INDEX) {
+          // This can happen if we detected RDM but then got BREAK before RDM completion
           dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
           driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
         }
@@ -323,7 +352,9 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           driver->dmx.last_controller_pid = 0;
           driver->dmx.responder_sent_last = false;
           taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-          packet_is_complete = (dmx_head >= driver->dmx.size);
+          // For standard DMX frames, completion is signaled by BREAK.
+          // Don't publish here; let BREAK handler complete the frame.
+          packet_is_complete = false;
           break;
         }
       }

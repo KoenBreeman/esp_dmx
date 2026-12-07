@@ -32,6 +32,19 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic \
 
 echo ""
 echo "======================================"
+echo "UART BREAK Variable-Length DMX Tests"
+echo "======================================"
+echo ""
+
+cc -std=c11 -Wall -Wextra -Werror -pedantic \
+  -DDMX_RX_POOL_HOST_TEST=1 \
+  -Isrc src/dmx/rx_pool.c tests/uart_break_dmx_variable_length_test.c \
+  -o /tmp/esp_dmx_uart_break_dmx_variable_length_test
+
+/tmp/esp_dmx_uart_break_dmx_variable_length_test
+
+echo ""
+echo "======================================"
 echo "RDM Sub-device Tests"
 echo "======================================"
 echo ""
