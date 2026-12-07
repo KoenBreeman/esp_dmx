@@ -555,6 +555,8 @@ void dmx_uart_deinit(dmx_port_t dmx_num) {
 
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
 
+  esp_intr_free(uart->isr_handle);
+
   if (uart->num != 0) {
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
     uart_ll_sclk_disable(uart->dev);
