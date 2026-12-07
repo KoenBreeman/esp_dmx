@@ -48,7 +48,7 @@ static void test_variable_dmx_frame_lengths(void) {
   dmx_rx_lease_t lease1, lease2, lease3, lease4;
   dmx_rx_frame_metadata_t meta1, meta2, meta3, meta4;
 
-  assert(dmx_rx_pool_init(&pool, 1));
+  assert(dmx_rx_pool_init(&pool, 4));
 
   /* Simulate receiving 25-byte frame */
   printf("Simulating 25-byte DMX frame + BREAK\n");
