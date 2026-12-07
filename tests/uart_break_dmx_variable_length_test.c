@@ -48,7 +48,7 @@ static void test_variable_dmx_frame_lengths(void) {
   dmx_rx_lease_t lease1, lease2, lease3, lease4;
   dmx_rx_frame_metadata_t meta1, meta2, meta3, meta4;
 
-  assert(dmx_rx_pool_init(&pool, 4));
+  assert(dmx_rx_pool_init(&pool, 0));
 
   /* Simulate receiving 25-byte frame */
   printf("Simulating 25-byte DMX frame + BREAK\n");
@@ -102,7 +102,7 @@ static void test_first_frame_after_init(void) {
   dmx_rx_lease_t lease;
   dmx_rx_frame_metadata_t meta;
 
-  assert(dmx_rx_pool_init(&pool, 2));
+  assert(dmx_rx_pool_init(&pool, 1));
   
   printf("Simulating first 50-byte DMX frame\n");
   idx = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
@@ -125,7 +125,7 @@ static void test_rdm_interleaved_with_dmx(void) {
   dmx_rx_lease_t lease;
   dmx_rx_frame_metadata_t meta_dmx1, meta_dmx2, meta_rdm1;
 
-  assert(dmx_rx_pool_init(&pool, 3));
+  assert(dmx_rx_pool_init(&pool, 2));
 
   /* DMX frame 1: 100 bytes */
   printf("DMX Frame 1: 100 bytes\n");
@@ -174,7 +174,7 @@ static void test_no_double_publication(void) {
   dmx_rx_frame_metadata_t meta;
   bool result;
 
-  assert(dmx_rx_pool_init(&pool, 4));
+  assert(dmx_rx_pool_init(&pool, 3));
 
   /* Reserve and publish a frame */
   idx = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
@@ -206,7 +206,7 @@ static void test_buffer_pool_exhaustion(void) {
   dmx_rx_lease_t lease;
   dmx_rx_frame_metadata_t meta1, meta2, meta4;
 
-  assert(dmx_rx_pool_init(&pool, 5));
+  assert(dmx_rx_pool_init(&pool, 4));
 
   /* Fill all DMX buffers */
   idx1 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
@@ -247,7 +247,7 @@ static void test_length_change_with_active_buffer(void) {
   dmx_rx_lease_t lease1, lease2;
   dmx_rx_frame_metadata_t meta1, meta2;
 
-  assert(dmx_rx_pool_init(&pool, 6));
+  assert(dmx_rx_pool_init(&pool, 5));
 
   /* Frame 1: 512 bytes */
   printf("Frame 1: 512 bytes (long)\n");
@@ -287,7 +287,7 @@ static void test_sequence_numbers_preserved(void) {
   dmx_rx_frame_metadata_t meta;
   dmx_rx_lease_t lease;
 
-  assert(dmx_rx_pool_init(&pool, 7));
+  assert(dmx_rx_pool_init(&pool, 6));
 
   last_sequence = 0;
 
