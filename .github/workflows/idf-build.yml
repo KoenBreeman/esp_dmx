@@ -39,60 +39,68 @@ jobs:
       - name: Install ELF inspection dependency
         run: python -m pip install --disable-pip-version-check pyelftools
 
-      - name: Inspect RX pool object sections
+      - name: Verify RX pool ISR functions in IRAM
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
         run: |
           python - <<'PY'
           import os
+          import sys
           from pathlib import Path
           from elftools.elf.elffile import ELFFile
           from elftools.elf.sections import SymbolTableSection
 
           build_dir = Path("tests/idf_build/build")
-          candidates = list(build_dir.rglob("*rx_pool.c.obj"))
-
-          if not candidates:
-              candidates = list(build_dir.rglob("*rx_pool.c.o"))
-
-          if not candidates:
-              print("Object files containing rx_pool:")
-              for path in build_dir.rglob("*rx_pool*"):
-                  print(path)
-              raise SystemExit("ERROR: rx_pool object file not found")
-
-          obj_path = candidates[0]
-
+          
+          # Require exactly one final linked ELF file
+          elf_candidates = list(build_dir.glob("*.elf"))
+          if len(elf_candidates) == 0:
+              print("ERROR: Final ELF file not found in build directory")
+              print(f"       Expected *.elf in {build_dir}")
+              sys.exit(1)
+          elif len(elf_candidates) > 1:
+              print("ERROR: Multiple ELF files found in build directory (expected exactly one)")
+              for elf_file in sorted(elf_candidates):
+                  print(f"       {elf_file}")
+              sys.exit(1)
+          
+          elf_path = elf_candidates[0]
+          
           print(f"Target: {os.environ['TARGET']}")
-          print(f"Object: {obj_path}")
+          print(f"Inspecting linked ELF: {elf_path.name}")
+          print()
 
-          with obj_path.open("rb") as f:
+          with elf_path.open("rb") as f:
               elf = ELFFile(f)
 
-              symbols = []
-
+              symbols = {}
               for section in elf.iter_sections():
                   if not isinstance(section, SymbolTableSection):
                       continue
 
                   for symbol in section.iter_symbols():
                       name = symbol.name
-                      index = symbol["st_shndx"]
-
                       if not name:
                           continue
 
+                      index = symbol["st_shndx"]
                       if isinstance(index, int):
                           section_name = elf.get_section(index).name
                       else:
                           section_name = str(index)
 
-                      symbols.append((name, section_name, index))
+                      symbols[name] = section_name
 
-              print("=== RX pool functions ===")
+              # Three mandatory public RX pool ISR entry points
+              mandatory_isr_functions = [
+                  "dmx_rx_pool_reserve_isr",
+                  "dmx_rx_pool_publish_isr",
+                  "dmx_rx_pool_abort_active_isr",
+              ]
 
-              rx_pool_functions = {
+              # Static helper functions - each remaining symbol must be in IRAM
+              helper_functions = [
                   "pool_is_initialized",
                   "kind_is_valid",
                   "start_code_is_rdm",
@@ -100,45 +108,52 @@ jobs:
                   "count_drop",
                   "ring_push",
                   "reserve_index",
-              }
+              ]
 
-              found = False
+              print("=== Mandatory: Public RX pool ISR entry points ===")
+              mandatory_verified = True
+              for func in mandatory_isr_functions:
+                  if func in symbols:
+                      section = symbols[func]
+                      in_iram = section.startswith(".iram")
+                      if in_iram:
+                          print(f"{func:40} ✓ {section}")
+                      else:
+                          print(f"{func:40} ✗ {section}")
+                          mandatory_verified = False
+                  else:
+                      print(f"{func:40} ✗ MISSING (not in ELF)")
+                      mandatory_verified = False
 
-              for name, section_name, index in symbols:
-                  if (
-                      name.startswith("dmx_rx_pool_")
-                      or name in rx_pool_functions
-                  ):
-                      print(f"{name} | {section_name}")
-                      found = True
+              print()
+              print("=== Helper functions (may be inlined, but each remaining")
+              print("    symbol must be in IRAM) ===")
+              helper_in_iram = True
+              for func in helper_functions:
+                  if func in symbols:
+                      section = symbols[func]
+                      in_iram = section.startswith(".iram")
+                      if in_iram:
+                          print(f"{func:40} {section}")
+                      else:
+                          print(f"{func:40} {section} (WARNING: not in IRAM)")
+                          helper_in_iram = False
+                  else:
+                      print(f"{func:40} (inlined)")
 
-              if not found:
-                  raise SystemExit("ERROR: No RX pool symbols found")
-
-              print("=== Undefined external symbols ===")
-
-              undefined = []
-
-              for name, section_name, index in symbols:
-                  if section_name == "SHN_UNDEF":
-                      undefined.append(name)
-
-              for name in sorted(set(undefined)):
-                  print(name)
-
-              print("=== IRAM functions in RX pool object ===")
-
-              iram_functions = []
-
-              for name, section_name, index in symbols:
-                  if section_name.startswith(".iram") and name:
-                      iram_functions.append((name, section_name))
-
-              for name, section_name in sorted(set(iram_functions)):
-                  print(f"{name} | {section_name}")
-
-              if not iram_functions:
-                  raise SystemExit("ERROR: No IRAM functions found")
+              print()
+              if not mandatory_verified:
+                  print("FAIL: Some mandatory RX pool ISR entry points are missing")
+                  print("      or not in IRAM sections")
+                  sys.exit(1)
+              
+              if not helper_in_iram:
+                  print("FAIL: Some helper functions are present but not in IRAM")
+                  sys.exit(1)
+              
+              print("PASS: All mandatory RX pool ISR functions in IRAM")
+              print("      (helpers either inlined or in IRAM)")
+              sys.exit(0)
           PY
 
       - name: Upload ESP-IDF build artifacts

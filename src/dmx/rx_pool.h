@@ -13,6 +13,12 @@ extern "C" {
  * portMUX. ISR variants require the caller to hold that same portMUX
  * using taskENTER_CRITICAL_ISR().
  * Initialization must be exclusive with all other operations.
+ *
+ * IMPORTANT: On ESP32 targets, the pool and all caller-provided metadata
+ * accessed during ISR execution must reside in internal DRAM. This ensures
+ * the data remains accessible when flash cache is disabled during ISR
+ * handling. The RX pool functions are marked IRAM_ATTR; the caller must
+ * ensure the pool structure and metadata parameters are in DRAM.
  */
 enum {
   DMX_RX_POOL_BUFFER_COUNT = 3,

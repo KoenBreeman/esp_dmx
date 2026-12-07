@@ -1,0 +1,105 @@
+diff --git a/src/dmx/rx_pool.h b/src/dmx/rx_pool.h
+--- a/src/dmx/rx_pool.h
++++ b/src/dmx/rx_pool.h
+@@ -125,9 +125,17 @@
+ bool dmx_rx_pool_acquire(dmx_rx_pool_t *pool, dmx_rx_frame_kind_t kind,
+                          dmx_rx_lease_t *lease);
+
++/* Acquire the oldest READY frame, regardless of whether it is DMX or RDM.
++ * Ordering is determined by the sequence assigned when the buffer is
++ * reserved. The caller must serialize task-context pool operations with the
++ * owning driver's portMUX, just like dmx_rx_pool_acquire().
++ */
++bool dmx_rx_pool_acquire_next(dmx_rx_pool_t *pool,
++                              dmx_rx_lease_t *lease);
++
+ /* Validate owner, epoch, index, state, generation, kind and payload pointer;
+  * on success transition LEASED -> FREE and invalidate this lease value. */
+ bool dmx_rx_pool_release(dmx_rx_pool_t *pool, dmx_rx_lease_t *lease);
+diff --git a/src/dmx/rx_pool.c b/src/dmx/rx_pool.c
+--- a/src/dmx/rx_pool.c
++++ b/src/dmx/rx_pool.c
+@@ -427,6 +427,75 @@
+
+   return false;
+ }
+
++bool dmx_rx_pool_acquire_next(
++    dmx_rx_pool_t *pool, dmx_rx_lease_t *lease) {
++  if (lease == NULL) {
++    return false;
++  }
++
++  memset(lease, 0, sizeof(*lease));
++
++  if (!pool_is_initialized(pool)) {
++    return false;
++  }
++
++  dmx_rx_ready_ring_t *ring = NULL;
++
++  if (pool->dmx_ready.count == 0) {
++    ring = &pool->rdm_ready;
++  } else if (pool->rdm_ready.count == 0) {
++    ring = &pool->dmx_ready;
++  } else {
++    const uint8_t dmx_index =
++        pool->dmx_ready.indices[pool->dmx_ready.head];
++    const uint8_t rdm_index =
++        pool->rdm_ready.indices[pool->rdm_ready.head];
++
++    if (dmx_index >= DMX_RX_POOL_BUFFER_COUNT ||
++        rdm_index >= DMX_RX_POOL_BUFFER_COUNT) {
++      if (dmx_index >= DMX_RX_POOL_BUFFER_COUNT) {
++        ring = &pool->dmx_ready;
++      } else {
++        ring = &pool->rdm_ready;
++      }
++    } else {
++      const uint32_t dmx_sequence =
++          pool->buffers[dmx_index].metadata.sequence;
++      const uint32_t rdm_sequence =
++          pool->buffers[rdm_index].metadata.sequence;
++
++      /* Signed subtraction handles wrap while fewer than 2^31 frames can
++       * be outstanding; this pool can hold at most three. */
++      ring = (int32_t)(dmx_sequence - rdm_sequence) < 0
++                 ? &pool->dmx_ready
++                 : &pool->rdm_ready;
++    }
++  }
++
++  if (ring == NULL) {
++    return false;
++  }
++
++  uint8_t index;
++  while (ring_pop(ring, &index)) {
++    if (index >= DMX_RX_POOL_BUFFER_COUNT) {
++      continue;
++    }
++
++    dmx_rx_buffer_t *buffer = &pool->buffers[index];
++    if (buffer->state != DMX_RX_BUFFER_READY ||
++        !kind_is_valid(buffer->kind)) {
++      continue;
++    }
++
++    buffer->state = DMX_RX_BUFFER_LEASED;
++    lease->owner = pool;
++    lease->data = buffer->data;
++    lease->metadata = buffer->metadata;
++    lease->epoch = pool->epoch;
++    lease->incarnation = pool->incarnation;
++    lease->generation = buffer->generation;
++    lease->index = index;
++    lease->kind = buffer->kind;
++    lease->valid = true;
++    return true;
++  }
++
++  return false;
++}
++
+ bool dmx_rx_pool_release(
+     dmx_rx_pool_t *pool, dmx_rx_lease_t *lease) {

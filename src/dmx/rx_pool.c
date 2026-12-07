@@ -7,13 +7,12 @@
 
 #if defined(ESP_PLATFORM) || defined(ARDUINO_ARCH_ESP32)
 #include "esp_attr.h"
-#include "esp_idf_version.h"
 
-#if defined(CONFIG_DMX_ISR_IN_IRAM) || ESP_IDF_VERSION_MAJOR < 5
-#define DMX_RX_ISR_ATTR IRAM_ATTR
-#else
-#define DMX_RX_ISR_ATTR
+#if !defined(IRAM_ATTR)
+#error "IRAM_ATTR must be defined by esp_attr.h in esp_dmx RX pool ISR functions"
 #endif
+
+#define DMX_RX_ISR_ATTR IRAM_ATTR
 
 #else
 #define DMX_RX_ISR_ATTR
