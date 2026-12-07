@@ -468,16 +468,13 @@ bool dmx_rx_pool_acquire_next(dmx_rx_pool_t *pool,
     }
 
     /* Step 3: Select oldest by sequence */
-    uint8_t selected_index;
     dmx_rx_frame_kind_t selected_kind;
     dmx_rx_ready_ring_t *selected_ring;
 
     if (dmx_seq < rdm_seq) {
-      selected_index = dmx_index;
       selected_kind = DMX_RX_FRAME_KIND_DMX;
       selected_ring = &pool->dmx_ready;
     } else if (rdm_seq < dmx_seq) {
-      selected_index = rdm_index;
       selected_kind = DMX_RX_FRAME_KIND_RDM;
       selected_ring = &pool->rdm_ready;
     } else {
