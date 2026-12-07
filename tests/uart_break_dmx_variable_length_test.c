@@ -59,6 +59,7 @@ static void test_variable_dmx_frame_lengths(void) {
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease1));
   assert(lease1.metadata.size == 25);
   printf("✓ Frame 1: 25 bytes received and published\n");
+  assert(dmx_rx_pool_release(&lease1));
 
   /* Simulate receiving 64-byte frame */
   printf("Simulating 64-byte DMX frame + BREAK\n");
@@ -69,6 +70,7 @@ static void test_variable_dmx_frame_lengths(void) {
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease2));
   assert(lease2.metadata.size == 64);
   printf("✓ Frame 2: 64 bytes received and published\n");
+  assert(dmx_rx_pool_release(&lease2));
 
   /* Simulate receiving 512-byte frame */
   printf("Simulating 512-byte DMX frame + BREAK\n");
@@ -79,6 +81,7 @@ static void test_variable_dmx_frame_lengths(void) {
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease3));
   assert(lease3.metadata.size == 512);
   printf("✓ Frame 3: 512 bytes received and published\n");
+  assert(dmx_rx_pool_release(&lease3));
 
   /* Simulate receiving 25-byte frame again */
   printf("Simulating 25-byte DMX frame + BREAK (again)\n");
@@ -89,6 +92,7 @@ static void test_variable_dmx_frame_lengths(void) {
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease4));
   assert(lease4.metadata.size == 25);
   printf("✓ Frame 4: 25 bytes received and published\n");
+  assert(dmx_rx_pool_release(&lease4));
 
   printf("✅ Test passed: Variable frame lengths work correctly\n");
 }
@@ -112,6 +116,7 @@ static void test_first_frame_after_init(void) {
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
   assert(lease.metadata.size == 50);
   printf("✓ First frame: 50 bytes published correctly\n");
+  assert(dmx_rx_pool_release(&lease));
   
   printf("✅ Test passed: First frame initialization safe\n");
 }
@@ -152,14 +157,17 @@ static void test_rdm_interleaved_with_dmx(void) {
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
   assert(lease.metadata.size == 100);
   printf("✓ Acquired DMX frame 1: 100 bytes\n");
+  assert(dmx_rx_pool_release(&lease));
 
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_RDM, &lease));
   assert(lease.metadata.size == 26);
   printf("✓ Acquired RDM response: 26 bytes\n");
+  assert(dmx_rx_pool_release(&lease));
 
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
   assert(lease.metadata.size == 50);
   printf("✓ Acquired DMX frame 2: 50 bytes (new length)\n");
+  assert(dmx_rx_pool_release(&lease));
 
   printf("✅ Test passed: RDM and DMX interleaving works correctly\n");
 }
@@ -193,6 +201,7 @@ static void test_no_double_publication(void) {
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
   assert(lease.index == idx);
   printf("✓ Frame acquired correctly\n");
+  assert(dmx_rx_pool_release(&lease));
 
   printf("✅ Test passed: Double publication prevented\n");
 }
@@ -227,6 +236,7 @@ static void test_buffer_pool_exhaustion(void) {
   /* Acquire first frame to free a buffer */
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
   printf("✓ Acquired first frame, freeing buffer\n");
+  assert(dmx_rx_pool_release(&lease));
 
   /* Now reserve should succeed */
   idx4 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
@@ -267,10 +277,12 @@ static void test_length_change_with_active_buffer(void) {
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease1));
   assert(lease1.metadata.size == 512);
   printf("✓ Frame 1 retrieved: 512 bytes\n");
+  assert(dmx_rx_pool_release(&lease1));
 
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease2));
   assert(lease2.metadata.size == 25);
   printf("✓ Frame 2 retrieved: 25 bytes (length change detected)\n");
+  assert(dmx_rx_pool_release(&lease2));
 
   printf("✅ Test passed: Length changes handled correctly\n");
 }
@@ -306,6 +318,8 @@ static void test_sequence_numbers_preserved(void) {
     assert(lease.metadata.sequence > last_sequence);
     last_sequence = lease.metadata.sequence;
     printf("  Sequence: %llu\n", (unsigned long long)lease.metadata.sequence);
+    
+    assert(dmx_rx_pool_release(&lease));
   }
 
   printf("✅ Test passed: Sequence numbers strictly increasing across variable lengths\n");
