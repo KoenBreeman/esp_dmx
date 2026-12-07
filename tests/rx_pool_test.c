@@ -20,7 +20,7 @@ static dmx_rx_frame_metadata_t metadata(size_t size, uint8_t start_code) {
   return result;
 }
 
-static uint32_t reserved_sequence(dmx_rx_pool_t *pool, uint8_t index) {
+static uint64_t reserved_sequence(dmx_rx_pool_t *pool, uint8_t index) {
   return pool->buffers[index].metadata.sequence;
 }
 
@@ -76,7 +76,7 @@ static void test_dmx_ring_fifo_and_independent_leases(void) {
   dmx_rx_pool_init(&pool, 2);
 
   uint8_t indices[2];
-  uint32_t sequences[2];
+  uint64_t sequences[2];
   dmx_rx_frame_metadata_t info = metadata(65, 0x00);
 
   for (size_t i = 0; i < 2; ++i) {
@@ -128,7 +128,7 @@ static void test_ring_wraparound_fifo(void) {
     assert(dmx_rx_pool_publish(&pool, index, &info));
   }
 
-  const uint32_t expected_sequences[] = {3, 4, 5};
+  const uint64_t expected_sequences[] = {3, 4, 5};
   const uint8_t expected_indices[] = {2, 0, 1};
   dmx_rx_lease_t lease;
   for (size_t i = 0; i < 3; ++i) {
@@ -145,7 +145,7 @@ static void test_rdm_ring_fifo_and_kind_isolation(void) {
   dmx_rx_pool_init(&pool, 3);
 
   uint8_t indices[3];
-  uint32_t sequences[3];
+  uint64_t sequences[3];
   dmx_rx_frame_metadata_t info = metadata(26, 0xcc);
 
   for (size_t i = 0; i < 3; ++i) {
@@ -670,6 +670,71 @@ static void test_isr_abort_and_invalid_publish(void) {
   assert(!dmx_rx_pool_abort_active_isr(&pool, index));
 }
 
+static void test_sequence_counter_exhaustion(void) {
+  dmx_rx_pool_t pool;
+  dmx_rx_pool_init(&pool, 100);
+
+  dmx_rx_frame_metadata_t info = metadata_for_kind(DMX_RX_FRAME_KIND_DMX);
+
+  /* Step 1: Reserve and publish one DMX frame with normal low sequence */
+  uint8_t first_index = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_DMX);
+  assert(first_index != DMX_RX_POOL_INVALID_INDEX);
+  uint64_t first_sequence = pool.buffers[first_index].metadata.sequence;
+  assert(first_sequence == 1);  /* First sequence after pool init */
+  assert(pool.dropped_dmx == 0);
+  assert(pool.dropped_total == 0);
+
+  assert(dmx_rx_pool_publish(&pool, first_index, &info));
+  assert(pool.buffers[first_index].metadata.sequence == first_sequence);
+
+  /* Step 2: Set next_sequence to UINT64_MAX - 1
+   * This simulates reaching near exhaustion during system lifetime.
+   * In production, this would result from many prior frames. */
+  pool.next_sequence = UINT64_MAX - 1;
+
+  /* Step 3: Reserve and publish second DMX frame; should get sequence UINT64_MAX - 1 */
+  uint8_t second_index = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_DMX);
+  assert(second_index != DMX_RX_POOL_INVALID_INDEX);
+  assert(pool.buffers[second_index].metadata.sequence == UINT64_MAX - 1);
+  assert(pool.dropped_dmx == 0);
+  assert(pool.dropped_total == 0);
+
+  assert(dmx_rx_pool_publish(&pool, second_index, &info));
+  uint64_t second_sequence = pool.buffers[second_index].metadata.sequence;
+  assert(second_sequence == UINT64_MAX - 1);
+
+  /* Step 4: Try to reserve when next_sequence is now UINT64_MAX
+   * This reserve should fail due to exhaustion check */
+  uint8_t failed_index = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_DMX);
+  assert(failed_index == DMX_RX_POOL_INVALID_INDEX);
+  assert(pool.dropped_dmx == 1);
+  assert(pool.dropped_total == 1);
+
+  /* Step 5: Acquire both READY frames and verify their sequences are preserved */
+  dmx_rx_lease_t lease;
+
+  /* Acquire first frame (oldest) */
+  assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
+  assert(lease.index == first_index);
+  assert(lease.metadata.sequence == first_sequence);
+  assert(dmx_rx_pool_release(&pool, &lease));
+
+  /* Acquire second frame (newest, before exhaustion) */
+  assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
+  assert(lease.index == second_index);
+  assert(lease.metadata.sequence == second_sequence);
+  assert(dmx_rx_pool_release(&pool, &lease));
+
+  /* Step 6: Verify further reserves continue to fail */
+  uint8_t final_index = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_DMX);
+  assert(final_index == DMX_RX_POOL_INVALID_INDEX);
+  assert(pool.dropped_dmx == 2);
+  assert(pool.dropped_total == 2);
+
+  /* Step 7: Verify no more frames are available to acquire */
+  assert(!dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
+}
+
 int main(void) {
   test_reserved_policy_and_rdm_fallback();
   test_dmx_ring_fifo_and_independent_leases();
@@ -688,6 +753,7 @@ int main(void) {
   test_invalid_state_transitions_and_repeated_operations();
   test_active_and_ready_exhaustion_recovery();
   test_all_buffers_unavailable_drops_rdm();
+  test_sequence_counter_exhaustion();
 
   test_isr_reserve_publish_and_acquire();
   test_isr_rdm_reservation_and_fallback();

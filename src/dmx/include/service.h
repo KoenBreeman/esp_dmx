@@ -127,6 +127,7 @@ typedef struct dmx_driver_t {
 #endif
   // RX frame pool
   dmx_rx_pool_t rx_pool;
+  uint8_t rx_active_index;  // Tracks active buffer during ISR frame reception (0-2 or 0xFF sentinel)
 
   // Data buffer
   struct dmx_driver_dmx_t {

@@ -185,6 +185,9 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   driver->dmx.last_request_pid = 0;
   driver->dmx.last_request_pid_repeats = 0;
 
+  // RX pool state
+  driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
+
   // RDM responder configuration
   driver->rdm.tn = 0;
 

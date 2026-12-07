@@ -43,7 +43,7 @@ typedef struct {
   size_t size; /* Captured bytes, including the start code. */
   uint8_t start_code;
   int32_t error; /* Integer representation of a dmx_err_t value. */
-  uint32_t sequence;
+  uint64_t sequence;
   uint32_t dropped_before; /* Supplied by the RX producer; preserved by pool. */
 } dmx_rx_frame_metadata_t;
 
@@ -69,7 +69,8 @@ typedef struct dmx_rx_pool_t {
   uint64_t epoch;
   uint64_t incarnation;
   uint64_t next_generation; /* Zero means generation tokens are exhausted. */
-  uint32_t next_sequence;
+  uint64_t next_sequence; /* Sequence counter: assigned under pool's portMUX.
+                            * Exhaustion (UINT64_MAX) causes reserve to fail safely. */
   uint32_t dropped_total;
   uint32_t dropped_dmx;
   uint32_t dropped_rdm;
@@ -137,6 +138,11 @@ bool dmx_rx_pool_abort_active_isr(dmx_rx_pool_t *pool,
  * non-NULL output lease is cleared on every failed call. */
 bool dmx_rx_pool_acquire(dmx_rx_pool_t *pool, dmx_rx_frame_kind_t kind,
                          dmx_rx_lease_t *lease);
+
+/* Acquire oldest READY frame from either DMX or RDM ring by sequence.
+ * Caller must hold owning port's portMUX. Transitions READY -> LEASED.
+ * A non-NULL output lease is cleared on every failed call. */
+bool dmx_rx_pool_acquire_next(dmx_rx_pool_t *pool, dmx_rx_lease_t *lease);
 
 /* Validate owner, epoch, index, state, generation, kind and payload pointer;
  * on success transition LEASED -> FREE and invalidate this lease value. */

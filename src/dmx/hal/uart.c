@@ -75,14 +75,29 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
     // DMX Receive ####################################################
     if (intr_flags & DMX_INTR_RX_ALL) {
-      // Read data into the DMX buffer if there is enough space
+      // Determine target buffers: always write to dmx.data (fallback),
+      // and also to pool buffer if one is reserved
+      uint8_t rx_index;
+      taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+      rx_index = driver->rx_active_index;
+      taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+
+      // Read data into the target buffer if there is enough space
       int dmx_head;
       taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
       dmx_head = driver->dmx.head;
       taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
       if (dmx_head >= 0 && dmx_head < DMX_PACKET_SIZE_MAX) {
         int read_len = DMX_PACKET_SIZE_MAX - dmx_head;
+        // Always write to fallback buffer for immediate reader access
         dmx_uart_read_rxfifo(dmx_num, &driver->dmx.data[dmx_head], &read_len);
+
+        // Also write to pool buffer if one is reserved
+        if (rx_index != DMX_RX_POOL_INVALID_INDEX) {
+          uint8_t *pool_buffer = driver->rx_pool.buffers[rx_index].data;
+          memcpy(&pool_buffer[dmx_head], &driver->dmx.data[dmx_head], read_len);
+        }
+
         dmx_head += read_len;
         taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
         driver->dmx.head = dmx_head;
@@ -112,8 +127,14 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
         }
 
-        // Reset the DMX buffer for the next packet
+        // Reset for next frame. Pool buffer will be reserved after start code is known.
         taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+        // Abort active pool buffer if one is reserved; free it safely before resetting
+        uint8_t active_index = driver->rx_active_index;
+        if (active_index != DMX_RX_POOL_INVALID_INDEX) {
+          dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
+          driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
+        }
         driver->dmx.status = DMX_STATUS_RECEIVING;
         driver->dmx.progress = DMX_PROGRESS_IN_BREAK;
         driver->dmx.head = 0;
@@ -157,6 +178,16 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
         }
 
+        // Reserve pool buffer if not yet reserved (only once per frame at start code detection)
+        taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+        if (driver->rx_active_index == DMX_RX_POOL_INVALID_INDEX) {
+          dmx_rx_frame_kind_t kind = (rdm_type != RDM_TYPE_IS_NOT_RDM)
+                                       ? DMX_RX_FRAME_KIND_RDM
+                                       : DMX_RX_FRAME_KIND_DMX;
+          driver->rx_active_index = dmx_rx_pool_reserve_isr(&driver->rx_pool, kind);
+        }
+        taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+
         // Set inter-slot timer for RDM response packets
         if (driver->is_controller && rdm_type != RDM_TYPE_IS_NOT_RDM) {
           dmx_timer_set_counter(dmx_num, 0);
@@ -187,6 +218,14 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           }
           if (delimiter_idx > 8) {
             rdm_type = RDM_TYPE_IS_NOT_RDM;
+            // Abort active pool buffer if one is reserved
+            taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+            uint8_t active_index = driver->rx_active_index;
+            if (active_index != DMX_RX_POOL_INVALID_INDEX) {
+              dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
+              driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
+            }
+            taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
             continue;  // Packet is malformed - treat it as DMX
           }
 
@@ -196,6 +235,14 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
             break;  // Haven't received full RDM_PID_DISC_UNIQUE_BRANCH response
           } else if (!rdm_read_header(dmx_num, NULL)) {
             rdm_type = RDM_TYPE_IS_NOT_RDM;
+            // Abort active pool buffer if one is reserved
+            taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+            uint8_t active_index = driver->rx_active_index;
+            if (active_index != DMX_RX_POOL_INVALID_INDEX) {
+              dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
+              driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
+            }
+            taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
             continue;  // Packet is malformed - treat it as DMX
           } else {
             driver->dmx.last_responder_pid = RDM_PID_DISC_UNIQUE_BRANCH;
@@ -213,12 +260,28 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
                      !rdm_cc_is_valid(driver->dmx.data[20]) ||
                      (msg_len = driver->dmx.data[2]) < sizeof(rdm_header_t)) {
             rdm_type = RDM_TYPE_IS_NOT_RDM;
+            // Abort active pool buffer if one is reserved
+            taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+            uint8_t active_index = driver->rx_active_index;
+            if (active_index != DMX_RX_POOL_INVALID_INDEX) {
+              dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
+              driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
+            }
+            taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
             continue;  // Packet is malformed - treat it as DMX
           } else if (dmx_head < msg_len + 2) {
             packet_is_complete = false;
             break;  // Haven't received full RDM packet and checksum yet
           } else if (!rdm_read_header(dmx_num, NULL)) {
             rdm_type = RDM_TYPE_IS_NOT_RDM;
+            // Abort active pool buffer if one is reserved
+            taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+            uint8_t active_index = driver->rx_active_index;
+            if (active_index != DMX_RX_POOL_INVALID_INDEX) {
+              dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
+              driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
+            }
+            taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
             continue;  // Packet is malformed - treat it as DMX
           } else {
             bool responder_sent_last;
@@ -269,10 +332,37 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
       }
       dmx_timer_stop(dmx_num);
 
-      // Set driver flags and notify task
+      // Publish to pool if buffer is active, else keep in fallback buffer
       taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+      uint8_t rx_index = driver->rx_active_index;
+      uint8_t start_code = driver->dmx.data[0];  // Always read from driver buffer (populated during parsing)
+
+      if (rx_index != DMX_RX_POOL_INVALID_INDEX) {
+        // Determine frame kind based on start code
+        dmx_rx_frame_kind_t kind = DMX_RX_FRAME_KIND_DMX;
+        if (start_code == RDM_SC || start_code == RDM_PREAMBLE || start_code == RDM_DELIMITER) {
+          kind = DMX_RX_FRAME_KIND_RDM;
+        }
+
+        // Prepare metadata
+        // Note: sequence is already assigned by dmx_rx_pool_reserve_isr()
+        dmx_rx_frame_metadata_t metadata;
+        metadata.size = dmx_head;
+        metadata.start_code = start_code;
+        metadata.error = err;
+        metadata.dropped_before = 0;  // ISR doesn't track drops per frame
+
+        // Try to publish to pool (must be under spinlock per rx_pool.h requirements)
+        if (!dmx_rx_pool_publish_isr(&driver->rx_pool, rx_index, &metadata)) {
+          // If publish fails, the buffer was consumed and freed.
+          rx_index = DMX_RX_POOL_INVALID_INDEX;
+        }
+      }
+
+      // Set driver flags and notify task
       driver->dmx.progress = DMX_PROGRESS_COMPLETE;
       driver->dmx.status = DMX_STATUS_IDLE;  // Could still be receiving data
+      driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;  // Reset for next frame
       if (driver->task_waiting) {
         xTaskNotifyFromISR(driver->task_waiting, err, eSetValueWithOverwrite,
                            &task_awoken);

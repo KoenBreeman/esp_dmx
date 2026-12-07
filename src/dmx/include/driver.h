@@ -353,6 +353,40 @@ size_t dmx_send(dmx_port_t dmx_num);
  */
 bool dmx_wait_sent(dmx_port_t dmx_num, TickType_t wait_ticks);
 
+/**
+ * @brief Receives the next available DMX or RDM frame from the RX pool in
+ * global order (oldest first). This is a blocking function that uses the same
+ * notification mechanism as dmx_receive_num().
+ *
+ * @note This function uses FreeRTOS direct-to-task notifications to block and
+ * unblock. Using task notifications on the same task that calls this function
+ * can lead to undesired behavior and program instability.
+ *
+ * @note The caller owns the returned lease and must call dmx_pool_release_lease()
+ * when done reading the frame data.
+ *
+ * @param dmx_num The DMX port number.
+ * @param[out] lease A pointer to a dmx_rx_lease_t structure to receive the
+ * frame ownership. The lease contains a pointer to the buffer data and metadata.
+ * @param wait_ticks The number of ticks to wait before this function times out.
+ * @retval true if a frame was successfully leased.
+ * @retval false if no frame was available or the function timed out.
+ */
+bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
+                           TickType_t wait_ticks);
+
+/**
+ * @brief Releases a leased DMX or RDM frame back to the RX pool. This function
+ * must be called after dmx_receive_pool_next() when the application is done
+ * reading the frame data.
+ *
+ * @param dmx_num The DMX port number.
+ * @param[in] lease A pointer to the dmx_rx_lease_t structure to release.
+ * @retval true if the lease was successfully released.
+ * @retval false if the lease was invalid or already released.
+ */
+bool dmx_pool_release_lease(dmx_port_t dmx_num, dmx_rx_lease_t *lease);
+
 #ifdef __cplusplus
 }
 #endif

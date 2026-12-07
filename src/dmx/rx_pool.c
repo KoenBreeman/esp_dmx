@@ -157,6 +157,11 @@ static DMX_RX_ISR_ATTR bool reserve_index(
     return false;
   }
 
+  /* Sequence counter exhaustion: fail safely without blocking. */
+  if (pool->next_sequence == UINT64_MAX) {
+    return false;
+  }
+
   buffer->state = DMX_RX_BUFFER_ACTIVE;
   buffer->kind = kind;
   buffer->generation = pool->next_generation;
@@ -168,10 +173,6 @@ static DMX_RX_ISR_ATTR bool reserve_index(
   }
 
   buffer->metadata.sequence = pool->next_sequence++;
-
-  if (pool->next_sequence == 0) {
-    pool->next_sequence = 1;
-  }
 
   return true;
 }
@@ -208,12 +209,7 @@ DMX_RX_ISR_ATTR uint8_t dmx_rx_pool_reserve_isr(
     return DMX_RX_POOL_INVALID_INDEX;
   }
 
-  if (kind == DMX_RX_FRAME_KIND_RDM &&
-      reserve_index(pool, 0, kind)) {
-    return 0;
-  }
-
-  for (uint8_t index = 1;
+  for (uint8_t index = 0;
        index < DMX_RX_POOL_BUFFER_COUNT;
        ++index) {
     if (reserve_index(pool, index, kind)) {
@@ -269,7 +265,7 @@ bool dmx_rx_pool_publish(
   }
 
   uint64_t generation = buffer->generation;
-  uint32_t sequence = buffer->metadata.sequence;
+  uint64_t sequence = buffer->metadata.sequence;
 
   buffer->metadata = *metadata;
   buffer->metadata.sequence = sequence;
@@ -421,6 +417,109 @@ bool dmx_rx_pool_acquire(
     lease->generation = buffer->generation;
     lease->index = index;
     lease->kind = kind;
+    lease->valid = true;
+
+    return true;
+  }
+
+  return false;
+}
+
+bool dmx_rx_pool_acquire_next(dmx_rx_pool_t *pool,
+                               dmx_rx_lease_t *lease) {
+  if (!pool_is_initialized(pool) || lease == NULL) {
+    memset(lease, 0, sizeof(*lease));
+    return false;
+  }
+
+  memset(lease, 0, sizeof(*lease));
+
+  /* Loop: peek both rings, compare sequences, pop oldest, revalidate */
+  while (true) {
+    uint8_t dmx_index = DMX_RX_POOL_INVALID_INDEX;
+    uint8_t rdm_index = DMX_RX_POOL_INVALID_INDEX;
+    uint64_t dmx_seq = UINT64_MAX;
+    uint64_t rdm_seq = UINT64_MAX;
+
+    /* Step 1: Peek both ring heads (non-destructive) */
+    if (pool->dmx_ready.count > 0) {
+      dmx_index = pool->dmx_ready.indices[pool->dmx_ready.head];
+    }
+
+    if (pool->rdm_ready.count > 0) {
+      rdm_index = pool->rdm_ready.indices[pool->rdm_ready.head];
+    }
+
+    /* Step 2: Validate indices and extract sequences */
+    if (dmx_index < DMX_RX_POOL_BUFFER_COUNT) {
+      dmx_rx_buffer_t *buf = &pool->buffers[dmx_index];
+      if (buf->state == DMX_RX_BUFFER_READY &&
+          buf->kind == DMX_RX_FRAME_KIND_DMX) {
+        dmx_seq = buf->metadata.sequence;
+      }
+    }
+
+    if (rdm_index < DMX_RX_POOL_BUFFER_COUNT) {
+      dmx_rx_buffer_t *buf = &pool->buffers[rdm_index];
+      if (buf->state == DMX_RX_BUFFER_READY &&
+          buf->kind == DMX_RX_FRAME_KIND_RDM) {
+        rdm_seq = buf->metadata.sequence;
+      }
+    }
+
+    /* Step 3: Select oldest by sequence */
+    uint8_t selected_index;
+    dmx_rx_frame_kind_t selected_kind;
+    dmx_rx_ready_ring_t *selected_ring;
+
+    if (dmx_seq < rdm_seq) {
+      selected_index = dmx_index;
+      selected_kind = DMX_RX_FRAME_KIND_DMX;
+      selected_ring = &pool->dmx_ready;
+    } else if (rdm_seq < dmx_seq) {
+      selected_index = rdm_index;
+      selected_kind = DMX_RX_FRAME_KIND_RDM;
+      selected_ring = &pool->rdm_ready;
+    } else {
+      /* Both empty or invalid */
+      return false;
+    }
+
+    /* Step 4: Pop destructively */
+    uint8_t popped_index;
+    if (!ring_pop(selected_ring, &popped_index)) {
+      /* Ring pop failed; should not happen, but bail */
+      return false;
+    }
+
+    /* Step 5: Revalidate after pop (corruption check) */
+    if (popped_index >= DMX_RX_POOL_BUFFER_COUNT) {
+      /* Invalid index after pop; treat as corruption, skip and retry */
+      count_drop(pool, selected_kind);
+      continue;
+    }
+
+    dmx_rx_buffer_t *buffer = &pool->buffers[popped_index];
+
+    if (buffer->state != DMX_RX_BUFFER_READY ||
+        buffer->kind != selected_kind) {
+      /* Corruption: state or kind mismatch; skip and retry */
+      count_drop(pool, selected_kind);
+      continue;
+    }
+
+    /* Step 6: Transition READY -> LEASED */
+    buffer->state = DMX_RX_BUFFER_LEASED;
+
+    /* Step 7: Populate lease */
+    lease->owner = pool;
+    lease->data = buffer->data;
+    lease->metadata = buffer->metadata;
+    lease->epoch = pool->epoch;
+    lease->incarnation = pool->incarnation;
+    lease->generation = buffer->generation;
+    lease->index = popped_index;
+    lease->kind = selected_kind;
     lease->valid = true;
 
     return true;
