@@ -209,7 +209,12 @@ DMX_RX_ISR_ATTR uint8_t dmx_rx_pool_reserve_isr(
     return DMX_RX_POOL_INVALID_INDEX;
   }
 
-  for (uint8_t index = 0;
+  if (kind == DMX_RX_FRAME_KIND_RDM &&
+      reserve_index(pool, 0, kind)) {
+    return 0;
+  }
+
+  for (uint8_t index = 1;
        index < DMX_RX_POOL_BUFFER_COUNT;
        ++index) {
     if (reserve_index(pool, index, kind)) {
