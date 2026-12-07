@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
 
@@ -122,6 +123,6 @@ void app_main(void) {
   }
 
   printf("\nAll ISR function tests passed successfully!\n");
-  printf("DMX dropped: %u, RDM dropped: %u, Total dropped: %u\n",
+  printf("DMX dropped: %" PRIu32 ", RDM dropped: %" PRIu32 ", Total dropped: %" PRIu32 "\n",
          pool.dropped_dmx, pool.dropped_rdm, pool.dropped_total);
 }
