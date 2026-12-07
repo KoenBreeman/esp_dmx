@@ -134,15 +134,24 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
     }
 
     // Iterate through all sub-devices and update the parameter
+    // Only update devices that actually have the parameter defined
     uint8_t pd[231];
     format = definition->set.request.format;
     size_t size = rdm_read_pd(dmx_num, format, pd, header->pdl);
-    for (int i = RDM_SUB_DEVICE_ROOT; i < RDM_SUB_DEVICE_MAX; ++i) {
-      dmx_parameter_set(dmx_num, i, header->pid, pd, size);
+    
+    // Always update root device
+    dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, header->pid, pd, size);
+    
+    // Update all existing sub-devices
+    for (int i = RDM_SUB_DEVICE_ROOT + 1; i < RDM_SUB_DEVICE_MAX; ++i) {
+      if (dmx_sub_device_exists(dmx_num, i)) {
+        dmx_parameter_set(dmx_num, i, header->pid, pd, size);
+      }
     }
     return rdm_write_ack(dmx_num, header, NULL, NULL, 0);
   }
 }
+
 
 bool rdm_definition_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                         rdm_pid_t pid,

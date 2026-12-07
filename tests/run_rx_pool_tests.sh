@@ -2,6 +2,11 @@
 #!/bin/sh
 set -eu
 
+echo "======================================"
+echo "RX Pool Tests"
+echo "======================================"
+echo ""
+
 cc -std=c11 -Wall -Wextra -Werror -pedantic \
   -DDMX_RX_POOL_HOST_TEST=1 \
   -Isrc src/dmx/rx_pool.c tests/rx_pool_test.c \
@@ -24,3 +29,31 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic \
   -o /tmp/esp_dmx_rx_pool_generation_overflow_test
 
 /tmp/esp_dmx_rx_pool_generation_overflow_test
+
+echo ""
+echo "======================================"
+echo "RDM Sub-device Tests"
+echo "======================================"
+echo ""
+
+cc -std=c11 -Wall -Wextra -Werror -pedantic \
+  -DDMX_HOST_TEST=1 \
+  -Isrc \
+  tests/rdm_subdevice_test.c \
+  -o /tmp/esp_dmx_rdm_subdevice_test
+
+/tmp/esp_dmx_rdm_subdevice_test
+
+cc -std=c11 -Wall -Wextra -Werror -pedantic \
+  -DDMX_HOST_TEST=1 \
+  -Isrc \
+  tests/rdm_subdevice_integration_test.c \
+  -o /tmp/esp_dmx_rdm_subdevice_integration_test
+
+/tmp/esp_dmx_rdm_subdevice_integration_test
+
+echo ""
+echo "======================================"
+echo "All tests passed!"
+echo "======================================"
+

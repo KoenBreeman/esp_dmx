@@ -64,6 +64,7 @@ idf_component_register(
        "src/rdm/responder/sensor_parameter.c"
        "src/rdm/responder/power_lamp.c"
        "src/rdm/responder/utils.c"
+       "src/rdm/responder/subdevice.c"
   INCLUDE_DIRS "src"
   REQUIRES ${ESP_DMX_REQUIRES}
 )

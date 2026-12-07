@@ -20,6 +20,47 @@ dmx_device_t *dmx_device_get(dmx_port_t dmx_num, dmx_device_num_t device_num) {
   return device;
 }
 
+static dmx_device_t *dmx_device_create(dmx_port_t dmx_num, dmx_device_num_t device_num) {
+  assert(dmx_num < DMX_NUM_MAX);
+  assert(device_num > RDM_SUB_DEVICE_ROOT && device_num < RDM_SUB_DEVICE_MAX);
+  assert(dmx_driver_is_installed(dmx_num));
+
+  dmx_driver_t *const driver = dmx_driver[dmx_num];
+  const uint32_t sub_device_param_size =
+      sizeof(dmx_device_t) + (driver->device.parameter_count.sub_devices * sizeof(dmx_parameter_t));
+
+  // Allocate memory for the new device
+  dmx_device_t *new_device = malloc(sub_device_param_size);
+  if (new_device == NULL) {
+    DMX_ERR("failed to allocate memory for sub-device");
+    return NULL;
+  }
+
+  // Initialize the new device
+  new_device->num = device_num;
+  new_device->next = NULL;
+  for (int i = 0; i < driver->device.parameter_count.sub_devices; ++i) {
+    new_device->parameters[i].pid = 0;
+    new_device->parameters[i].size = 0;
+    new_device->parameters[i].data = NULL;
+    new_device->parameters[i].type = DMX_PARAMETER_TYPE_NULL;
+    new_device->parameters[i].definition = NULL;
+    new_device->parameters[i].callback = NULL;
+  }
+
+  // Find the insertion point in the linked list (keep list sorted by device number)
+  dmx_device_t *current = &driver->device.root;
+  while (current->next != NULL && current->next->num < device_num) {
+    current = current->next;
+  }
+
+  // Insert the new device
+  new_device->next = current->next;
+  current->next = new_device;
+
+  return new_device;
+}
+
 bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
                        rdm_pid_t pid, int type, void *data, size_t size) {
   assert(dmx_num < DMX_NUM_MAX);
@@ -29,10 +70,20 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  // Find the sub-device
+  // Find or create the sub-device
   dmx_device_t *device = dmx_device_get(dmx_num, device_num);
   if (device == NULL) {
-    return false;  // Device does not exist
+    // Device does not exist - create it if it's a sub-device
+    if (device_num == RDM_SUB_DEVICE_ROOT) {
+      return false;  // Root device should always exist
+    }
+    if (driver->device.parameter_count.sub_devices == 0) {
+      return false;  // No sub-device parameter slots configured
+    }
+    device = dmx_device_create(dmx_num, device_num);
+    if (device == NULL) {
+      return false;  // Failed to create device
+    }
   }
 
   // Iterate through parameters until an empty parameter is found

@@ -56,6 +56,11 @@ bool rdm_send_response(dmx_port_t dmx_num) {
        header.sub_device != RDM_SUB_DEVICE_ALL) ||
       header.pdl >= RDM_PD_SIZE_MAX) {
     packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_FORMAT_ERROR);
+  } else if (header.sub_device != RDM_SUB_DEVICE_ROOT && 
+             header.sub_device != RDM_SUB_DEVICE_ALL &&
+             !dmx_sub_device_exists(dmx_num, header.sub_device)) {
+    // Validate that the subdevice exists for non-root, non-all requests
+    packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
   } else {
     // ALL requests use the ROOT definition for PID metadata. Keep header intact
     // so the response handler sees the original ALL sub-device address.

@@ -54,3 +54,4 @@ bool rdm_send_response(dmx_port_t dmx_num);
 #include "rdm/responder/include/queue_status.h"
 #include "rdm/responder/include/rdm_info.h"
 #include "rdm/responder/include/sensor_parameter.h"
+#include "rdm/responder/include/subdevice.h"
