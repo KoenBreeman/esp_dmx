@@ -44,56 +44,48 @@ static void test_variable_dmx_frame_lengths(void) {
   printf("\n=== Test: Variable DMX frame lengths ===\n");
   
   dmx_rx_pool_t pool;
+  uint8_t idx1, idx2, idx3, idx4;
+  dmx_rx_lease_t lease1, lease2, lease3, lease4;
+  dmx_rx_frame_metadata_t meta1, meta2, meta3, meta4;
+
   assert(dmx_rx_pool_init(&pool, 1));
 
   /* Simulate receiving 25-byte frame */
   printf("Simulating 25-byte DMX frame + BREAK\n");
-  uint8_t idx1 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  idx1 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
   assert(idx1 != DMX_RX_POOL_INVALID_INDEX);
-  
-  dmx_rx_frame_metadata_t meta1 = dmx_metadata(25);
+  meta1 = dmx_metadata(25);
   assert(dmx_rx_pool_publish_isr(&pool, idx1, &meta1));
-  
-  dmx_rx_lease_t lease1;
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease1));
   assert(lease1.metadata.size == 25);
   printf("✓ Frame 1: 25 bytes received and published\n");
 
   /* Simulate receiving 64-byte frame */
   printf("Simulating 64-byte DMX frame + BREAK\n");
-  uint8_t idx2 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  idx2 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
   assert(idx2 != DMX_RX_POOL_INVALID_INDEX);
-  
-  dmx_rx_frame_metadata_t meta2 = dmx_metadata(64);
+  meta2 = dmx_metadata(64);
   assert(dmx_rx_pool_publish_isr(&pool, idx2, &meta2));
-  
-  dmx_rx_lease_t lease2;
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease2));
   assert(lease2.metadata.size == 64);
   printf("✓ Frame 2: 64 bytes received and published\n");
 
   /* Simulate receiving 512-byte frame */
   printf("Simulating 512-byte DMX frame + BREAK\n");
-  uint8_t idx3 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  idx3 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
   assert(idx3 != DMX_RX_POOL_INVALID_INDEX);
-  
-  dmx_rx_frame_metadata_t meta3 = dmx_metadata(512);
+  meta3 = dmx_metadata(512);
   assert(dmx_rx_pool_publish_isr(&pool, idx3, &meta3));
-  
-  dmx_rx_lease_t lease3;
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease3));
   assert(lease3.metadata.size == 512);
   printf("✓ Frame 3: 512 bytes received and published\n");
 
   /* Simulate receiving 25-byte frame again */
   printf("Simulating 25-byte DMX frame + BREAK (again)\n");
-  uint8_t idx4 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  idx4 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
   assert(idx4 != DMX_RX_POOL_INVALID_INDEX);
-  
-  dmx_rx_frame_metadata_t meta4 = dmx_metadata(25);
+  meta4 = dmx_metadata(25);
   assert(dmx_rx_pool_publish_isr(&pool, idx4, &meta4));
-  
-  dmx_rx_lease_t lease4;
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease4));
   assert(lease4.metadata.size == 25);
   printf("✓ Frame 4: 25 bytes received and published\n");
@@ -106,16 +98,17 @@ static void test_first_frame_after_init(void) {
   printf("\n=== Test: First frame after initialization ===\n");
   
   dmx_rx_pool_t pool;
+  uint8_t idx;
+  dmx_rx_lease_t lease;
+  dmx_rx_frame_metadata_t meta;
+
   assert(dmx_rx_pool_init(&pool, 2));
   
   printf("Simulating first 50-byte DMX frame\n");
-  uint8_t idx = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  idx = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
   assert(idx != DMX_RX_POOL_INVALID_INDEX);
-  
-  dmx_rx_frame_metadata_t meta = dmx_metadata(50);
+  meta = dmx_metadata(50);
   assert(dmx_rx_pool_publish_isr(&pool, idx, &meta));
-  
-  dmx_rx_lease_t lease;
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
   assert(lease.metadata.size == 50);
   printf("✓ First frame: 50 bytes published correctly\n");
@@ -128,25 +121,32 @@ static void test_rdm_interleaved_with_dmx(void) {
   printf("\n=== Test: RDM interleaved with DMX frames ===\n");
   
   dmx_rx_pool_t pool;
+  uint8_t dmx_idx1, dmx_idx2, rdm_idx1;
+  dmx_rx_lease_t lease;
+  dmx_rx_frame_metadata_t meta_dmx1, meta_dmx2, meta_rdm1;
+
   assert(dmx_rx_pool_init(&pool, 3));
 
   /* DMX frame 1: 100 bytes */
   printf("DMX Frame 1: 100 bytes\n");
-  uint8_t dmx_idx1 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  dmx_idx1 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
   assert(dmx_idx1 != DMX_RX_POOL_INVALID_INDEX);
-  assert(dmx_rx_pool_publish_isr(&pool, dmx_idx1, &dmx_metadata(100)));
+  meta_dmx1 = dmx_metadata(100);
+  assert(dmx_rx_pool_publish_isr(&pool, dmx_idx1, &meta_dmx1));
 
   /* RDM Discovery response: 26 bytes (preamble + data) */
   printf("RDM Discovery response: 26 bytes\n");
-  uint8_t rdm_idx1 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_RDM);
-  assert(rdm_idx1 == 0);  // RDM uses buffer 0
-  assert(dmx_rx_pool_publish_isr(&pool, rdm_idx1, &rdm_metadata(26)));
+  rdm_idx1 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_RDM);
+  assert(rdm_idx1 == 0);
+  meta_rdm1 = rdm_metadata(26);
+  assert(dmx_rx_pool_publish_isr(&pool, rdm_idx1, &meta_rdm1));
 
   /* DMX frame 2: 50 bytes (changed length!) */
   printf("DMX Frame 2: 50 bytes (length changed)\n");
-  uint8_t dmx_idx2 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  dmx_idx2 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
   assert(dmx_idx2 != DMX_RX_POOL_INVALID_INDEX);
-  assert(dmx_rx_pool_publish_isr(&pool, dmx_idx2, &dmx_metadata(50)));
+  meta_dmx2 = dmx_metadata(50);
+  assert(dmx_rx_pool_publish_isr(&pool, dmx_idx2, &meta_dmx2));
 
   /* Verify acquisition order and correctness */
   dmx_rx_lease_t lease;
@@ -171,22 +171,27 @@ static void test_no_double_publication(void) {
   printf("\n=== Test: No double publication ===\n");
   
   dmx_rx_pool_t pool;
+  uint8_t idx;
+  dmx_rx_lease_t lease;
+  dmx_rx_frame_metadata_t meta;
+  bool result;
+
   assert(dmx_rx_pool_init(&pool, 4));
 
   /* Reserve and publish a frame */
-  uint8_t idx = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  idx = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
   assert(idx != DMX_RX_POOL_INVALID_INDEX);
-  assert(dmx_rx_pool_publish_isr(&pool, idx, &dmx_metadata(100)));
+  meta = dmx_metadata(100);
+  assert(dmx_rx_pool_publish_isr(&pool, idx, &meta));
   printf("✓ Frame published\n");
 
   /* Try to publish the same buffer again (should fail) */
-  dmx_rx_frame_metadata_t meta = dmx_metadata(100);
-  bool result = dmx_rx_pool_publish_isr(&pool, idx, &meta);
-  assert(!result);  // Should fail because buffer is now READY, not ACTIVE
+  meta = dmx_metadata(100);
+  result = dmx_rx_pool_publish_isr(&pool, idx, &meta);
+  assert(!result);
   printf("✓ Attempting to republish same buffer correctly failed\n");
 
   /* Acquire the frame */
-  dmx_rx_lease_t lease;
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
   assert(lease.index == idx);
   printf("✓ Frame acquired correctly\n");
@@ -199,31 +204,37 @@ static void test_buffer_pool_exhaustion(void) {
   printf("\n=== Test: Buffer pool exhaustion ===\n");
   
   dmx_rx_pool_t pool;
+  uint8_t idx1, idx2, idx3, idx4;
+  dmx_rx_lease_t lease;
+  dmx_rx_frame_metadata_t meta1, meta2, meta4;
+
   assert(dmx_rx_pool_init(&pool, 5));
 
   /* Fill all DMX buffers */
-  uint8_t idx1 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  idx1 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
   assert(idx1 == 1);
-  assert(dmx_rx_pool_publish_isr(&pool, idx1, &dmx_metadata(100)));
+  meta1 = dmx_metadata(100);
+  assert(dmx_rx_pool_publish_isr(&pool, idx1, &meta1));
 
-  uint8_t idx2 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  idx2 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
   assert(idx2 == 2);
-  assert(dmx_rx_pool_publish_isr(&pool, idx2, &dmx_metadata(100)));
+  meta2 = dmx_metadata(100);
+  assert(dmx_rx_pool_publish_isr(&pool, idx2, &meta2));
 
   /* Try to reserve a third DMX (should fail - only buffers 1 and 2 available) */
-  uint8_t idx3 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  idx3 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
   assert(idx3 == DMX_RX_POOL_INVALID_INDEX);
   printf("✓ Pool correctly rejects reserve when exhausted\n");
 
   /* Acquire first frame to free a buffer */
-  dmx_rx_lease_t lease;
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
   printf("✓ Acquired first frame, freeing buffer\n");
 
   /* Now reserve should succeed */
-  uint8_t idx4 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  idx4 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
   assert(idx4 != DMX_RX_POOL_INVALID_INDEX);
-  assert(dmx_rx_pool_publish_isr(&pool, idx4, &dmx_metadata(100)));
+  meta4 = dmx_metadata(100);
+  assert(dmx_rx_pool_publish_isr(&pool, idx4, &meta4));
   printf("✓ Successfully reserved and published new frame after freeing buffer\n");
 
   printf("✅ Test passed: Buffer pool exhaustion handled correctly\n");
@@ -234,22 +245,27 @@ static void test_length_change_with_active_buffer(void) {
   printf("\n=== Test: Length change detection ===\n");
   
   dmx_rx_pool_t pool;
+  uint8_t idx1, idx2;
+  dmx_rx_lease_t lease1, lease2;
+  dmx_rx_frame_metadata_t meta1, meta2;
+
   assert(dmx_rx_pool_init(&pool, 6));
 
   /* Frame 1: 512 bytes */
   printf("Frame 1: 512 bytes (long)\n");
-  uint8_t idx1 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  idx1 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
   assert(idx1 == 1);
-  assert(dmx_rx_pool_publish_isr(&pool, idx1, &dmx_metadata(512)));
+  meta1 = dmx_metadata(512);
+  assert(dmx_rx_pool_publish_isr(&pool, idx1, &meta1));
 
   /* Frame 2: 25 bytes (much shorter!) */
   printf("Frame 2: 25 bytes (short)\n");
-  uint8_t idx2 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  idx2 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
   assert(idx2 == 2);
-  assert(dmx_rx_pool_publish_isr(&pool, idx2, &dmx_metadata(25)));
+  meta2 = dmx_metadata(25);
+  assert(dmx_rx_pool_publish_isr(&pool, idx2, &meta2));
 
   /* Verify both frames are available with correct sizes */
-  dmx_rx_lease_t lease1, lease2;
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease1));
   assert(lease1.metadata.size == 512);
   printf("✓ Frame 1 retrieved: 512 bytes\n");
@@ -266,24 +282,29 @@ static void test_sequence_numbers_preserved(void) {
   printf("\n=== Test: Sequence numbers preserved ===\n");
   
   dmx_rx_pool_t pool;
+  uint64_t last_sequence;
+  int i;
+  size_t size;
+  uint8_t idx;
+  dmx_rx_frame_metadata_t meta;
+  dmx_rx_lease_t lease;
+
   assert(dmx_rx_pool_init(&pool, 7));
 
-  uint64_t last_sequence = 0;
+  last_sequence = 0;
 
-  for (int i = 0; i < 5; i++) {
-    size_t size = (i % 2 == 0) ? 25 : 512;  // Alternate between sizes
+  for (i = 0; i < 5; i = i + 1) {
+    size = (i % 2 == 0) ? 25 : 512;
     printf("Frame %d: %zu bytes\n", i + 1, size);
     
-    uint8_t idx = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+    idx = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
     assert(idx != DMX_RX_POOL_INVALID_INDEX);
     
-    dmx_rx_frame_metadata_t meta = dmx_metadata(size);
+    meta = dmx_metadata(size);
     assert(dmx_rx_pool_publish_isr(&pool, idx, &meta));
     
-    dmx_rx_lease_t lease;
     assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
     
-    /* Sequence should be strictly increasing */
     assert(lease.metadata.sequence > last_sequence);
     last_sequence = lease.metadata.sequence;
     printf("  Sequence: %llu\n", (unsigned long long)lease.metadata.sequence);
