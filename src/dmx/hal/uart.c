@@ -334,15 +334,13 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
       // Publish to pool if buffer is active, else keep in fallback buffer
       taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-      uint8_t rx_index = driver->rx_active_index;
+      rx_index = driver->rx_active_index;
       uint8_t start_code = driver->dmx.data[0];  // Always read from driver buffer (populated during parsing)
 
       if (rx_index != DMX_RX_POOL_INVALID_INDEX) {
-        // Determine frame kind based on start code
-        dmx_rx_frame_kind_t kind = DMX_RX_FRAME_KIND_DMX;
-        if (start_code == RDM_SC || start_code == RDM_PREAMBLE || start_code == RDM_DELIMITER) {
-          kind = DMX_RX_FRAME_KIND_RDM;
-        }
+        // The buffer's kind was set by dmx_rx_pool_reserve_isr() based on the
+        // anticipated frame type. During publish, the actual start code is
+        // validated against that kind.
 
         // Prepare metadata
         // Note: sequence is already assigned by dmx_rx_pool_reserve_isr()
