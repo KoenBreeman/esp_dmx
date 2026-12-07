@@ -7,20 +7,15 @@
 #include <string.h>
 #include <stdlib.h>
 
-#include "dmx/hal/include/uart.h"
 #include "dmx/rx_pool.h"
-#include "dmx/include/service.h"
-#include "rdm/include/driver.h"
 
 /* Host-only test: Simulates UART ISR behavior for variable-length DMX frames
  * with BREAK-driven completion, without requiring actual hardware.
  */
 
-typedef struct {
-  dmx_driver_t driver;
-  int task_awoken;
-  uint32_t notify_value;
-} test_context_t;
+/* RDM start code value */
+#define RDM_SC 0xcc
+#define DMX_OK 0
 
 static dmx_rx_frame_metadata_t dmx_metadata(size_t size) {
   dmx_rx_frame_metadata_t result = {
