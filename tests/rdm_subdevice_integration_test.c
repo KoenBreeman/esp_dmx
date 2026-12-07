@@ -54,6 +54,7 @@ static int device_count = 1;  // Root device always exists
 
 // Initialize mock device list
 static void init_devices(void) {
+  memset(devices, 0, sizeof(devices));
   devices[0].device_num = RDM_SUB_DEVICE_ROOT;
   devices[0].is_registered = 1;
   devices[0].mute_flag = 0;
