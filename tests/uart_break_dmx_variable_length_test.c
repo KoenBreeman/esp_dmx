@@ -149,8 +149,6 @@ static void test_rdm_interleaved_with_dmx(void) {
   assert(dmx_rx_pool_publish_isr(&pool, dmx_idx2, &meta_dmx2));
 
   /* Verify acquisition order and correctness */
-  dmx_rx_lease_t lease;
-
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
   assert(lease.metadata.size == 100);
   printf("✓ Acquired DMX frame 1: 100 bytes\n");
