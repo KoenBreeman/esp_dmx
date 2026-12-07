@@ -432,12 +432,15 @@ bool dmx_rx_pool_acquire(
 
 bool dmx_rx_pool_acquire_next(dmx_rx_pool_t *pool,
                                dmx_rx_lease_t *lease) {
-  if (!pool_is_initialized(pool) || lease == NULL) {
-    memset(lease, 0, sizeof(*lease));
+  if (lease == NULL) {
     return false;
   }
 
   memset(lease, 0, sizeof(*lease));
+
+  if (!pool_is_initialized(pool)) {
+    return false;
+  }
 
   /* Loop: peek both rings, compare sequences, pop oldest, revalidate */
   while (true) {
