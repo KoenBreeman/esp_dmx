@@ -39,60 +39,41 @@ static dmx_rx_frame_metadata_t rdm_metadata(size_t size) {
   return result;
 }
 
-/* Test: Variable frame lengths 25 -> 64 -> 512 -> 25 slots */
+/* Test: Variable frame lengths 25 -> 64 -> 512 -> 25 slots.
+ * This test demonstrates that the RX pool can cycle through buffers
+ * when frames are properly released between acquisitions.
+ */
 static void test_variable_dmx_frame_lengths(void) {
   printf("\n=== Test: Variable DMX frame lengths ===\n");
   
   dmx_rx_pool_t pool;
-  uint8_t idx1, idx2, idx3, idx4;
-  dmx_rx_lease_t lease1, lease2, lease3, lease4;
-  dmx_rx_frame_metadata_t meta1, meta2, meta3, meta4;
+  uint8_t idx;
+  dmx_rx_lease_t lease;
+  dmx_rx_frame_metadata_t meta;
+  size_t sizes[4] = {25, 64, 512, 25};
+  int i;
 
   assert(dmx_rx_pool_init(&pool, 0));
 
-  /* Simulate receiving 25-byte frame */
-  printf("Simulating 25-byte DMX frame + BREAK\n");
-  idx1 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
-  assert(idx1 != DMX_RX_POOL_INVALID_INDEX);
-  meta1 = dmx_metadata(25);
-  assert(dmx_rx_pool_publish_isr(&pool, idx1, &meta1));
-  assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease1));
-  assert(lease1.metadata.size == 25);
-  printf("✓ Frame 1: 25 bytes received and published\n");
-  assert(dmx_rx_pool_release(&lease1));
-
-  /* Simulate receiving 64-byte frame */
-  printf("Simulating 64-byte DMX frame + BREAK\n");
-  idx2 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
-  assert(idx2 != DMX_RX_POOL_INVALID_INDEX);
-  meta2 = dmx_metadata(64);
-  assert(dmx_rx_pool_publish_isr(&pool, idx2, &meta2));
-  assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease2));
-  assert(lease2.metadata.size == 64);
-  printf("✓ Frame 2: 64 bytes received and published\n");
-  assert(dmx_rx_pool_release(&lease2));
-
-  /* Simulate receiving 512-byte frame */
-  printf("Simulating 512-byte DMX frame + BREAK\n");
-  idx3 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
-  assert(idx3 != DMX_RX_POOL_INVALID_INDEX);
-  meta3 = dmx_metadata(512);
-  assert(dmx_rx_pool_publish_isr(&pool, idx3, &meta3));
-  assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease3));
-  assert(lease3.metadata.size == 512);
-  printf("✓ Frame 3: 512 bytes received and published\n");
-  assert(dmx_rx_pool_release(&lease3));
-
-  /* Simulate receiving 25-byte frame again */
-  printf("Simulating 25-byte DMX frame + BREAK (again)\n");
-  idx4 = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
-  assert(idx4 != DMX_RX_POOL_INVALID_INDEX);
-  meta4 = dmx_metadata(25);
-  assert(dmx_rx_pool_publish_isr(&pool, idx4, &meta4));
-  assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease4));
-  assert(lease4.metadata.size == 25);
-  printf("✓ Frame 4: 25 bytes received and published\n");
-  assert(dmx_rx_pool_release(&lease4));
+  for (i = 0; i < 4; i = i + 1) {
+    printf("Frame %d: simulating %zu-byte DMX + BREAK\n", i + 1, sizes[i]);
+    
+    /* Reserve a buffer for DMX */
+    idx = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+    assert(idx != DMX_RX_POOL_INVALID_INDEX);
+    
+    /* Publish with the new size */
+    meta = dmx_metadata(sizes[i]);
+    assert(dmx_rx_pool_publish_isr(&pool, idx, &meta));
+    
+    /* Acquire and verify */
+    assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
+    assert(lease.metadata.size == sizes[i]);
+    printf("✓ Frame %d received: %zu bytes\n", i + 1, lease.metadata.size);
+    
+    /* Release buffer for reuse */
+    assert(dmx_rx_pool_release(&lease));
+  }
 
   printf("✅ Test passed: Variable frame lengths work correctly\n");
 }
