@@ -172,6 +172,20 @@ const rdm_parameter_definition_t *rdm_definition_get(
 bool rdm_callback_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                       rdm_pid_t pid, rdm_callback_t callback, void *context);
 
+/**
+ * @brief Initializes a parameter for a subdevice by cloning the root device's
+ * parameter (data, definition, and callback). This enables lazy initialization
+ * of per-subdevice parameters on first request.
+ *
+ * @param dmx_num The DMX port number.
+ * @param sub_device The sub-device number (must be > 0).
+ * @param pid The parameter ID to clone.
+ * @return true on success.
+ * @return false on failure (parameter doesn't exist on root, or already exists on subdevice).
+ */
+bool rdm_subdevice_parameter_clone(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
+                                   rdm_pid_t pid);
+
 #ifdef __cplusplus
 }
 #endif

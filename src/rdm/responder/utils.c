@@ -102,6 +102,14 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
                                    RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
     }
 
+    // For subdevices, clone the parameter from root on first access
+    if (header->sub_device != RDM_SUB_DEVICE_ROOT) {
+      if (!rdm_subdevice_parameter_clone(dmx_num, header->sub_device, header->pid)) {
+        return rdm_write_nack_reason(dmx_num, header,
+                                     RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+      }
+    }
+
     // Ensure the sub-device has the requested parameter
     if (!dmx_parameter_exists(dmx_num, header->sub_device, header->pid)) {
       return rdm_write_nack_reason(dmx_num, header,
@@ -142,9 +150,11 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
     // Always update root device
     dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, header->pid, pd, size);
     
-    // Update all existing sub-devices
+    // Clone and update all existing sub-devices
     for (int i = RDM_SUB_DEVICE_ROOT + 1; i < RDM_SUB_DEVICE_MAX; ++i) {
       if (dmx_sub_device_exists(dmx_num, i)) {
+        // Clone the parameter if not already present
+        rdm_subdevice_parameter_clone(dmx_num, i, header->pid);
         dmx_parameter_set(dmx_num, i, header->pid, pd, size);
       }
     }
@@ -215,3 +225,40 @@ bool rdm_callback_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
   return true;
 }
+
+bool rdm_subdevice_parameter_clone(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
+                                   rdm_pid_t pid) {
+  assert(dmx_num < DMX_NUM_MAX);
+  assert(sub_device > RDM_SUB_DEVICE_ROOT && sub_device < RDM_SUB_DEVICE_MAX);
+  assert(pid > 0);
+  assert(dmx_driver_is_installed(dmx_num));
+
+  // Get the root parameter
+  dmx_parameter_t *root_entry = dmx_parameter_get_entry(dmx_num, RDM_SUB_DEVICE_ROOT, pid);
+  if (root_entry == NULL) {
+    return false;  // Parameter doesn't exist on root
+  }
+
+  // Check if the subdevice parameter already exists
+  dmx_parameter_t *sub_entry = dmx_parameter_get_entry(dmx_num, sub_device, pid);
+  if (sub_entry != NULL) {
+    return true;  // Already exists, nothing to do
+  }
+
+  // Create the subdevice parameter with the same size and type
+  if (!dmx_parameter_add(dmx_num, sub_device, pid, root_entry->type,
+                         root_entry->data, root_entry->size)) {
+    return false;  // Failed to add parameter to subdevice
+  }
+
+  // Clone the definition and callback
+  if (root_entry->definition != NULL) {
+    rdm_definition_set(dmx_num, sub_device, pid, root_entry->definition);
+  }
+  if (root_entry->callback != NULL) {
+    rdm_callback_set(dmx_num, sub_device, pid, root_entry->callback, root_entry->context);
+  }
+
+  return true;
+}
+

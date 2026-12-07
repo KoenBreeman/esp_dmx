@@ -25,6 +25,13 @@ static size_t rdm_rhd_set_dmx_personality(
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_DATA_OUT_OF_RANGE);
   }
 
+  // For subdevices, clone the parameter from root on first access
+  if (header->sub_device != RDM_SUB_DEVICE_ROOT) {
+    if (!rdm_subdevice_parameter_clone(dmx_num, header->sub_device, header->pid)) {
+      return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
+    }
+  }
+
   // Write the new parameter value
   rdm_dmx_personality_t personality;
   if (!dmx_parameter_copy(dmx_num, header->sub_device, header->pid,

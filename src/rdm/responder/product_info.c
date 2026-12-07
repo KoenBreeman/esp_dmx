@@ -34,6 +34,13 @@ static size_t rdm_rhd_get_set_language(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
     const rdm_header_t *header) {
   if (header->cc == RDM_CC_GET_COMMAND) {
+    // For subdevices, clone the parameter from root on first access
+    if (header->sub_device != RDM_SUB_DEVICE_ROOT) {
+      if (!rdm_subdevice_parameter_clone(dmx_num, header->sub_device, header->pid)) {
+        return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
+      }
+    }
+    
     // Get the parameter and write it to the RDM bus
     size_t pdl = dmx_parameter_size(dmx_num, header->sub_device, header->pid);
     const void *pd =
@@ -41,6 +48,13 @@ static size_t rdm_rhd_get_set_language(
     return rdm_write_ack(dmx_num, header, definition->get.response.format, pd,
                          pdl);
   } else {
+    // For subdevices, clone the parameter from root on first access
+    if (header->sub_device != RDM_SUB_DEVICE_ROOT) {
+      if (!rdm_subdevice_parameter_clone(dmx_num, header->sub_device, header->pid)) {
+        return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
+      }
+    }
+    
     // Verify the language code is two characters long
     if (header->pdl != 2) {
       return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
@@ -51,7 +65,7 @@ static size_t rdm_rhd_get_set_language(
                      sizeof(language))) {
       return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
     }
-    dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, header->pid, language,
+    dmx_parameter_set(dmx_num, header->sub_device, header->pid, language,
                       sizeof(language));
     return rdm_write_ack(dmx_num, header, NULL, NULL, 0);
   }
