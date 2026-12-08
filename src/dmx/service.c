@@ -160,3 +160,29 @@ dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t dmx_num,
 
   return NULL;  // Parameter does not exist
 }
+
+bool dmx_sub_device_exists(dmx_port_t dmx_num, rdm_sub_device_t sub_device) {
+  assert(dmx_num < DMX_NUM_MAX);
+  assert(sub_device < RDM_SUB_DEVICE_MAX);
+  assert(dmx_driver_is_installed(dmx_num));
+
+  if (sub_device == RDM_SUB_DEVICE_ROOT) {
+    return true;  // Root device always exists
+  }
+
+  return dmx_device_get(dmx_num, sub_device) != NULL;
+}
+
+int dmx_sub_device_get_count(dmx_port_t dmx_num) {
+  assert(dmx_num < DMX_NUM_MAX);
+  assert(dmx_driver_is_installed(dmx_num));
+
+  int count = 0;
+  dmx_device_t *device = dmx_driver[dmx_num]->device.root.next;  // Skip root device
+  while (device != NULL) {
+    ++count;
+    device = device->next;
+  }
+
+  return count;
+}

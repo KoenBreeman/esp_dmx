@@ -220,6 +220,24 @@ dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t dmx_num,
                                          dmx_device_num_t device_num,
                                          rdm_pid_t pid);
 
+/**
+ * @brief Checks if a sub-device exists.
+ * 
+ * @param dmx_num The DMX port number.
+ * @param sub_device The sub-device number.
+ * @return true if the sub-device exists or is RDM_SUB_DEVICE_ROOT.
+ * @return false otherwise.
+ */
+bool dmx_sub_device_exists(dmx_port_t dmx_num, rdm_sub_device_t sub_device);
+
+/**
+ * @brief Gets the total number of registered sub-devices on a port.
+ * 
+ * @param dmx_num The DMX port number.
+ * @return The number of sub-devices (0 if only root device exists).
+ */
+int dmx_sub_device_get_count(dmx_port_t dmx_num);
+
 #ifdef __cplusplus
 }
 #endif

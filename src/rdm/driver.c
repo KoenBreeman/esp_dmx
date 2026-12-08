@@ -39,7 +39,7 @@ static size_t rdm_format_encode(void *restrict dest,
       // Copy the token to the destination buffer
       size_t token_size;
       if (c >= 'A' && c <= 'Z') {
-        c += 'A';  // Convert token to lowercase
+        c = c - 'A' + 'a';  // Convert token to lowercase
       }
       if (c == 'b') {
         token_size = sizeof(uint8_t);
@@ -404,7 +404,9 @@ bool rdm_format_is_valid(const char *format) {
     }
   } else {
     // Get the maximum possible size if parameter is unterminated
-    parameter_size = 231 - (231 % parameter_size);
+    if (parameter_size > 0) {
+      parameter_size = 231 - (231 % parameter_size);
+    }
   }
 
   return parameter_size > 0;

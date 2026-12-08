@@ -134,7 +134,10 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   // Allocate mutex
   driver->mux = xSemaphoreCreateRecursiveMutex();
   if (driver->mux == NULL) {
-    dmx_driver_delete(dmx_num);
+    // Cleanup on mutex allocation failure
+    dmx_rx_pool_deinit(&driver->rx_pool);
+    dmx_driver[dmx_num] = NULL;
+    heap_caps_free(driver);
     DMX_CHECK(driver->mux != NULL, false, "DMX driver mutex malloc error");
   }
 

@@ -71,6 +71,9 @@ bool rdm_register_queued_message(dmx_port_t dmx_num, uint32_t max_count,
   DMX_CHECK(max_count > 0, false, "max_count error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
 
+  // Ensure max_count fits in uint16_t (queue->max_size is uint16_t)
+  DMX_CHECK(max_count <= UINT16_MAX, false, "max_count exceeds uint16_t range");
+
   const rdm_pid_t pid = RDM_PID_QUEUED_MESSAGE;
 
   // Add the parameter
@@ -81,7 +84,7 @@ bool rdm_register_queued_message(dmx_port_t dmx_num, uint32_t max_count,
   }
   rdm_queue_t *queue = rdm_get_queue(dmx_num);
   assert(queue != NULL);
-  queue->max_size = max_count;
+  queue->max_size = (uint16_t)max_count;
 
   // Define the parameter
   static const rdm_parameter_definition_t definition = {

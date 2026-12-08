@@ -53,9 +53,9 @@ rdm_pid_t dmx_parameter_at(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
   // Return early if the parameter index is out of bounds
   if ((sub_device == RDM_SUB_DEVICE_ROOT &&
-       index > driver->device.parameter_count.root) ||
+       index >= driver->device.parameter_count.root) ||
       (sub_device > RDM_SUB_DEVICE_ROOT &&
-       index > driver->device.parameter_count.sub_devices)) {
+       index >= driver->device.parameter_count.sub_devices)) {
     return 0;
   }
 
@@ -181,7 +181,11 @@ rdm_pid_t dmx_parameter_commit(dmx_port_t dmx_num) {
   dmx_device_t *device = &driver->device.root;
   for (; device != NULL && pid == 0; device = device->next) {
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-    for (int i = 0; i < driver->device.parameter_count.root; ++i) {
+    const uint32_t param_count =
+        device->num == RDM_SUB_DEVICE_ROOT
+            ? driver->device.parameter_count.root
+            : driver->device.parameter_count.sub_devices;
+    for (int i = 0; i < param_count; ++i) {
       if (device->parameters[i].type ==
           DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED) {
         device->parameters[i].type = DMX_PARAMETER_TYPE_NON_VOLATILE;
