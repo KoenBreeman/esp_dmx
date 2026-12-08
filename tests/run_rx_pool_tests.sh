@@ -45,6 +45,19 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic \
 
 echo ""
 echo "======================================"
+echo "UART ISR Type Refinement Tests"
+echo "======================================"
+echo ""
+
+cc -std=c11 -Wall -Wextra -Werror -pedantic \
+  -DDMX_RX_POOL_HOST_TEST=1 \
+  -Isrc src/dmx/rx_pool.c tests/uart_isr_type_refinement_test.c \
+  -o /tmp/esp_dmx_uart_isr_type_refinement_test
+
+/tmp/esp_dmx_uart_isr_type_refinement_test
+
+echo ""
+echo "======================================"
 echo "RDM Sub-device Tests"
 echo "======================================"
 echo ""
