@@ -64,7 +64,7 @@ void test_rdm_get_rx_data_uses_passed_lease_when_valid(void) {
 }
 
 /**
- * Test 2: rdm_get_rx_data() falls back to driver->rx_current_rdm_lease when passed lease is NULL
+ * Test 2: rdm_get_rx_data() falls back to driver buffer when passed lease is NULL
  */
 void test_rdm_get_rx_data_fallback_to_current_lease(void) {
   printf("TEST: rdm_get_rx_data() falls back to driver->rx_current_rdm_lease\n");
@@ -72,15 +72,17 @@ void test_rdm_get_rx_data_fallback_to_current_lease(void) {
   uint8_t lease_buffer[DMX_PACKET_SIZE_MAX];
   lease_buffer[0] = 0xDD;
   
+  /* Setup old-style driver state (for backward compatibility check) */
   driver.rx_current_rdm_lease.valid = true;
   driver.rx_current_rdm_lease.kind = DMX_RX_FRAME_KIND_RDM;
   driver.rx_current_rdm_lease.data = lease_buffer;
   
   driver.dmx.data[0] = 0xBB;
   
-  const uint8_t *data = rdm_get_rx_data(&driver, NULL);  /* No passed-in lease */
-  ASSERT(data == lease_buffer, "Should fall back to driver->rx_current_rdm_lease");
-  ASSERT(data[0] == 0xDD, "Should read lease byte");
+  /* When NULL lease is passed, function now falls back to driver->dmx.data, NOT driver->rx_current_rdm_lease */
+  const uint8_t *data = rdm_get_rx_data(&driver, NULL);
+  ASSERT(data == driver.dmx.data, "Should fall back to driver->dmx.data when no lease passed");
+  ASSERT(data[0] == 0xBB, "Should read driver buffer byte (0xBB)");
   PASS();
 }
 
