@@ -218,8 +218,20 @@ size_t rdm_read_pd(dmx_port_t dmx_num, const char *format, void *destination,
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
+  /* Prefer to read from the current RDM lease (from pool) if available,
+   * which protects against ISR modifying driver->dmx.data concurrently.
+   * Fall back to driver->dmx.data for legacy compatibility.
+   */
+  const uint8_t *data;
+  if (driver->rx_current_rdm_lease.valid &&
+      driver->rx_current_rdm_lease.kind == DMX_RX_FRAME_KIND_RDM) {
+    data = driver->rx_current_rdm_lease.data;
+  } else {
+    data = driver->dmx.data;
+  }
+
   // Guard against invalid PDL
-  const size_t pdl = driver->dmx.data[23];
+  const size_t pdl = data[23];
   if (pdl == 0 || pdl > 231) {
     return 0;
   }
@@ -228,7 +240,7 @@ size_t rdm_read_pd(dmx_port_t dmx_num, const char *format, void *destination,
   if (destination != NULL) {
     size = pdl < size ? pdl : size;
     const bool encode_nulls = true;
-    const uint8_t *pd = &driver->dmx.data[24];
+    const uint8_t *pd = &data[24];
     rdm_format_encode(destination, format, pd, size, encode_nulls);
   }
 

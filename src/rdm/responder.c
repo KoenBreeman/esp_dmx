@@ -138,6 +138,14 @@ bool rdm_send_response(dmx_port_t dmx_num) {
 
   // Send the RDM response
   if (packet_size > 0) {
+    /* Clear the lease before dmx_send_num() so it can read the TX header
+     * from driver->dmx.data instead of the RX lease */
+    if (has_rdm_in_pool) {
+      taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+      memset(&driver->rx_current_rdm_lease, 0, sizeof(driver->rx_current_rdm_lease));
+      taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+    }
+    
     if (!dmx_send_num(dmx_num, packet_size)) {
       rdm_set_boot_loader(dmx_num);
       // Generate information for the warning message if a response wasn't sent
@@ -168,6 +176,9 @@ bool rdm_send_response(dmx_port_t dmx_num) {
         dmx_parameter_get_entry(dmx_num, header.sub_device, header.pid);
     if (parameter != NULL && parameter->callback != NULL) {
       rdm_header_t response_header;
+      /* Use the lease for reading the response header if it's still set.
+       * If we cleared it before dmx_send_num(), we read from driver->dmx.data
+       * which is the TX response. */
       if (!rdm_read_header(dmx_num, &response_header)) {
         // Set the response header to NULL if an RDM header can't be read
         memset(&response_header, 0, sizeof(response_header));
