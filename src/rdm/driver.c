@@ -9,6 +9,7 @@
 #include "endian.h"
 #include "rdm/include/driver.h"
 #include "rdm/include/uid.h"
+#include "rdm/lease_access.h"
 
 #include "esp_idf_version.h"
 #include <stdlib.h>
@@ -120,17 +121,8 @@ bool DMX_ISR_ATTR rdm_read_header(dmx_port_t dmx_num, rdm_header_t *header) {
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  /* Prefer to read from the current RDM lease (from pool) if available,
-   * which protects against ISR modifying driver->dmx.data concurrently.
-   * Fall back to driver->dmx.data for legacy compatibility.
-   */
-  const uint8_t *data;
-  if (driver->rx_current_rdm_lease.valid &&
-      driver->rx_current_rdm_lease.kind == DMX_RX_FRAME_KIND_RDM) {
-    data = driver->rx_current_rdm_lease.data;
-  } else {
-    data = driver->dmx.data;
-  }
+  /* Get RX data, preferring lease if available (shared with rdm_read_pd) */
+  const uint8_t *data = rdm_get_rx_data(driver);
 
   uint16_t checksum = 0;
 
@@ -218,17 +210,8 @@ size_t rdm_read_pd(dmx_port_t dmx_num, const char *format, void *destination,
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  /* Prefer to read from the current RDM lease (from pool) if available,
-   * which protects against ISR modifying driver->dmx.data concurrently.
-   * Fall back to driver->dmx.data for legacy compatibility.
-   */
-  const uint8_t *data;
-  if (driver->rx_current_rdm_lease.valid &&
-      driver->rx_current_rdm_lease.kind == DMX_RX_FRAME_KIND_RDM) {
-    data = driver->rx_current_rdm_lease.data;
-  } else {
-    data = driver->dmx.data;
-  }
+  /* Get RX data, preferring lease if available (shared with rdm_read_header) */
+  const uint8_t *data = rdm_get_rx_data(driver);
 
   // Guard against invalid PDL
   const size_t pdl = data[23];

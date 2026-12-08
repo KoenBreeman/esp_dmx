@@ -41,6 +41,17 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic \
 /tmp/esp_dmx_rdm_driver_read_functions_test
 echo ""
 
+# Test 4: RDM driver read real functions test (actual production implementations)
+echo "Building and running: RDM Driver Read Real Functions Test..."
+cc -std=c99 -Wall -Wextra -pedantic \
+  -Isrc \
+  -Itests \
+  tests/rdm_driver_read_real_functions_test.c \
+  -o /tmp/esp_dmx_rdm_driver_read_real_functions_test
+
+/tmp/esp_dmx_rdm_driver_read_real_functions_test
+echo ""
+
 echo "======================================"
 echo "All RDM Lease tests passed!"
 echo "======================================"
