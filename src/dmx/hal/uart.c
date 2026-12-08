@@ -85,6 +85,16 @@ enum {
   RDM_TYPE_IS_UNKNOWN,  // The packet is RDM, but it is unclear what type it is.
 };
 
+static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
+  const int64_t now = dmx_timer_get_micros_since_boot();
+  dmx_driver_t *const driver = arg;
+  const dmx_port_t dmx_num = driver->dmx_num;
+  int task_awoken = false;
+
+  while (true) {
+    const uint32_t intr_flags = dmx_uart_get_interrupt_status(dmx_num);
+    if (intr_flags == 0) break;
+
     // DMX Receive ####################################################
     if (intr_flags & DMX_INTR_RX_ALL) {
       // Determine target buffers: always write to dmx.data (fallback),
