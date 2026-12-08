@@ -4,6 +4,7 @@
 #include "esp_log.h"
 
 #include "dmx/hal/include/timer.h"
+#include "dmx/hal/include/uart_lp.h"
 #include "dmx/include/service.h"
 #include "driver/uart.h"
 #include "endian.h"
@@ -475,6 +476,16 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
 
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
   printf("DMX_UART INIT: port=%d, baudrate=%lu\n", (int)dmx_num, (unsigned long)DMX_BAUD_RATE);
+  
+  /* LP-UART Support Note:
+   * This implementation currently supports HP-UART (High-Power UART) only.
+   * Future LP-UART (Low-Power UART) support for SoCs like ESP32-C6 would require:
+   * 1. Separate dmx_uart_lp_context array for LP-UART instances
+   * 2. Conditional dmx_num mapping to distinguish HP vs LP UARTs
+   * 3. Different clock/reset handling via SOC_UART_LP_NUM and LP-specific APIs
+   * 4. Separate ISR path for LP-UART events
+   * See dmx/hal/include/uart_lp.h for framework.
+   */
     
   #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
       // Enable UART clock.
