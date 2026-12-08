@@ -21,7 +21,7 @@
 #include <stdint.h>
 
 #include "dmx/include/types.h"
-#include "rdm/include/driver.h"
+#include "rdm/controller.h"
 #include "rdm/include/types.h"
 
 #ifdef __cplusplus
