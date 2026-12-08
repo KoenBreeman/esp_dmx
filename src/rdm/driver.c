@@ -120,7 +120,18 @@ bool DMX_ISR_ATTR rdm_read_header(dmx_port_t dmx_num, rdm_header_t *header) {
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  const uint8_t *data = driver->dmx.data;
+  /* Prefer to read from the current RDM lease (from pool) if available,
+   * which protects against ISR modifying driver->dmx.data concurrently.
+   * Fall back to driver->dmx.data for legacy compatibility.
+   */
+  const uint8_t *data;
+  if (driver->rx_current_rdm_lease.valid &&
+      driver->rx_current_rdm_lease.kind == DMX_RX_FRAME_KIND_RDM) {
+    data = driver->rx_current_rdm_lease.data;
+  } else {
+    data = driver->dmx.data;
+  }
+
   uint16_t checksum = 0;
 
   // Check if packet is standard RDM packet or RDM discovery response packet

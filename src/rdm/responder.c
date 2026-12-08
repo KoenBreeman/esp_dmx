@@ -19,6 +19,18 @@ bool rdm_send_response(dmx_port_t dmx_num) {
     return false;
   }
 
+  /* Acquire the most recent RDM frame from the pool if available.
+   * This protects rdm_read_header from reading concurrent ISR writes
+   * to driver->dmx.data. Store it in rx_current_rdm_lease for rdm_read_header.
+   */
+  dmx_rx_lease_t rdm_lease = {0};
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  bool has_rdm_in_pool = dmx_rx_pool_acquire(&driver->rx_pool, DMX_RX_FRAME_KIND_RDM, &rdm_lease);
+  if (has_rdm_in_pool) {
+    driver->rx_current_rdm_lease = rdm_lease;
+  }
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
   // Get the RDM header information and update miscellaneous RDM driver fields
   bool is_rdm;
   rdm_header_t header;
@@ -42,6 +54,13 @@ bool rdm_send_response(dmx_port_t dmx_num) {
 
   // Return early if this packet isn't relevant to this device
   if (!is_rdm || !rdm_uid_is_target(this_uid, &header.dest_uid)) {
+    // Release the lease if we acquired one
+    if (has_rdm_in_pool) {
+      taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+      dmx_rx_pool_release(&driver->rx_pool, &rdm_lease);
+      memset(&driver->rx_current_rdm_lease, 0, sizeof(driver->rx_current_rdm_lease));
+      taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+    }
     xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
@@ -156,6 +175,14 @@ bool rdm_send_response(dmx_port_t dmx_num) {
       parameter->callback(dmx_num, &header, &response_header,
                           parameter->context);
     }
+  }
+
+  /* Release the RDM lease if we acquired one */
+  if (has_rdm_in_pool) {
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    dmx_rx_pool_release(&driver->rx_pool, &rdm_lease);
+    memset(&driver->rx_current_rdm_lease, 0, sizeof(driver->rx_current_rdm_lease));
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
   }
 
   xSemaphoreGiveRecursive(driver->mux);

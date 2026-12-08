@@ -97,8 +97,80 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
     // DMX Receive ####################################################
     if (intr_flags & DMX_INTR_RX_ALL) {
-      // Determine target buffers: always write to dmx.data (fallback),
-      // and also to pool buffer if one is reserved
+      // Handle DMX break condition FIRST (before reading data from FIFO)
+      // This ensures pool buffer is reserved for the new frame immediately
+      if (intr_flags & DMX_INTR_RX_BREAK) {
+        // If we were receiving data, publish the completed frame
+        int dmx_head;
+        taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+        dmx_head = driver->dmx.head;
+        taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+
+        if (driver->dmx.progress == DMX_PROGRESS_IN_DATA && dmx_head > 0) {
+          taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+
+          // Update the learned frame size for next frame
+          driver->dmx.size = dmx_head - 1;
+
+          // Publish the completed frame to the pool if one is reserved
+          uint8_t active_index = driver->rx_active_index;
+          if (active_index != DMX_RX_POOL_INVALID_INDEX) {
+            uint8_t start_code = driver->dmx.data[0];
+
+            // Prepare metadata with actual received size
+            dmx_rx_frame_metadata_t metadata;
+            metadata.size = dmx_head;  // Include start code
+            metadata.start_code = start_code;
+            metadata.error = DMX_OK;
+            metadata.dropped_before = 0;
+
+            // Publish to pool (must be under spinlock per rx_pool.h requirements)
+            if (dmx_rx_pool_publish_isr(&driver->rx_pool, active_index,
+                                        &metadata)) {
+              // Successfully published
+              driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
+            } else {
+              // Publish failed; buffer was consumed/freed
+              driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
+            }
+          }
+
+          // Set progress to complete and notify task
+          driver->dmx.progress = DMX_PROGRESS_COMPLETE;
+          if (driver->task_waiting) {
+            xTaskNotifyFromISR(driver->task_waiting, DMX_OK,
+                               eSetValueWithOverwrite, &task_awoken);
+          }
+
+          taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+        }
+
+        // Reset for next frame and reserve buffer immediately
+        taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+
+        // Abort any remaining active buffer
+        uint8_t active_index = driver->rx_active_index;
+        if (active_index != DMX_RX_POOL_INVALID_INDEX) {
+          dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
+          driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
+        }
+
+        // Reserve a DMX buffer immediately (before any data arrives)
+        // We'll refine the type to RDM if the start code indicates it
+        driver->rx_active_index =
+            dmx_rx_pool_reserve_isr(&driver->rx_pool, DMX_RX_FRAME_KIND_DMX);
+
+        driver->dmx.status = DMX_STATUS_RECEIVING;
+        driver->dmx.progress = DMX_PROGRESS_IN_BREAK;
+        driver->dmx.head = 0;
+        taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+
+        dmx_uart_rxfifo_reset(dmx_num);
+        dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
+        continue;  // Nothing else to do on DMX break
+      }
+
+      // Data received but no break: read into both fallback and pool buffer
       uint8_t rx_index;
       taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
       rx_index = driver->rx_active_index;
@@ -136,63 +208,9 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
       }
       dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
 
-      // Handle DMX break condition
-      if (intr_flags & DMX_INTR_RX_BREAK) {
-        // If we were receiving data, publish the completed frame
-        if (driver->dmx.progress == DMX_PROGRESS_IN_DATA && dmx_head > 0) {
-          taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-          
-          // Update the learned frame size for next frame
-          driver->dmx.size = dmx_head - 1;
-          
-          // Publish the completed frame to the pool if one is reserved
-          uint8_t active_index = driver->rx_active_index;
-          if (active_index != DMX_RX_POOL_INVALID_INDEX) {
-            uint8_t start_code = driver->dmx.data[0];
-            
-            // Prepare metadata with actual received size
-            dmx_rx_frame_metadata_t metadata;
-            metadata.size = dmx_head;  // Include start code
-            metadata.start_code = start_code;
-            metadata.error = DMX_OK;
-            metadata.dropped_before = 0;
-            
-            // Publish to pool (must be under spinlock per rx_pool.h requirements)
-            if (dmx_rx_pool_publish_isr(&driver->rx_pool, active_index, &metadata)) {
-              // Successfully published
-              driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
-            } else {
-              // Publish failed; buffer was consumed/freed
-              driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
-            }
-          }
-          
-          // Set progress to complete and notify task
-          driver->dmx.progress = DMX_PROGRESS_COMPLETE;
-          if (driver->task_waiting) {
-            xTaskNotifyFromISR(driver->task_waiting, DMX_OK, eSetValueWithOverwrite, &task_awoken);
-          }
-          
-          taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-        }
-
-        // Reset for next frame. Pool buffer will be reserved after start code is known.
-        taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-        // Active buffer is already handled above (published or still marked if not reserved yet)
-        // Only abort if still in progress (wasn't published as DMX)
-        uint8_t active_index = driver->rx_active_index;
-        if (active_index != DMX_RX_POOL_INVALID_INDEX) {
-          // This can happen if we detected RDM but then got BREAK before RDM completion
-          dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
-          driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
-        }
-        driver->dmx.status = DMX_STATUS_RECEIVING;
-        driver->dmx.progress = DMX_PROGRESS_IN_BREAK;
-        driver->dmx.head = 0;
-        taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-        continue;  // Nothing else to do on DMX break
-      } else if (driver->dmx.progress == DMX_PROGRESS_IN_BREAK ||
-                 driver->dmx.progress == DMX_PROGRESS_IN_MAB) {
+      // Update progress if we were in BREAK or MAB state
+      if (driver->dmx.progress == DMX_PROGRESS_IN_BREAK ||
+          driver->dmx.progress == DMX_PROGRESS_IN_MAB) {
         taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
         // UART ISR cannot detect MAB so we go straight to DMX_PROGRESS_IN_DATA
         driver->dmx.progress = DMX_PROGRESS_IN_DATA;
@@ -229,13 +247,26 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
         }
 
-        // Reserve pool buffer if not yet reserved (only once per frame at start code detection)
+        // Refine buffer type if needed. We reserved DMX buffer after BREAK,
+        // but may need to switch to RDM if the start code indicates it
         taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-        if (driver->rx_active_index == DMX_RX_POOL_INVALID_INDEX) {
-          dmx_rx_frame_kind_t kind = (rdm_type != RDM_TYPE_IS_NOT_RDM)
-                                       ? DMX_RX_FRAME_KIND_RDM
-                                       : DMX_RX_FRAME_KIND_DMX;
-          driver->rx_active_index = dmx_rx_pool_reserve_isr(&driver->rx_pool, kind);
+        uint8_t active_index = driver->rx_active_index;
+        
+        // Check if we need to change buffer type (DMX -> RDM)
+        if (active_index != DMX_RX_POOL_INVALID_INDEX) {
+          dmx_rx_buffer_t *active_buffer = &driver->rx_pool.buffers[active_index];
+          dmx_rx_frame_kind_t intended_kind = 
+              (rdm_type != RDM_TYPE_IS_NOT_RDM) ? DMX_RX_FRAME_KIND_RDM : DMX_RX_FRAME_KIND_DMX;
+          
+          // If start code mismatches the intended kind, abort and reserve correct type
+          if (active_buffer->state == DMX_RX_BUFFER_ACTIVE &&
+              ((intended_kind == DMX_RX_FRAME_KIND_RDM && active_buffer->kind == DMX_RX_FRAME_KIND_DMX) ||
+               (intended_kind == DMX_RX_FRAME_KIND_DMX && active_buffer->kind == DMX_RX_FRAME_KIND_RDM))) {
+            // Abort the wrong-type buffer
+            dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
+            // Reserve the correct type
+            driver->rx_active_index = dmx_rx_pool_reserve_isr(&driver->rx_pool, intended_kind);
+          }
         }
         taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
 

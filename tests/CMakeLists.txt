@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.5)
+project(esp_dmx_host_tests C)
+
+# Compiler and flags
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wextra -pedantic")
+
+# Include directories
+include_directories(${CMAKE_SOURCE_DIR}/..)
+include_directories(${CMAKE_SOURCE_DIR})
+include_directories(${CMAKE_SOURCE_DIR}/../src)
+include_directories(${CMAKE_SOURCE_DIR}/../src/dmx/include)
+include_directories(${CMAKE_SOURCE_DIR}/../src/rdm/include)
+
+# Source files for RX pool tests
+set(RX_POOL_SOURCES
+    ../src/dmx/rx_pool.c
+)
+
+# Test executables
+add_executable(rx_pool_test 
+    rx_pool_test.c 
+    ${RX_POOL_SOURCES})
+
+add_executable(uart_break_dmx_variable_length_test 
+    uart_break_dmx_variable_length_test.c 
+    ${RX_POOL_SOURCES})
+
+add_executable(uart_isr_first_bytes_test 
+    uart_isr_first_bytes_test.c 
+    ${RX_POOL_SOURCES})
+
+add_executable(rdm_lease_safety_test 
+    rdm_lease_safety_test.c 
+    ${RX_POOL_SOURCES})
+
+# Add all tests
+enable_testing()
+add_test(NAME rx_pool_test COMMAND rx_pool_test)
+add_test(NAME uart_break_dmx_variable_length_test COMMAND uart_break_dmx_variable_length_test)
+add_test(NAME uart_isr_first_bytes_test COMMAND uart_isr_first_bytes_test)
+add_test(NAME rdm_lease_safety_test COMMAND rdm_lease_safety_test)
