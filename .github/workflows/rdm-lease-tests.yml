@@ -26,5 +26,5 @@ jobs:
       - name: Run RDM lease tests
         run: sh tests/run_rdm_lease_tests.sh
 
-      - name: Run RDM responder production code tests
-        run: sh tests/run_rdm_responder_production_tests.sh
+      - name: Run RDM driver lease production code tests
+        run: sh tests/run_rdm_driver_lease_production_tests.sh
