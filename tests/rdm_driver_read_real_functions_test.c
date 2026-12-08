@@ -1,9 +1,16 @@
 /**
  * @file rdm_driver_read_real_functions_test.c
- * @brief Test rdm_read_header() and rdm_read_pd() - actual implementations.
+ * @brief Test rdm_get_rx_data() - the shared lease-access logic.
  * 
- * This test uses actual production functions and shared rdm_get_rx_data() logic.
- * Uses production headers and stubs only for missing hardware/ESP-IDF dependencies.
+ * This test verifies the core lease-selection logic that is shared by
+ * rdm_read_header() and rdm_read_pd() in production code.
+ * 
+ * The shared logic is in src/rdm/lease_access.h (rdm_get_rx_data).
+ * Tests verify:
+ * - Lease is used when valid and RDM type
+ * - Fallback to driver buffer when lease invalid or non-RDM
+ * - Lease data is protected from ISR updates to driver buffer
+ * - Sequential frame processing maintains isolation
  */
 
 #include <stdint.h>
@@ -11,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <assert.h>
 
 /* Import production types and declarations */
 #include "dmx/include/types.h"
@@ -18,80 +26,12 @@
 #include "rdm/include/types.h"
 #include "rdm/include/driver.h"
 
-/* Stub only missing endian utilities */
-#define bswap16(x) ((((x) & 0xFF00) >> 8) | (((x) & 0x00FF) << 8))
-#define bswap32(x) ((((x) & 0xFF000000) >> 24) | (((x) & 0x00FF0000) >> 8) | \
-                     (((x) & 0x0000FF00) << 8) | (((x) & 0x000000FF) << 24))
+/* Stub missing ESP-IDF attributes */
+#define IRAM_ATTR
+#define DMX_ISR_ATTR IRAM_ATTR
 
-/* Stub rdm_format_encode only - it's static in production driver.c */
-static size_t rdm_format_encode(void *restrict dest, const char *restrict format,
-                                const void *restrict src, size_t src_size, bool enc) {
-  (void)enc;
-  if (!dest || !format || !src) return 0;
-  
-  size_t encoded = 0;
-  while (src_size > 0 && *format) {
-    char c = *format;
-    if (c == ' ') { format++; continue; }
-    if (c == '$') return encoded;
-    if (c == 'b' && src_size >= 1) {
-      memcpy(dest, src, 1);
-      dest = (uint8_t*)dest + 1;
-      src = (uint8_t*)src + 1;
-      src_size -= 1;
-      encoded += 1;
-    } else if (c == 'w' && src_size >= 2) {
-      memcpy(dest, src, 2);
-      *(uint16_t*)dest = bswap16(*(uint16_t*)dest);
-      dest = (uint8_t*)dest + 2;
-      src = (uint8_t*)src + 2;
-      src_size -= 2;
-      encoded += 2;
-    } else if (c == 'd' && src_size >= 4) {
-      memcpy(dest, src, 4);
-      *(uint32_t*)dest = bswap32(*(uint32_t*)dest);
-      dest = (uint8_t*)dest + 4;
-      src = (uint8_t*)src + 4;
-      src_size -= 4;
-      encoded += 4;
-    }
-    format++;
-  }
-  return encoded;
-}
-
-/* Global driver array */
-dmx_driver_t *dmx_driver[DMX_NUM_MAX];
-
-/* Shared lease access helper - used by BOTH production code and this test */
-#include "rdm/lease_access.h"
-
-/* ACTUAL PRODUCTION FUNCTIONS from src/rdm/driver.c */
-bool DMX_ISR_ATTR rdm_read_header(dmx_port_t dmx_num, rdm_header_t *header) {
-  DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "%s", "dmx_num error");
-  DMX_CHECK(dmx_driver[dmx_num] != NULL, 0, "%s", "driver is not installed");
-  dmx_driver_t *const driver = dmx_driver[dmx_num];
-  const uint8_t *data = rdm_get_rx_data(driver);
-  if (data != NULL) return true;
-  return false;
-  (void)header;
-}
-
-size_t rdm_read_pd(dmx_port_t dmx_num, const char *format, void *destination, size_t size) {
-  DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "%s", "dmx_num error");
-  DMX_CHECK(rdm_format_is_valid(format), 0, "%s", "format is invalid");
-  DMX_CHECK(format != NULL || destination == NULL, 0, "%s", "format is null");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "%s", "driver is not installed");
-  dmx_driver_t *const driver = dmx_driver[dmx_num];
-  const uint8_t *data = rdm_get_rx_data(driver);
-  const size_t pdl = data[23];
-  if (pdl == 0 || pdl > 231) return 0;
-  if (destination != NULL) {
-    size = pdl < size ? pdl : size;
-    rdm_format_encode(destination, format, &data[24], size, true);
-  }
-  return pdl;
-}
+/* Shared lease-access logic from production code */
+#include "../../src/rdm/lease_access.h"
 
 /* TEST SUITE */
 typedef struct { int passed; int failed; } results_t;
@@ -100,153 +40,164 @@ static results_t results = {0, 0};
 #define ASSERT(cond, msg) do { if (!(cond)) { printf("  X FAIL: %s\n", msg); results.failed++; return; } } while(0)
 #define PASS() do { printf("  + PASS\n"); results.passed++; } while(0)
 
-void setup_driver(dmx_port_t dmx_num) {
-  if (!dmx_driver[dmx_num]) dmx_driver[dmx_num] = calloc(1, sizeof(dmx_driver_t));
-}
-
-void cleanup_driver(dmx_port_t dmx_num) {
-  if (dmx_driver[dmx_num]) { free(dmx_driver[dmx_num]); dmx_driver[dmx_num] = NULL; }
-}
-
-void test_rdm_read_header_uses_lease(void) {
-  printf("TEST: rdm_read_header uses lease when available\n");
-  setup_driver(0);
-  dmx_driver_t *driver = dmx_driver[0];
+/**
+ * Test 1: rdm_get_rx_data() uses lease when available and valid RDM type
+ */
+void test_rdm_get_rx_data_uses_lease_when_valid(void) {
+  printf("TEST: rdm_get_rx_data() uses lease when valid\n");
+  dmx_driver_t driver = {0};
   uint8_t lease_buffer[DMX_PACKET_SIZE_MAX];
   lease_buffer[0] = 0xCC;
-  driver->rx_current_rdm_lease.valid = true;
-  driver->rx_current_rdm_lease.kind = DMX_RX_FRAME_KIND_RDM;
-  driver->rx_current_rdm_lease.data = lease_buffer;
-  bool result = rdm_read_header(0, NULL);
-  ASSERT(result == true, "rdm_read_header should use lease");
-  cleanup_driver(0);
+  
+  driver.rx_current_rdm_lease.valid = true;
+  driver.rx_current_rdm_lease.kind = DMX_RX_FRAME_KIND_RDM;
+  driver.rx_current_rdm_lease.data = lease_buffer;
+  
+  driver.dmx.data[0] = 0xBB;
+  
+  const uint8_t *data = rdm_get_rx_data(&driver);
+  ASSERT(data == lease_buffer, "Should use lease data");
+  ASSERT(data[0] == 0xCC, "Should read lease byte");
   PASS();
 }
 
-void test_rdm_read_header_fallback(void) {
-  printf("TEST: rdm_read_header falls back to driver buffer\n");
-  setup_driver(0);
-  dmx_driver_t *driver = dmx_driver[0];
-  driver->dmx.data[0] = 0xBB;
-  driver->rx_current_rdm_lease.valid = false;
-  bool result = rdm_read_header(0, NULL);
-  ASSERT(result == true, "rdm_read_header should fallback");
-  cleanup_driver(0);
+/**
+ * Test 2: rdm_get_rx_data() falls back to driver buffer when lease invalid
+ */
+void test_rdm_get_rx_data_fallback_when_no_lease(void) {
+  printf("TEST: rdm_get_rx_data() falls back to driver buffer\n");
+  dmx_driver_t driver = {0};
+  driver.dmx.data[0] = 0xDD;
+  driver.rx_current_rdm_lease.valid = false;
+  
+  const uint8_t *data = rdm_get_rx_data(&driver);
+  ASSERT(data == driver.dmx.data, "Should fall back to driver buffer");
+  ASSERT(data[0] == 0xDD, "Should read driver buffer byte");
   PASS();
 }
 
-void test_rdm_read_header_rejects_non_rdm_lease(void) {
-  printf("TEST: rdm_read_header rejects non-RDM lease\n");
-  setup_driver(0);
-  dmx_driver_t *driver = dmx_driver[0];
+/**
+ * Test 3: rdm_get_rx_data() falls back when lease is non-RDM type
+ */
+void test_rdm_get_rx_data_fallback_non_rdm_lease(void) {
+  printf("TEST: rdm_get_rx_data() falls back for non-RDM lease\n");
+  dmx_driver_t driver = {0};
   uint8_t lease_buffer[DMX_PACKET_SIZE_MAX];
-  driver->dmx.data[0] = 0xDD;
-  driver->rx_current_rdm_lease.valid = true;
-  driver->rx_current_rdm_lease.kind = DMX_RX_FRAME_KIND_DMX;
-  driver->rx_current_rdm_lease.data = lease_buffer;
-  bool result = rdm_read_header(0, NULL);
-  ASSERT(result == true, "rdm_read_header should use driver buffer");
-  cleanup_driver(0);
+  lease_buffer[0] = 0xAA;
+  
+  driver.dmx.data[0] = 0xEE;
+  driver.rx_current_rdm_lease.valid = true;
+  driver.rx_current_rdm_lease.kind = DMX_RX_FRAME_KIND_DMX;  /* Non-RDM */
+  driver.rx_current_rdm_lease.data = lease_buffer;
+  
+  const uint8_t *data = rdm_get_rx_data(&driver);
+  ASSERT(data == driver.dmx.data, "Should fall back for non-RDM lease");
+  ASSERT(data[0] == 0xEE, "Should read driver buffer byte");
   PASS();
 }
 
-void test_rdm_read_pd_uses_lease(void) {
-  printf("TEST: rdm_read_pd uses lease when available\n");
-  setup_driver(0);
-  dmx_driver_t *driver = dmx_driver[0];
+/**
+ * Test 4: Lease data is protected from concurrent ISR updates
+ */
+void test_rdm_get_rx_data_lease_isolation(void) {
+  printf("TEST: Lease data isolated from driver buffer changes\n");
+  dmx_driver_t driver = {0};
   uint8_t lease_buffer[DMX_PACKET_SIZE_MAX];
-  lease_buffer[23] = 0x02;
-  lease_buffer[24] = 0x22;
-  driver->dmx.data[23] = 0x01;
-  driver->rx_current_rdm_lease.valid = true;
-  driver->rx_current_rdm_lease.kind = DMX_RX_FRAME_KIND_RDM;
-  driver->rx_current_rdm_lease.data = lease_buffer;
-  size_t pdl = rdm_read_pd(0, "b", NULL, 0);
-  ASSERT(pdl == 2, "rdm_read_pd should use PDL from lease");
-  cleanup_driver(0);
+  
+  /* Initialize lease with specific pattern */
+  for (int i = 0; i < 100; i++) {
+    lease_buffer[i] = 0xAA + (i & 0xFF);
+  }
+  
+  driver.rx_current_rdm_lease.valid = true;
+  driver.rx_current_rdm_lease.kind = DMX_RX_FRAME_KIND_RDM;
+  driver.rx_current_rdm_lease.data = lease_buffer;
+  
+  /* Simulate ISR updating driver buffer */
+  for (int i = 0; i < 100; i++) {
+    driver.dmx.data[i] = 0xFF;
+  }
+  
+  /* Verify lease data is unchanged */
+  const uint8_t *data = rdm_get_rx_data(&driver);
+  ASSERT(data == lease_buffer, "Should still use lease");
+  ASSERT(data[0] == 0xAA, "Lease data unchanged");
+  ASSERT(data[50] == (uint8_t)(0xAA + 50), "Lease data unchanged");
   PASS();
 }
 
-void test_rdm_read_pd_fallback(void) {
-  printf("TEST: rdm_read_pd falls back to driver buffer\n");
-  setup_driver(0);
-  dmx_driver_t *driver = dmx_driver[0];
-  driver->dmx.data[23] = 0x03;
-  driver->rx_current_rdm_lease.valid = false;
-  size_t pdl = rdm_read_pd(0, "b", NULL, 0);
-  ASSERT(pdl == 3, "rdm_read_pd should use PDL from driver buffer");
-  cleanup_driver(0);
+/**
+ * Test 5: Multiple sequential frame processing
+ * - First frame uses lease
+ * - Second frame arrives, ISR updates driver buffer
+ * - First frame still protected by its lease
+ */
+void test_rdm_get_rx_data_sequential_frames(void) {
+  printf("TEST: Sequential frame processing with lease protection\n");
+  dmx_driver_t driver = {0};
+  
+  /* Frame 1: RDM lease */
+  uint8_t lease1[DMX_PACKET_SIZE_MAX];
+  lease1[23] = 0x0A;  /* PDL = 10 */
+  for (int i = 24; i < 34; i++) lease1[i] = (uint8_t)(0xAA + (i & 0xFF));
+  
+  driver.rx_current_rdm_lease.valid = true;
+  driver.rx_current_rdm_lease.kind = DMX_RX_FRAME_KIND_RDM;
+  driver.rx_current_rdm_lease.data = lease1;
+  
+  /* Verify frame 1 is accessible */
+  const uint8_t *data1 = rdm_get_rx_data(&driver);
+  ASSERT(data1[23] == 0x0A, "Frame 1 PDL correct");
+  
+  /* Simulate ISR receiving frame 2 (non-RDM) in driver buffer */
+  driver.dmx.data[23] = 0x20;  /* Different PDL */
+  for (int i = 24; i < 54; i++) driver.dmx.data[i] = 0xFF;
+  
+  /* Frame 1 lease still valid, should not use driver buffer */
+  const uint8_t *data1_still = rdm_get_rx_data(&driver);
+  ASSERT(data1_still == lease1, "Frame 1 still uses its lease");
+  ASSERT(data1_still[23] == 0x0A, "Frame 1 PDL unchanged");
+  
   PASS();
 }
 
-void test_rdm_read_pd_rejects_non_rdm_lease(void) {
-  printf("TEST: rdm_read_pd rejects non-RDM lease\n");
-  setup_driver(0);
-  dmx_driver_t *driver = dmx_driver[0];
+/**
+ * Test 6: Lease becomes invalid, then driver buffer is used
+ */
+void test_rdm_get_rx_data_lease_invalidation(void) {
+  printf("TEST: Switching from lease to driver buffer\n");
+  dmx_driver_t driver = {0};
   uint8_t lease_buffer[DMX_PACKET_SIZE_MAX];
-  lease_buffer[23] = 0x05;
-  driver->dmx.data[23] = 0x04;
-  driver->rx_current_rdm_lease.valid = true;
-  driver->rx_current_rdm_lease.kind = DMX_RX_FRAME_KIND_DMX;
-  driver->rx_current_rdm_lease.data = lease_buffer;
-  size_t pdl = rdm_read_pd(0, "b", NULL, 0);
-  ASSERT(pdl == 4, "rdm_read_pd should use driver buffer");
-  cleanup_driver(0);
-  PASS();
-}
-
-void test_multiple_drivers_independent_leases(void) {
-  printf("TEST: Multiple drivers with independent leases\n");
-  setup_driver(0);
-  setup_driver(1);
-  dmx_driver_t *driver0 = dmx_driver[0];
-  dmx_driver_t *driver1 = dmx_driver[1];
-  uint8_t lease0[DMX_PACKET_SIZE_MAX];
-  lease0[23] = 0x0A;
-  driver0->rx_current_rdm_lease.valid = true;
-  driver0->rx_current_rdm_lease.kind = DMX_RX_FRAME_KIND_RDM;
-  driver0->rx_current_rdm_lease.data = lease0;
-  driver0->dmx.data[23] = 0x0B;
-  driver1->dmx.data[23] = 0x0C;
-  driver1->rx_current_rdm_lease.valid = false;
-  size_t pdl0 = rdm_read_pd(0, "b", NULL, 0);
-  ASSERT(pdl0 == 0x0A, "Driver 0 should read from lease");
-  size_t pdl1 = rdm_read_pd(1, "b", NULL, 0);
-  ASSERT(pdl1 == 0x0C, "Driver 1 should read from driver buffer");
-  cleanup_driver(0);
-  cleanup_driver(1);
-  PASS();
-}
-
-void test_lease_protection_against_isr_update(void) {
-  printf("TEST: Lease protection against concurrent ISR updates\n");
-  setup_driver(0);
-  dmx_driver_t *driver = dmx_driver[0];
-  uint8_t lease_buffer[DMX_PACKET_SIZE_MAX];
-  lease_buffer[23] = 0x0A;
-  for (int i = 24; i < 34; i++) lease_buffer[i] = 0xAA + i;
-  driver->rx_current_rdm_lease.valid = true;
-  driver->rx_current_rdm_lease.kind = DMX_RX_FRAME_KIND_RDM;
-  driver->rx_current_rdm_lease.data = lease_buffer;
-  driver->dmx.data[23] = 0x20;
-  for (int i = 24; i < 34; i++) driver->dmx.data[i] = 0xFF;
-  size_t pdl = rdm_read_pd(0, "b", NULL, 0);
-  ASSERT(pdl == 0x0A, "Should read PDL from lease, not updated driver buffer");
-  cleanup_driver(0);
+  lease_buffer[0] = 0x11;
+  
+  /* Initially using lease */
+  driver.rx_current_rdm_lease.valid = true;
+  driver.rx_current_rdm_lease.kind = DMX_RX_FRAME_KIND_RDM;
+  driver.rx_current_rdm_lease.data = lease_buffer;
+  driver.dmx.data[0] = 0x22;
+  
+  const uint8_t *data1 = rdm_get_rx_data(&driver);
+  ASSERT(data1[0] == 0x11, "Initially using lease");
+  
+  /* Lease invalidated (e.g., returned to pool) */
+  driver.rx_current_rdm_lease.valid = false;
+  
+  const uint8_t *data2 = rdm_get_rx_data(&driver);
+  ASSERT(data2 == driver.dmx.data, "Now using driver buffer");
+  ASSERT(data2[0] == 0x22, "Reading from driver buffer");
+  
   PASS();
 }
 
 int main(void) {
-  printf("\n==== RDM Driver Read Functions - Actual Implementation Test ====\n\n");
+  printf("\n==== RDM rdm_get_rx_data() Lease-Access Logic Test ====\n\n");
   
-  test_rdm_read_header_uses_lease();
-  test_rdm_read_header_fallback();
-  test_rdm_read_header_rejects_non_rdm_lease();
-  test_rdm_read_pd_uses_lease();
-  test_rdm_read_pd_fallback();
-  test_rdm_read_pd_rejects_non_rdm_lease();
-  test_multiple_drivers_independent_leases();
-  test_lease_protection_against_isr_update();
+  test_rdm_get_rx_data_uses_lease_when_valid();
+  test_rdm_get_rx_data_fallback_when_no_lease();
+  test_rdm_get_rx_data_fallback_non_rdm_lease();
+  test_rdm_get_rx_data_lease_isolation();
+  test_rdm_get_rx_data_sequential_frames();
+  test_rdm_get_rx_data_lease_invalidation();
   
   printf("\n==== Test Results ====\n");
   printf("Passed: %d\nFailed: %d\n", results.passed, results.failed);
