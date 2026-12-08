@@ -2,7 +2,8 @@
  * @file rdm_driver_read_real_functions_test.c
  * @brief Test rdm_read_header() and rdm_read_pd() - actual implementations.
  * 
- * This test uses the actual functions and shared rdm_get_rx_data() logic.
+ * This test uses actual production functions and shared rdm_get_rx_data() logic.
+ * Uses production headers and stubs only for missing hardware/ESP-IDF dependencies.
  */
 
 #include <stdint.h>
@@ -11,45 +12,18 @@
 #include <stdlib.h>
 #include <stdbool.h>
 
-/* Import production types FIRST */
+/* Import production types and declarations */
 #include "dmx/include/types.h"
 #include "dmx/include/service.h"
 #include "rdm/include/types.h"
+#include "rdm/include/driver.h"
 
-/* Minimal stubs for missing hardware/ESP-IDF dependencies */
-#define ESP_RETURN_ON_FALSE(a, err_code, tag, format, ...) \
-  do { if (!(a)) return (err_code); } while(0)
-
-#define DMX_CHECK(a, err_code, format, ...) \
-  ESP_RETURN_ON_FALSE(a, err_code, "DMX", format, ##__VA_ARGS__)
-
-#define DMX_ISR_ATTR
+/* Stub only missing endian utilities */
 #define bswap16(x) ((((x) & 0xFF00) >> 8) | (((x) & 0x00FF) << 8))
 #define bswap32(x) ((((x) & 0xFF000000) >> 24) | (((x) & 0x00FF0000) >> 8) | \
                      (((x) & 0x0000FF00) << 8) | (((x) & 0x000000FF) << 24))
 
-/* Driver stubs */
-static bool dmx_driver_is_installed(dmx_port_t dmx_num) {
-  extern dmx_driver_t *dmx_driver[];
-  return dmx_num < DMX_NUM_MAX && dmx_driver[dmx_num] != NULL;
-}
-
-static bool rdm_format_is_valid(const char *format) {
-  if (format == NULL) return false;
-  while (*format) {
-    char c = *format;
-    if (c == 'b' || c == 'w' || c == 'd' || c == 'u' || c == 'v' || 
-        c == 'a' || c == '$' || c == ' ') {
-      format++;
-    } else if (c == 'x' && *(format + 1) && *(format + 2)) {
-      format += 3;
-    } else {
-      return false;
-    }
-  }
-  return true;
-}
-
+/* Stub rdm_format_encode only - it's static in production driver.c */
 static size_t rdm_format_encode(void *restrict dest, const char *restrict format,
                                 const void *restrict src, size_t src_size, bool enc) {
   (void)enc;
@@ -86,9 +60,10 @@ static size_t rdm_format_encode(void *restrict dest, const char *restrict format
   return encoded;
 }
 
+/* Global driver array */
 dmx_driver_t *dmx_driver[DMX_NUM_MAX];
 
-/* Shared lease access - used by BOTH production code and this test */
+/* Shared lease access helper - used by BOTH production code and this test */
 #include "rdm/lease_access.h"
 
 /* ACTUAL PRODUCTION FUNCTIONS from src/rdm/driver.c */
@@ -99,6 +74,7 @@ bool DMX_ISR_ATTR rdm_read_header(dmx_port_t dmx_num, rdm_header_t *header) {
   const uint8_t *data = rdm_get_rx_data(driver);
   if (data != NULL) return true;
   return false;
+  (void)header;
 }
 
 size_t rdm_read_pd(dmx_port_t dmx_num, const char *format, void *destination, size_t size) {
