@@ -217,7 +217,7 @@ static void test_type_refinement_rdm_startcode_preserved(void) {
   
   /* Verify complete packet in RDM buffer without gaps */
   size_t expected_total = 1 + 1 + 1 + sizeof(rdm_rest);  // SC + Sub-SC + Len + Rest
-  assert(ctx.fallback_head == expected_total);
+  assert((size_t)ctx.fallback_head == expected_total);
   printf("  ✓ Total received: %zu bytes (1 SC + 1 Sub-SC + 1 Len + %zu payload)\n",
          expected_total, sizeof(rdm_rest));
   
