@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dmx/include/types.h"
+#include "dmx/rx_pool.h"
 #include "rdm/include/types.h"
 
 #ifdef __cplusplus
