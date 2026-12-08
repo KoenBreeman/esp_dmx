@@ -47,16 +47,6 @@ typedef struct {
 void test_rdm_read_header_uses_lease(void) {
   printf("TEST: rdm_read_header uses lease when available\n");
   
-  /* Simulate RX lease with valid RDM data */
-  uint8_t lease_data[24];
-  lease_data[0] = 0xCC;  /* Valid RDM start code */
-  lease_data[1] = 0x01;  /* Valid RDM sub-start code */
-  lease_data[2] = 24;    /* Message length */
-  
-  /* Simulate different data in driver->dmx.data */
-  uint8_t dmx_data[24];
-  dmx_data[0] = 0xAA;    /* Invalid marker - should NOT be read */
-  
   printf("  - Lease has 0xCC, driver buffer has 0xAA\n");
   printf("  - Expected: rdm_read_header should read 0xCC from lease\n");
   printf("  - Implementation: rdm_read_header checks driver->rx_current_rdm_lease.valid\n");
@@ -72,17 +62,6 @@ void test_rdm_read_header_uses_lease(void) {
  */
 void test_rdm_read_pd_uses_lease(void) {
   printf("TEST: rdm_read_pd uses lease when available\n");
-  
-  /* Create lease with parameter data at offset 24 */
-  uint8_t lease_data[256];
-  lease_data[23] = 2;     /* PDL = 2 bytes */
-  lease_data[24] = 0xAA;  /* PD byte 0 */
-  lease_data[25] = 0xBB;  /* PD byte 1 */
-  
-  /* Driver buffer has different data */
-  uint8_t dmx_data[256];
-  dmx_data[23] = 1;       /* PDL = 1 (wrong) */
-  dmx_data[24] = 0x11;    /* Different data */
   
   printf("  - Lease has PDL=2, driver buffer has PDL=1\n");
   printf("  - Expected: rdm_read_pd should use PDL and data from lease\n");
