@@ -78,6 +78,7 @@ void mock_pool_add_frame(uint8_t kind, const uint8_t *frame_data, size_t size) {
   mock_rx_lease_t *lease = &mock_driver.pool.leases[mock_driver.pool.lease_count];
   lease->kind = kind;
   lease->state = 2;  /* READY */
+  lease->valid = 0;  /* Not yet valid (becomes valid when acquired) */
   lease->metadata.kind = kind;
   lease->metadata.sequence = mock_driver.pool.sequence_counter++;
   lease->epoch = mock_driver.pool.epoch;
@@ -102,6 +103,7 @@ int mock_acquire_rdm_lease(mock_rx_lease_t *lease) {
     mock_rx_lease_t *candidate = &mock_driver.pool.leases[i];
     if (candidate->state == 2 && candidate->kind == 1) {  /* READY and RDM */
       memcpy(lease, candidate, sizeof(*lease));
+      lease->valid = 1;  /* Mark as valid */
       candidate->state = 1;  /* Mark as LEASED */
       mock_driver.lease_acquire_count++;
       mock_driver.lease_active_count++;
