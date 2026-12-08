@@ -1,6 +1,7 @@
 #include "dmx/include/driver.h"
 
 #include <string.h>
+#include <stdlib.h>
 
 #include "dmx/hal/include/gpio.h"
 #include "dmx/hal/include/nvs.h"
@@ -110,8 +111,7 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   dmx_nvs_init(dmx_num);
 
   // Allocate the DMX driver
-  const size_t driver_size =
-      sizeof(dmx_driver_t) + (sizeof(dmx_parameter_t) * root_param_count);
+  const size_t driver_size = sizeof(dmx_driver_t);
   dmx_driver_t *driver = heap_caps_malloc(
       driver_size,
       MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT
@@ -156,18 +156,33 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   driver->break_len = RDM_BREAK_LEN_US;
   driver->mab_len = RDM_MAB_LEN_US;
 
-  // Set the default values for the root device
+  // Initialize the root device.
   driver->device.root.num = RDM_SUB_DEVICE_ROOT;
   driver->device.root.next = NULL;
-  for (int i = 0; i < config->root_device_parameter_count; ++i) {
-    driver->device.root.parameters[i].pid = 0;
-  }
+  driver->device.root.parameter_count = 0;
+  driver->device.root.parameter_capacity = 0;
+  driver->device.root.parameters = NULL;
 
-  // Set the default values for the DMX device
-  driver->device.parameter_count.root = config->root_device_parameter_count;
+  // Set the initial parameter capacities.
+  driver->device.parameter_count.root = root_param_count;
   driver->device.parameter_count.sub_devices =
       config->sub_device_parameter_count;
   driver->device.parameter_count.staged = 0;
+
+  // Reserve the initial root parameter capacity.
+  if (root_param_count > 0) {
+    driver->device.root.parameters =
+        calloc(root_param_count, sizeof(*driver->device.root.parameters));
+
+    if (driver->device.root.parameters == NULL) {
+      vSemaphoreDelete(driver->mux);
+      dmx_driver[dmx_num] = NULL;
+      heap_caps_free(driver);
+      DMX_CHECK(false, false, "Root parameter array allocation error");
+    }
+
+    driver->device.root.parameter_capacity = root_param_count;
+  }
   driver->is_controller = false;  // Assume false until dmx_send_num()
   driver->is_enabled = true;
 
@@ -285,30 +300,44 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
   // Disable UART module
   dmx_uart_deinit(dmx_num);
 
-  // Free parameters
-  dmx_device_t *device = &driver->device.root;
-  do {
-    int param_count = device->num == RDM_SUB_DEVICE_ROOT
-                          ? driver->device.parameter_count.root
-                          : driver->device.parameter_count.sub_devices;
-    for (int i = 0; i < param_count; ++i) {
-      if (device->parameters[i].pid == 0) {
-        break;  // No more parameters remaining
-      } else if (device->parameters[i].type != DMX_PARAMETER_TYPE_DYNAMIC) {
-        continue;  // Nothing to free
-      }
-      free(device->parameters[i].data);
-    }
-    device = device->next;   
-  } while (device != NULL);
+  // Free root device parameters and its pointer array.
+  for (size_t i = 0; i < driver->device.root.parameter_count; ++i) {
+    dmx_parameter_t *parameter = driver->device.root.parameters[i];
 
-  // Free devices
-  device = driver->device.root.next;  // Can't free root device
+    if (parameter->type == DMX_PARAMETER_TYPE_DYNAMIC ||
+        parameter->type == DMX_PARAMETER_TYPE_NON_VOLATILE ||
+        parameter->type == DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED) {
+      free(parameter->data);
+    }
+
+    free(parameter);
+  }
+
+  free(driver->device.root.parameters);
+
+  // Free all sub-devices and their parameters.
+  dmx_device_t *device = driver->device.root.next;
+
   while (device != NULL) {
     dmx_device_t *next_device = device->next;
+
+    for (size_t i = 0; i < device->parameter_count; ++i) {
+      dmx_parameter_t *parameter = device->parameters[i];
+
+      if (parameter->type == DMX_PARAMETER_TYPE_DYNAMIC ||
+          parameter->type == DMX_PARAMETER_TYPE_NON_VOLATILE ||
+          parameter->type == DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED) {
+        free(parameter->data);
+      }
+
+      free(parameter);
+    }
+
+    free(device->parameters);
     free(device);
+
     device = next_device;
-  } 
+  }
 
   // Free driver
   heap_caps_free(driver);

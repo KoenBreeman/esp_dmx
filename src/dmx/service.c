@@ -1,64 +1,205 @@
+
 #include "dmx/include/service.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "dmx/include/driver.h"
 
-dmx_device_t *dmx_device_get(dmx_port_t dmx_num, dmx_device_num_t device_num) {
-  assert(dmx_num < DMX_NUM_MAX);
-  assert(device_num < RDM_SUB_DEVICE_MAX);
-  assert(dmx_driver_is_installed(dmx_num));
+static bool dmx_parameter_data_is_owned(uint8_t type) {
+  return type == DMX_PARAMETER_TYPE_DYNAMIC ||
+         type == DMX_PARAMETER_TYPE_NON_VOLATILE ||
+         type == DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED;
+}
 
-  dmx_device_t *device = &dmx_driver[dmx_num]->device.root;
-  while (device->num != device_num) {
-    device = device->next;
-    if (device == NULL) {
-      return NULL;  // Sub-device does not exist
+static void dmx_parameter_destroy(dmx_parameter_t *parameter) {
+  if (parameter == NULL) {
+    return;
+  }
+
+  if (dmx_parameter_data_is_owned(parameter->type)) {
+    free(parameter->data);
+  }
+
+  free(parameter);
+}
+
+static void dmx_device_destroy_contents(dmx_device_t *device) {
+  if (device == NULL) {
+    return;
+  }
+
+  for (size_t i = 0; i < device->parameter_count; ++i) {
+    dmx_parameter_destroy(device->parameters[i]);
+  }
+
+  free(device->parameters);
+  device->parameters = NULL;
+  device->parameter_count = 0;
+  device->parameter_capacity = 0;
+}
+
+static void dmx_device_destroy(dmx_device_t *device) {
+  if (device == NULL) {
+    return;
+  }
+
+  dmx_device_destroy_contents(device);
+  free(device);
+}
+
+static bool dmx_device_reserve_parameters(dmx_device_t *device,
+                                          size_t required_capacity) {
+  if (required_capacity <= device->parameter_capacity) {
+    return true;
+  }
+
+  size_t new_capacity =
+      device->parameter_capacity > 0 ? device->parameter_capacity : 4;
+
+  while (new_capacity < required_capacity) {
+    if (new_capacity > SIZE_MAX / 2) {
+      new_capacity = required_capacity;
+      break;
     }
+    new_capacity *= 2;
+  }
+
+  if (new_capacity > SIZE_MAX / sizeof(*device->parameters)) {
+    return false;
+  }
+
+  dmx_parameter_t **new_parameters =
+      realloc(device->parameters, new_capacity * sizeof(*new_parameters));
+
+  if (new_parameters == NULL) {
+    DMX_ERR("failed to grow parameter array");
+    return false;
+  }
+
+  device->parameters = new_parameters;
+  device->parameter_capacity = new_capacity;
+
+  return true;
+}
+
+static dmx_device_t *dmx_device_find(dmx_driver_t *driver,
+                                    dmx_device_num_t device_num) {
+  dmx_device_t *device = &driver->device.root;
+
+  while (device != NULL && device->num != device_num) {
+    device = device->next;
   }
 
   return device;
 }
 
-static dmx_device_t *dmx_device_create(dmx_port_t dmx_num, dmx_device_num_t device_num) {
+dmx_device_t *dmx_device_get(dmx_port_t dmx_num,
+                             dmx_device_num_t device_num) {
   assert(dmx_num < DMX_NUM_MAX);
-  assert(device_num > RDM_SUB_DEVICE_ROOT && device_num < RDM_SUB_DEVICE_MAX);
+  assert(device_num < RDM_SUB_DEVICE_MAX);
   assert(dmx_driver_is_installed(dmx_num));
 
-  dmx_driver_t *const driver = dmx_driver[dmx_num];
-  const uint32_t sub_device_param_size =
-      sizeof(dmx_device_t) + (driver->device.parameter_count.sub_devices * sizeof(dmx_parameter_t));
+  return dmx_device_find(dmx_driver[dmx_num], device_num);
+}
 
-  // Allocate memory for the new device
-  dmx_device_t *new_device = malloc(sub_device_param_size);
+static dmx_device_t *dmx_device_create(dmx_port_t dmx_num,
+                                       dmx_device_num_t device_num) {
+  assert(dmx_num < DMX_NUM_MAX);
+  assert(device_num > RDM_SUB_DEVICE_ROOT);
+  assert(device_num < RDM_SUB_DEVICE_MAX);
+
+  dmx_driver_t *const driver = dmx_driver[dmx_num];
+
+  dmx_device_t *new_device = calloc(1, sizeof(*new_device));
   if (new_device == NULL) {
     DMX_ERR("failed to allocate memory for sub-device");
     return NULL;
   }
 
-  // Initialize the new device
   new_device->num = device_num;
-  new_device->next = NULL;
-  for (int i = 0; i < driver->device.parameter_count.sub_devices; ++i) {
-    new_device->parameters[i].pid = 0;
-    new_device->parameters[i].size = 0;
-    new_device->parameters[i].data = NULL;
-    new_device->parameters[i].type = DMX_PARAMETER_TYPE_NULL;
-    new_device->parameters[i].definition = NULL;
-    new_device->parameters[i].callback = NULL;
+
+  // Use the configured sub-device capacity as the initial allocation.
+  const size_t initial_capacity = driver->device.parameter_count.sub_devices;
+  if (initial_capacity > 0 &&
+      !dmx_device_reserve_parameters(new_device, initial_capacity)) {
+    dmx_device_destroy(new_device);
+    return NULL;
   }
 
-  // Find the insertion point in the linked list (keep list sorted by device number)
+  // Insert the device in ascending device-number order.
   dmx_device_t *current = &driver->device.root;
   while (current->next != NULL && current->next->num < device_num) {
     current = current->next;
   }
 
-  // Insert the new device
   new_device->next = current->next;
   current->next = new_device;
 
   return new_device;
+}
+
+bool dmx_device_add(dmx_port_t dmx_num, dmx_device_num_t device_num) {
+  assert(dmx_num < DMX_NUM_MAX);
+  assert(device_num > RDM_SUB_DEVICE_ROOT);
+  assert(device_num < RDM_SUB_DEVICE_MAX);
+  assert(dmx_driver_is_installed(dmx_num));
+
+  dmx_driver_t *const driver = dmx_driver[dmx_num];
+
+  if (xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY) != pdTRUE) {
+    return false;
+  }
+
+  bool success = false;
+
+  if (dmx_device_find(driver, device_num) == NULL) {
+    success = dmx_device_create(dmx_num, device_num) != NULL;
+  }
+
+  xSemaphoreGiveRecursive(driver->mux);
+  return success;
+}
+
+bool dmx_device_remove(dmx_port_t dmx_num, dmx_device_num_t device_num) {
+  assert(dmx_num < DMX_NUM_MAX);
+  assert(device_num > RDM_SUB_DEVICE_ROOT);
+  assert(device_num < RDM_SUB_DEVICE_MAX);
+  assert(dmx_driver_is_installed(dmx_num));
+
+  dmx_driver_t *const driver = dmx_driver[dmx_num];
+
+  if (xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY) != pdTRUE) {
+    return false;
+  }
+
+  dmx_device_t *previous = &driver->device.root;
+
+  while (previous->next != NULL && previous->next->num != device_num) {
+    previous = previous->next;
+  }
+
+  if (previous->next == NULL) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return false;
+  }
+
+  dmx_device_t *removed = previous->next;
+  previous->next = removed->next;
+
+  for (size_t i = 0; i < removed->parameter_count; ++i) {
+    if (removed->parameters[i]->type ==
+        DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED) {
+      if (driver->device.parameter_count.staged > 0) {
+        --driver->device.parameter_count.staged;
+      }
+    }
+  }
+
+  dmx_device_destroy(removed);
+
+  xSemaphoreGiveRecursive(driver->mux);
+  return true;
 }
 
 bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
@@ -68,68 +209,103 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
   assert(pid > 0);
   assert(dmx_driver_is_installed(dmx_num));
 
+  if (type != DMX_PARAMETER_TYPE_DYNAMIC &&
+      type != DMX_PARAMETER_TYPE_NON_VOLATILE &&
+      type != DMX_PARAMETER_TYPE_STATIC &&
+      type != DMX_PARAMETER_TYPE_NULL) {
+    return false;
+  }
+
+  if ((type == DMX_PARAMETER_TYPE_DYNAMIC ||
+       type == DMX_PARAMETER_TYPE_NON_VOLATILE) &&
+      size > 0 && data == NULL) {
+    // NULL initial data is allowed; the allocation will be zeroed.
+  }
+
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  // Find or create the sub-device
-  dmx_device_t *device = dmx_device_get(dmx_num, device_num);
+  if (xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY) != pdTRUE) {
+    return false;
+  }
+
+  bool success = false;
+  dmx_device_t *device = dmx_device_find(driver, device_num);
+
   if (device == NULL) {
-    // Device does not exist - create it if it's a sub-device
     if (device_num == RDM_SUB_DEVICE_ROOT) {
-      return false;  // Root device should always exist
+      goto cleanup;
     }
-    if (driver->device.parameter_count.sub_devices == 0) {
-      return false;  // No sub-device parameter slots configured
-    }
+
     device = dmx_device_create(dmx_num, device_num);
     if (device == NULL) {
-      return false;  // Failed to create device
+      goto cleanup;
     }
   }
 
-  // Iterate through parameters until an empty parameter is found
-  const uint32_t parameter_count =
-      device_num == RDM_SUB_DEVICE_ROOT
-          ? driver->device.parameter_count.root
-          : driver->device.parameter_count.sub_devices;
-  for (int i = 0; i < parameter_count; ++i) {
-    if (device->parameters[i].pid == pid) {
-      return true;  // Parameter already exists
-    } else if (device->parameters[i].pid == 0) {
-      // Initialize parameter memory
-      switch (type) {
-        case DMX_PARAMETER_TYPE_DYNAMIC:
-        case DMX_PARAMETER_TYPE_NON_VOLATILE:
-          device->parameters[i].data = malloc(size);
-          if (device->parameters[i].data == NULL) {
-            DMX_ERR("parameter malloc error");
-            return false;
-          }
-          if (data == NULL) {
-            memset(device->parameters[i].data, 0, size);
-          } else {
-            memcpy(device->parameters[i].data, data, size);
-          }
-          break;
-        case DMX_PARAMETER_TYPE_STATIC:
-          device->parameters[i].data = data;
-          break;
-        case DMX_PARAMETER_TYPE_NULL:
-          device->parameters[i].data = NULL;
-          break;
-        default:
-          return false;
+  // Return success if this PID is already registered.
+  for (size_t i = 0; i < device->parameter_count; ++i) {
+    if (device->parameters[i]->pid == pid) {
+      success = true;
+      goto cleanup;
+    }
+  }
+
+  if (!dmx_device_reserve_parameters(device, device->parameter_count + 1)) {
+    goto cleanup;
+  }
+
+  dmx_parameter_t *parameter = calloc(1, sizeof(*parameter));
+  if (parameter == NULL) {
+    DMX_ERR("failed to allocate parameter");
+    goto cleanup;
+  }
+
+  switch (type) {
+    case DMX_PARAMETER_TYPE_DYNAMIC:
+    case DMX_PARAMETER_TYPE_NON_VOLATILE:
+      if (size > 0) {
+        parameter->data = malloc(size);
+        if (parameter->data == NULL) {
+          free(parameter);
+          DMX_ERR("parameter data allocation error");
+          goto cleanup;
+        }
+
+        if (data == NULL) {
+          memset(parameter->data, 0, size);
+        } else {
+          memcpy(parameter->data, data, size);
+        }
       }
+      break;
 
-      device->parameters[i].pid = pid;
-      device->parameters[i].size = size;
-      device->parameters[i].type = type;
-      device->parameters[i].definition = NULL;
-      device->parameters[i].callback = NULL;
-      return true;
-    }
+    case DMX_PARAMETER_TYPE_STATIC:
+      parameter->data = data;
+      break;
+
+    case DMX_PARAMETER_TYPE_NULL:
+      parameter->data = NULL;
+      break;
+
+    default:
+      free(parameter);
+      goto cleanup;
   }
 
-  return false;  // No more parameters available on this sub-device
+  parameter->pid = pid;
+  parameter->size = size;
+  parameter->type = type;
+  parameter->definition = NULL;
+  parameter->callback = NULL;
+  parameter->context = NULL;
+
+  device->parameters[device->parameter_count++] = parameter;
+
+  success = true;
+
+cleanup:
+  xSemaphoreGiveRecursive(driver->mux);
+  return success;
 }
 
 dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t dmx_num,
@@ -140,23 +316,24 @@ dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t dmx_num,
   assert(pid > 0);
   assert(dmx_driver_is_installed(dmx_num));
 
-  dmx_device_t *const device = dmx_device_get(dmx_num, device_num);
-  if (device == NULL) {
-    return NULL;  // Sub-device does not exist
+  dmx_driver_t *const driver = dmx_driver[dmx_num];
+
+  if (xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY) != pdTRUE) {
+    return NULL;
   }
 
-  // Get the parameter count for the requested device
-  const int param_count =
-      (device_num == RDM_SUB_DEVICE_ROOT)
-          ? dmx_driver[dmx_num]->device.parameter_count.root
-          : dmx_driver[dmx_num]->device.parameter_count.sub_devices;
+  dmx_device_t *device = dmx_device_find(driver, device_num);
+  dmx_parameter_t *result = NULL;
 
-  // Iterate the device's parameters
-  for (int i = 0; i < param_count; ++i) {
-    if (device->parameters[i].pid == pid) {
-      return &device->parameters[i];
+  if (device != NULL) {
+    for (size_t i = 0; i < device->parameter_count; ++i) {
+      if (device->parameters[i]->pid == pid) {
+        result = device->parameters[i];
+        break;
+      }
     }
   }
 
-  return NULL;  // Parameter does not exist
+  xSemaphoreGiveRecursive(driver->mux);
+  return result;
 }

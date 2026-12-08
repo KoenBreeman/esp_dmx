@@ -103,7 +103,10 @@ typedef struct dmx_parameter_t {
 typedef struct dmx_device_t {
   dmx_device_num_t num;  // The device number.
   struct dmx_device_t *next;  // A pointer to the next device.
-  dmx_parameter_t parameters[];  // An array of parameters associated with this device.
+
+  size_t parameter_count;  // Number of registered parameters.
+  size_t parameter_capacity;  // Allocated capacity of the parameter pointer array.
+  dmx_parameter_t **parameters;  // Dynamically allocated array of parameter pointers.
 } dmx_device_t;
 
 /** @brief The DMX driver object used to handle reading and writing DMX data on
@@ -180,8 +183,25 @@ typedef struct dmx_driver_t {
 
 extern dmx_driver_t *dmx_driver[DMX_NUM_MAX];
 
-// TODO: implement dmx_device_add()
-// dmx_device_add(dmx_num, device_num);
+/**
+ * @brief Adds an empty sub-device to the DMX driver.
+ *
+ * @param dmx_num The DMX port number.
+ * @param device_num The sub-device number.
+ * @return true on success.
+ * @return false if the device already exists or allocation fails.
+ */
+bool dmx_device_add(dmx_port_t dmx_num, dmx_device_num_t device_num);
+
+/**
+ * @brief Removes a sub-device and releases its allocated resources.
+ *
+ * @param dmx_num The DMX port number.
+ * @param device_num The sub-device number.
+ * @return true on success.
+ * @return false if the device does not exist.
+ */
+bool dmx_device_remove(dmx_port_t dmx_num, dmx_device_num_t device_num);
 
 /**
  * @brief Gets a pointer to the desired device, if it exists.
@@ -189,6 +209,8 @@ extern dmx_driver_t *dmx_driver[DMX_NUM_MAX];
  * @param dmx_num The DMX port number.
  * @param device_num The sub-device number.
  * @return A pointer to the device, or NULL on failure.
+ * The returned pointer remains valid until the device or driver is deleted.
+ * Growing the parameter array does not invalidate this pointer.
  */
 dmx_device_t *dmx_device_get(dmx_port_t dmx_num, dmx_device_num_t device_num);
 
@@ -215,6 +237,8 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
  * @param device_num The sub-device number.
  * @param pid The parameter ID.
  * @return A pointer to the parameter, or NULL on failure.
+ * The returned pointer remains valid until the device or driver is deleted.
+ * Growing the parameter pointer array does not invalidate this pointer.
  */
 dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t dmx_num,
                                          dmx_device_num_t device_num,

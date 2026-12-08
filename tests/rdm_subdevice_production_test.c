@@ -76,8 +76,9 @@ static void test_parameter_isolation() {
   // doesn't affect subdevice 2, using the actual dmx_parameter_set/get
   
   // For now, document the expected behavior:
-  // - Subdevice 1 has its own parameter storage at &device1->parameters[idx]
-  // - Subdevice 2 has its own parameter storage at &device2->parameters[idx]
+  // - Each sub-device owns an independently allocated parameter pointer array.
+  // - Parameter entries remain separately allocated, so growing the array does
+  //   not invalidate pointers to existing parameter entries.
   // - dmx_parameter_set(port, 1, PID, ...) modifies only subdevice 1's data
   // - dmx_parameter_get(port, 2, PID, ...) reads only subdevice 2's data
   
