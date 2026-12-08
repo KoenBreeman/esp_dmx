@@ -40,11 +40,21 @@ typedef enum {
   eSetValueWithoutOverwrite
 } eNotifyAction;
 
+/** Mock return value constants (defined before use) */
+#define pdTRUE   ((BaseType_t) 1)
+#define pdFALSE  ((BaseType_t) 0)
+
 /** Mock critical section enter/exit (no-op for host tests) */
 #define portENTER_CRITICAL(lock)
 #define portEXIT_CRITICAL(lock)
 #define portENTER_CRITICAL_ISR(lock)
 #define portEXIT_CRITICAL_ISR(lock)
+
+/** Mock tick rate configuration (1000 Hz for host tests) */
+#define configTICK_RATE_HZ 1000
+
+/** Convert milliseconds to ticks (simple 1ms = 1 tick on host) */
+#define pdMS_TO_TICKS(ms) ((TickType_t) ms)
 
 /** Mock task notification (no-op for host tests) */
 static inline BaseType_t xTaskNotifyFromISR(TaskHandle_t xTaskToNotify,
