@@ -11,6 +11,11 @@
 #include <stdlib.h>
 #include <stdbool.h>
 
+/* Import production types FIRST */
+#include "dmx/include/types.h"
+#include "dmx/include/service.h"
+#include "rdm/include/types.h"
+
 /* Minimal stubs for missing hardware/ESP-IDF dependencies */
 #define ESP_RETURN_ON_FALSE(a, err_code, tag, format, ...) \
   do { if (!(a)) return (err_code); } while(0)
@@ -80,11 +85,6 @@ static size_t rdm_format_encode(void *restrict dest, const char *restrict format
   }
   return encoded;
 }
-
-/* Import production types */
-#include "dmx/include/types.h"
-#include "dmx/include/service.h"
-#include "rdm/include/types.h"
 
 dmx_driver_t *dmx_driver[DMX_NUM_MAX];
 
