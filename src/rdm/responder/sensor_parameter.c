@@ -105,10 +105,10 @@ static size_t rdm_rhd_set_record_sensors(
 
 static size_t rdm_rhd_get_sensor_definition(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
-    const rdm_header_t *header) {
+    const rdm_header_t *header, const dmx_rx_lease_t *lease) {
   // Verify the requested sensor num is valid
   uint8_t sensor_num;
-  if (!rdm_read_pd(dmx_num, NULL, definition->set.request.format, &sensor_num,
+  if (!rdm_read_pd(dmx_num, lease, definition->set.request.format, &sensor_num,
                    sizeof(sensor_num))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }
