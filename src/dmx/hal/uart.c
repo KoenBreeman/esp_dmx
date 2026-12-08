@@ -328,7 +328,9 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           if (dmx_head < delimiter_idx + 17) {
             packet_is_complete = false;
             break;  // Haven't received full RDM_PID_DISC_UNIQUE_BRANCH response
-          } else if (!rdm_read_header(dmx_num, NULL)) {
+          } else {
+            rdm_header_t temp_header;
+            if (!rdm_read_header(dmx_num, NULL, &temp_header)) {
             rdm_type = RDM_TYPE_IS_NOT_RDM;
             // Abort active pool buffer if one is reserved
             taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
@@ -339,11 +341,12 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
             }
             taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
             continue;  // Packet is malformed - treat it as DMX
-          } else {
+            } else {
             driver->dmx.last_responder_pid = RDM_PID_DISC_UNIQUE_BRANCH;
             driver->dmx.responder_sent_last = true;
             packet_is_complete = true;
             break;
+            }
           }
         } else if (rdm_type != RDM_TYPE_IS_NOT_RDM) {
           // Parse a standard RDM packet
@@ -367,7 +370,9 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           } else if (dmx_head < msg_len + 2) {
             packet_is_complete = false;
             break;  // Haven't received full RDM packet and checksum yet
-          } else if (!rdm_read_header(dmx_num, NULL)) {
+          } else {
+            rdm_header_t temp_header;
+            if (!rdm_read_header(dmx_num, NULL, &temp_header)) {
             rdm_type = RDM_TYPE_IS_NOT_RDM;
             // Abort active pool buffer if one is reserved
             taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
@@ -378,7 +383,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
             }
             taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
             continue;  // Packet is malformed - treat it as DMX
-          } else {
+            } else {
             bool responder_sent_last;
             const rdm_cc_t cc = driver->dmx.data[20];
             const rdm_pid_t *pid = (rdm_pid_t *)&driver->dmx.data[21];
@@ -410,6 +415,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
             taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
             packet_is_complete = true;
             break;
+            }
           }
         } else {
           // Parse a standard DMX packet
