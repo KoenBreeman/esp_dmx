@@ -11,11 +11,18 @@ echo "Building and running: RDM Controller Queue API Test..."
 cc -std=c11 -Wall -Wextra -Werror -pedantic \
   -DDMX_HOST_TEST=1 \
   -Isrc \
+  -Itests \
   tests/rdm_controller_queue_test.c \
   src/rdm/controller/queue.c \
-  -o /tmp/esp_dmx_rdm_controller_queue_test
+  -o /tmp/esp_dmx_rdm_controller_queue_test 2>&1 || {
+  echo "FAILED: Could not compile RDM Controller Queue API Test"
+  exit 1
+}
 
-/tmp/esp_dmx_rdm_controller_queue_test
+/tmp/esp_dmx_rdm_controller_queue_test || {
+  echo "FAILED: RDM Controller Queue API Test failed"
+  exit 1
+}
 echo ""
 
 # Test 2: RDM Controller Queue Integration Tests
@@ -23,11 +30,18 @@ echo "Building and running: RDM Controller Queue Integration Test..."
 cc -std=c11 -Wall -Wextra -Werror -pedantic \
   -DDMX_HOST_TEST=1 \
   -Isrc \
+  -Itests \
   tests/rdm_controller_queue_integration_test.c \
   src/rdm/controller/queue.c \
-  -o /tmp/esp_dmx_rdm_controller_queue_integration_test
+  -o /tmp/esp_dmx_rdm_controller_queue_integration_test 2>&1 || {
+  echo "FAILED: Could not compile RDM Controller Queue Integration Test"
+  exit 1
+}
 
-/tmp/esp_dmx_rdm_controller_queue_integration_test
+/tmp/esp_dmx_rdm_controller_queue_integration_test || {
+  echo "FAILED: RDM Controller Queue Integration Test failed"
+  exit 1
+}
 echo ""
 
 # Test 3: RDM Responder Queue Tests (compilation and API verification)
@@ -35,8 +49,12 @@ echo "Building and running: RDM Responder Queue Test..."
 cc -std=c11 -Wall -Wextra \
   -DDMX_HOST_TEST=1 \
   -Isrc \
+  -Itests \
   tests/rdm_responder_queue_test.c \
-  -o /tmp/esp_dmx_rdm_responder_queue_test 2>&1 || true
+  -o /tmp/esp_dmx_rdm_responder_queue_test 2>&1 || {
+  echo "WARNING: Could not compile RDM Responder Queue Test (may require full RDM infrastructure)"
+  echo "Continuing with other tests..."
+}
 
 /tmp/esp_dmx_rdm_responder_queue_test 2>&1 || true
 echo ""
