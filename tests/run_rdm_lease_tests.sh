@@ -30,6 +30,17 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic \
 /tmp/esp_dmx_rdm_production_lease_test
 echo ""
 
+# Test 3: RDM driver read functions test
+echo "Building and running: RDM Driver Read Functions Test..."
+cc -std=c11 -Wall -Wextra -Werror -pedantic \
+  -Isrc \
+  -Itests \
+  tests/rdm_driver_read_functions_test.c \
+  -o /tmp/esp_dmx_rdm_driver_read_functions_test
+
+/tmp/esp_dmx_rdm_driver_read_functions_test
+echo ""
+
 echo "======================================"
 echo "All RDM Lease tests passed!"
 echo "======================================"

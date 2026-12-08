@@ -34,9 +34,13 @@ add_executable(rdm_lease_safety_test
     rdm_lease_safety_test.c 
     ${RX_POOL_SOURCES})
 
+add_executable(rdm_driver_read_functions_test 
+    rdm_driver_read_functions_test.c)
+
 # Add all tests
 enable_testing()
 add_test(NAME rx_pool_test COMMAND rx_pool_test)
 add_test(NAME uart_break_dmx_variable_length_test COMMAND uart_break_dmx_variable_length_test)
 add_test(NAME uart_isr_first_bytes_test COMMAND uart_isr_first_bytes_test)
 add_test(NAME rdm_lease_safety_test COMMAND rdm_lease_safety_test)
+add_test(NAME rdm_driver_read_functions_test COMMAND rdm_driver_read_functions_test)
