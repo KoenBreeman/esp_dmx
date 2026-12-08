@@ -32,7 +32,7 @@ static size_t rdm_rhd_get_set_sensor_value(
 
   // Verify the requested sensor num is valid
   uint8_t sensor_num;
-  if (!rdm_read_pd(dmx_num, command->request.format, &sensor_num,
+  if (!rdm_read_pd(dmx_num, NULL, command->request.format, &sensor_num,
                    sizeof(sensor_num))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }
@@ -86,7 +86,7 @@ static size_t rdm_rhd_set_record_sensors(
     const rdm_header_t *header) {
   // Verify the requested sensor num is valid
   uint8_t sensor_num;
-  if (!rdm_read_pd(dmx_num, definition->set.request.format, &sensor_num,
+  if (!rdm_read_pd(dmx_num, NULL, definition->set.request.format, &sensor_num,
                    sizeof(sensor_num))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }
@@ -108,7 +108,7 @@ static size_t rdm_rhd_get_sensor_definition(
     const rdm_header_t *header) {
   // Verify the requested sensor num is valid
   uint8_t sensor_num;
-  if (!rdm_read_pd(dmx_num, definition->set.request.format, &sensor_num,
+  if (!rdm_read_pd(dmx_num, NULL, definition->set.request.format, &sensor_num,
                    sizeof(sensor_num))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }

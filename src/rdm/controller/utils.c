@@ -131,7 +131,7 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   if (header.response_type == RDM_RESPONSE_TYPE_ACK &&
       header.pid != RDM_PID_DISC_UNIQUE_BRANCH) {
     if (pd == NULL) {
-      rdm_read_pd(dmx_num, format, pd, size);
+      rdm_read_pd(dmx_num, NULL, format, pd, size);
     }
   }
 
@@ -147,14 +147,14 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
       ack->type = header.response_type;
       if (header.response_type == RDM_RESPONSE_TYPE_ACK_TIMER) {
         uint16_t timer;
-        rdm_read_pd(dmx_num, word_format, &timer, sizeof(timer));
+        rdm_read_pd(dmx_num, NULL, word_format, &timer, sizeof(timer));
         ack->timer = dmx_ms_to_ticks(timer * 10);
       } else if (header.response_type == RDM_RESPONSE_TYPE_NACK_REASON) {
         uint16_t nack_reason;
-        rdm_read_pd(dmx_num, word_format, &nack_reason, sizeof(nack_reason));
+        rdm_read_pd(dmx_num, NULL, word_format, &nack_reason, sizeof(nack_reason));
         ack->nack_reason = nack_reason;
       } else {
-        rdm_read_pd(dmx_num, format, pd, size);
+        rdm_read_pd(dmx_num, NULL, format, pd, size);
         ack->pdl = header.pdl;
       }
     }

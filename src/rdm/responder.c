@@ -21,7 +21,8 @@ bool rdm_send_response(dmx_port_t dmx_num) {
 
   /* Acquire the most recent RDM frame from the pool if available.
    * This protects rdm_read_header from reading concurrent ISR writes
-   * to driver->dmx.data. Store it in rx_current_rdm_lease for rdm_read_header.
+   * to driver->dmx.data. Store it in rx_current_rdm_lease for the duration
+   * of header and handler processing.
    */
   dmx_rx_lease_t rdm_lease = {0};
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
@@ -29,14 +30,13 @@ bool rdm_send_response(dmx_port_t dmx_num) {
   if (has_rdm_in_pool) {
     driver->rx_current_rdm_lease = rdm_lease;
   }
-  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
   // Get the RDM header information and update miscellaneous RDM driver fields
   bool is_rdm;
   rdm_header_t header;
-  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  is_rdm = rdm_read_header(dmx_num, &header);
+  is_rdm = rdm_read_header(dmx_num, has_rdm_in_pool ? &rdm_lease : NULL, &header);
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  
   if (!rdm_cc_is_valid(header.cc)) {
     is_rdm = false;  // Packet is not RDM if CC is invalid
   }

@@ -128,7 +128,7 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
       // Get the parameter from the request and write it to the RDM driver
       uint8_t pd[231];
       format = definition->set.request.format;
-      size_t size = rdm_read_pd(dmx_num, format, pd, header->pdl);
+      size_t size = rdm_read_pd(dmx_num, NULL, format, pd, header->pdl);
       dmx_parameter_set(dmx_num, header->sub_device, header->pid, pd, size);
       return rdm_write_ack(dmx_num, header, NULL, NULL, 0);
     }
@@ -145,7 +145,7 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
     // Only update devices that actually have the parameter defined
     uint8_t pd[231];
     format = definition->set.request.format;
-    size_t size = rdm_read_pd(dmx_num, format, pd, header->pdl);
+    size_t size = rdm_read_pd(dmx_num, NULL, format, pd, header->pdl);
     
     // Always update root device
     dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, header->pid, pd, size);

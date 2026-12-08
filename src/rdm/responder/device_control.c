@@ -9,7 +9,7 @@ static size_t rdm_rhd_set_reset_device(
     const rdm_header_t *header) {
   // Verify the reset state is valid
   uint8_t reset;
-  if (!rdm_read_pd(dmx_num, definition->set.request.format, &reset,
+  if (!rdm_read_pd(dmx_num, NULL, definition->set.request.format, &reset,
                    sizeof(reset))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }

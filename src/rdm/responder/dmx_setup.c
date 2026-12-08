@@ -14,7 +14,7 @@ static size_t rdm_rhd_set_dmx_personality(
     const rdm_header_t *header) {
   // Get the personality number from the packet
   uint8_t personality_num;
-  if (!rdm_read_pd(dmx_num, definition->set.request.format, &personality_num,
+  if (!rdm_read_pd(dmx_num, NULL, definition->set.request.format, &personality_num,
                    sizeof(personality_num))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }
@@ -56,7 +56,7 @@ static size_t rdm_rhd_get_dmx_personality_description(
 
   // Get the personality number from the packet
   uint8_t personality_num;
-  if (!rdm_read_pd(dmx_num, definition->get.request.format, &personality_num,
+  if (!rdm_read_pd(dmx_num, NULL, definition->get.request.format, &personality_num,
                    sizeof(personality_num))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }

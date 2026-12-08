@@ -61,7 +61,7 @@ static size_t rdm_rhd_get_set_language(
     }
     // Get the parameter from the request and write it to the RDM driver
     char language[3];
-    if (!rdm_read_pd(dmx_num, definition->set.request.format, language,
+    if (!rdm_read_pd(dmx_num, NULL, definition->set.request.format, language,
                      sizeof(language))) {
       return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
     }

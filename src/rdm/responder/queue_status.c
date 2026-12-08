@@ -34,7 +34,7 @@ static size_t rdm_rhd_get_queued_message(
 
   // Verify status type is valid
   uint8_t status_type;
-  if (!rdm_read_pd(dmx_num, definition->get.request.format, &status_type,
+  if (!rdm_read_pd(dmx_num, NULL, definition->get.request.format, &status_type,
                    sizeof(status_type))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }

@@ -21,11 +21,14 @@ const rdm_uid_t *rdm_uid_get(dmx_port_t dmx_num);
  * read into a header pointer so that it may be read by the caller.
  *
  * @param dmx_num The DMX port number.
+ * @param[in] lease Optional RDM lease from pool. If provided, reads from lease data.
+ *                  If NULL, falls back to driver buffer.
  * @param[out] header A pointer which stores RDM header information.
  * @return true if the packet is a valid RDM packet.
  * @return false if the packet is not a valid RDM packet.
  */
-bool rdm_read_header(dmx_port_t dmx_num, rdm_header_t *header);
+bool rdm_read_header(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
+                     rdm_header_t *header);
 
 /**
  * @brief Reads RDM parameter data from the DMX driver buffer. This function
@@ -69,14 +72,16 @@ bool rdm_read_header(dmx_port_t dmx_num, rdm_header_t *header);
  * RDM_PID_DMX_START_ADDRESS: "w$"
  *
  * @param dmx_num The DMX port number.
+ * @param[in] lease Optional RDM lease from pool. If provided, reads from lease data.
+ *                  If NULL, falls back to driver buffer.
  * @param[in] format The format string of the RDM parameter data.
  * @param[out] destination A pointer to a destination buffer into which to copy
  * parameter data.
  * @param size The size of the destination buffer.
  * @return The size of the RDM parameter data or 0 on error.
  */
-size_t rdm_read_pd(dmx_port_t dmx_num, const char *format, void *destination,
-                   size_t size);
+size_t rdm_read_pd(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
+                   const char *format, void *destination, size_t size);
 
 /**
  * @brief Writes an RDM packet into the DMX driver buffer so it may be sent with

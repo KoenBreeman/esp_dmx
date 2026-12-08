@@ -115,14 +115,16 @@ static size_t rdm_format_encode(void *restrict dest,
   return encoded;
 }
 
-bool DMX_ISR_ATTR rdm_read_header(dmx_port_t dmx_num, rdm_header_t *header) {
+bool DMX_ISR_ATTR rdm_read_header(dmx_port_t dmx_num,
+                                 const dmx_rx_lease_t *lease,
+                                 rdm_header_t *header) {
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver[dmx_num] != NULL, 0, "driver is not installed");
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  /* Get RX data, preferring lease if available (shared with rdm_read_pd) */
-  const uint8_t *data = rdm_get_rx_data(driver);
+  /* Get RX data, preferring passed-in lease if available */
+  const uint8_t *data = rdm_get_rx_data(driver, lease);
 
   uint16_t checksum = 0;
 
@@ -201,8 +203,8 @@ bool DMX_ISR_ATTR rdm_read_header(dmx_port_t dmx_num, rdm_header_t *header) {
   return false;
 }
 
-size_t rdm_read_pd(dmx_port_t dmx_num, const char *format, void *destination,
-                   size_t size) {
+size_t rdm_read_pd(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
+                   const char *format, void *destination, size_t size) {
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(rdm_format_is_valid(format), 0, "format is invalid");
   DMX_CHECK(format != NULL || destination == NULL, 0, "format is null");
@@ -210,8 +212,8 @@ size_t rdm_read_pd(dmx_port_t dmx_num, const char *format, void *destination,
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  /* Get RX data, preferring lease if available (shared with rdm_read_header) */
-  const uint8_t *data = rdm_get_rx_data(driver);
+  /* Get RX data, preferring passed-in lease if available */
+  const uint8_t *data = rdm_get_rx_data(driver, lease);
 
   // Guard against invalid PDL
   const size_t pdl = data[23];
