@@ -12,9 +12,9 @@
 #include "rdm/include/uid.h"
 
 /** Mock implementation of rdm_get_queued_message for host testing */
-static size_t rdm_get_queued_message(dmx_port_t dmx_num, const rdm_uid_t *dest_uid,
-                                      uint8_t status_type, rdm_queued_message_t *message,
-                                      rdm_ack_t *ack) {
+size_t rdm_get_queued_message(dmx_port_t dmx_num, const rdm_uid_t *dest_uid,
+                              uint8_t status_type, rdm_queued_message_t *message,
+                              rdm_ack_t *ack) {
   (void)dmx_num;
   (void)dest_uid;
   (void)status_type;
