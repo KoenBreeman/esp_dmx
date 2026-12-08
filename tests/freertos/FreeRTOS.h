@@ -31,6 +31,9 @@ typedef uint32_t TickType_t;
 /** Mock notification value type */
 typedef uint32_t UBaseType_t;
 
+/** Mock spinlock type (simple uint32_t for host) */
+typedef uint32_t spinlock_t;
+
 /** Mock task notification action */
 typedef enum {
   eNoAction = 0,

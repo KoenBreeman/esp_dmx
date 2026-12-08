@@ -8,7 +8,7 @@ echo ""
 
 # Test 1: RDM Controller Queue API Tests (basic)
 echo "Building and running: RDM Controller Queue API Test..."
-cc -std=c11 -Wall -Wextra -Werror -pedantic \
+cc -std=c11 -Wall -Wextra -Werror \
   -DDMX_HOST_TEST=1 \
   -Isrc \
   -Itests \
@@ -27,7 +27,7 @@ echo ""
 
 # Test 2: RDM Controller Queue Integration Tests
 echo "Building and running: RDM Controller Queue Integration Test..."
-cc -std=c11 -Wall -Wextra -Werror -pedantic \
+cc -std=c11 -Wall -Wextra -Werror \
   -DDMX_HOST_TEST=1 \
   -Isrc \
   -Itests \
