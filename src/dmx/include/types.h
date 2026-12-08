@@ -69,10 +69,13 @@ extern "C" {
 
 /** @brief DMX port constants.*/
 enum {
-  DMX_NUM_0, /** @brief DMX port 0.*/
-  DMX_NUM_1, /** @brief DMX port 1.*/
+  DMX_NUM_0, /** @brief DMX port 0 (HP-UART).*/
+  DMX_NUM_1, /** @brief DMX port 1 (HP-UART).*/
 #if SOC_UART_NUM > 2
-  DMX_NUM_2, /** @brief DMX port 2.*/
+  DMX_NUM_2, /** @brief DMX port 2 (HP-UART).*/
+#endif
+#if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
+  DMX_NUM_LP0, /** @brief DMX port LP0 (Low-Power UART). Available on ESP32-C6, ESP32-H2, etc. */
 #endif
   DMX_NUM_MAX /** @brief DMX port max. Used for error checking.*/
 };

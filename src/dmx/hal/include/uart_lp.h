@@ -64,29 +64,32 @@ static inline int dmx_uart_lp_num_instances(void) {
  * @param port_num The UART port number to check
  * @return true if port is an LP-UART, false if HP-UART, uninitialized, or invalid
  *
- * Note: Current implementation only supports HP-UARTs (DMX_NUM_0, DMX_NUM_1, etc.)
- * LP-UART support is not yet implemented. This function always returns false.
- * 
- * Future: Once LP-UART is integrated into the DMX driver architecture,
- * this function will return true for LP-UART port numbers.
+ * Note: This function checks the port number against the known LP-UART range.
+ * Currently, dmx_uart_init() will reject LP-UART port numbers with a warning.
+ * Future LP-UART support will enable proper initialization and use.
  */
 static inline bool dmx_uart_port_is_lp(int port_num) {
-  (void)port_num;  // Unused, suppresses compiler warning
-  return false;    // LP-UART not yet implemented in DMX driver
+#if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
+  // LP-UART port numbers start after all HP-UART ports
+  return port_num >= DMX_NUM_0 + SOC_UART_HP_NUM;
+#else
+  (void)port_num;  // Unused
+  return false;
+#endif
 }
 
 /**
  * @brief Get the first LP-UART port number, if supported
  * @return The port number of the first LP-UART, or -1 if not available/supported
  *
- * Note: Current implementation does not support LP-UART.
- * This function is a placeholder for future LP-UART port allocation.
+ * Note: Currently, LP-UART port allocation and initialization are not fully implemented.
+ * This function will return a valid port number for SoCs with LP-UART (like ESP32-C6),
+ * but the port cannot be used for DMX until full LP-UART support is implemented.
  */
 static inline int dmx_uart_lp_get_first_port(void) {
 #if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
-  // Future: Return the allocated DMX port number for LP-UART
-  // For now, return -1 to indicate "not available"
-  return -1;
+  // The first LP-UART port is allocated after all HP-UART ports
+  return DMX_NUM_0 + SOC_UART_HP_NUM;
 #else
   return -1;
 #endif

@@ -60,6 +60,9 @@ static struct dmx_uart_t {
     {.num = 2, .dev = UART_LL_GET_HW(2)},
 #endif
 #endif
+#if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
+    {.num = 0, .dev = NULL},  // Placeholder for LP-UART, actual dev set at init
+#endif
 };
 
 enum {
@@ -477,15 +480,15 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
   printf("DMX_UART INIT: port=%d, baudrate=%lu\n", (int)dmx_num, (unsigned long)DMX_BAUD_RATE);
   
-  /* LP-UART Support Note:
-   * This implementation currently supports HP-UART (High-Power UART) only.
-   * Future LP-UART (Low-Power UART) support for SoCs like ESP32-C6 would require:
-   * 1. Separate dmx_uart_lp_context array for LP-UART instances
-   * 2. Conditional dmx_num mapping to distinguish HP vs LP UARTs
-   * 3. Different clock/reset handling via SOC_UART_LP_NUM and LP-specific APIs
-   * 4. Separate ISR path for LP-UART events
-   * See dmx/hal/include/uart_lp.h for framework.
-   */
+  // Check if this is an LP-UART port (available on ESP32-C6 and later)
+#if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
+  // For now, LP-UART is not fully supported. Only HP-UART initialization is implemented.
+  if (dmx_num >= DMX_NUM_0 + SOC_UART_HP_NUM) {
+    printf("WARNING: LP-UART (port %d) is not yet fully implemented. ", (int)dmx_num);
+    printf("Only HP-UART ports are currently supported.\n");
+    return false;
+  }
+#endif
     
   #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
       // Enable UART clock.
