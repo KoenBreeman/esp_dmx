@@ -262,10 +262,23 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           if (active_buffer->state == DMX_RX_BUFFER_ACTIVE &&
               ((intended_kind == DMX_RX_FRAME_KIND_RDM && active_buffer->kind == DMX_RX_FRAME_KIND_DMX) ||
                (intended_kind == DMX_RX_FRAME_KIND_DMX && active_buffer->kind == DMX_RX_FRAME_KIND_RDM))) {
+            // Copy already-received bytes from fallback buffer before aborting
+            // This preserves the startcode and any early data received so far
+            uint8_t *old_pool_buffer = active_buffer->data;
+            int bytes_received = driver->dmx.head;
+            
             // Abort the wrong-type buffer
             dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
-            // Reserve the correct type
-            driver->rx_active_index = dmx_rx_pool_reserve_isr(&driver->rx_pool, intended_kind);
+            
+            // Reserve the correct type buffer
+            uint8_t new_index = dmx_rx_pool_reserve_isr(&driver->rx_pool, intended_kind);
+            driver->rx_active_index = new_index;
+            
+            // Copy already-received bytes to the new buffer
+            if (new_index != DMX_RX_POOL_INVALID_INDEX && bytes_received > 0) {
+              uint8_t *new_pool_buffer = driver->rx_pool.buffers[new_index].data;
+              memcpy(new_pool_buffer, old_pool_buffer, bytes_received);
+            }
           }
         }
         taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
