@@ -192,10 +192,11 @@ bool DMX_ISR_ATTR rdm_read_header(dmx_port_t dmx_num, rdm_header_t *header_unuse
     data = driver->dmx.data;
   }
 
-  /* For testing, we just check if we're reading from the right source.
-   * We skip full validation to keep test simple.
-   */
-  
+  /* Verify we got a valid pointer from either source */
+  if (data == NULL) {
+    return false;
+  }
+
   return true;
 }
 
