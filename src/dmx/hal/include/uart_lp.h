@@ -64,14 +64,13 @@ static inline int dmx_uart_lp_num_instances(void) {
  * @param port_num The UART port number to check
  * @return true if port is an LP-UART, false if HP-UART, uninitialized, or invalid
  *
- * Note: This function checks the port number against the known LP-UART range.
- * Currently, dmx_uart_init() will reject LP-UART port numbers with a warning.
- * Future LP-UART support will enable proper initialization and use.
+ * Note: LP-UART support is now fully implemented in the DMX driver.
+ * This function checks if the port number maps to an LP-UART peripheral.
  */
 static inline bool dmx_uart_port_is_lp(int port_num) {
 #if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
-  // LP-UART port numbers start after all HP-UART ports
-  return port_num >= DMX_NUM_0 + SOC_UART_HP_NUM;
+  // LP-UART port number (typically the last allocated port on SoCs with LP-UART)
+  return port_num == DMX_NUM_LP0;
 #else
   (void)port_num;  // Unused
   return false;
@@ -82,14 +81,12 @@ static inline bool dmx_uart_port_is_lp(int port_num) {
  * @brief Get the first LP-UART port number, if supported
  * @return The port number of the first LP-UART, or -1 if not available/supported
  *
- * Note: Currently, LP-UART port allocation and initialization are not fully implemented.
- * This function will return a valid port number for SoCs with LP-UART (like ESP32-C6),
- * but the port cannot be used for DMX until full LP-UART support is implemented.
+ * Note: LP-UART port allocation and initialization are now fully implemented.
+ * This function returns the actual port number for LP-UART on SoCs that support it.
  */
 static inline int dmx_uart_lp_get_first_port(void) {
 #if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
-  // The first LP-UART port is allocated after all HP-UART ports
-  return DMX_NUM_0 + SOC_UART_HP_NUM;
+  return DMX_NUM_LP0;
 #else
   return -1;
 #endif

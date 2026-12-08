@@ -34,11 +34,19 @@
 #endif
 #endif
 
+// LP-UART specific includes (available on ESP32-C6, ESP32-H2, etc.)
+#if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
+#if __has_include("soc/uart_lp_struct.h")
+#include "soc/uart_lp_struct.h"
+#endif
+#endif
+
 /* LP-UART Support (Low-Power UART for ESP32-C6 and later)
- * Currently, LP-UART support is limited to detection and basic initialization.
- * Full LP-UART functionality requires separate register handling as LP-UART
- * uses different hardware peripherals than regular (HP) UART.
- * See ESP-IDF documentation: https://docs.espressif.com/projects/esp-idf/
+ * LP-UART shares the same uart_ll_* API with HP-UART in modern ESP-IDF.
+ * The main differences are:
+ * - Hardware register location (accessed via UART_LL_GET_HW(uart_port_t))
+ * - Clock source and gating (handled via periph_module_enable)
+ * - Interrupt IRQ number (from uart_periph_signal)
  */
 
 #define DMX_UART_FULL_DEFAULT 1
@@ -48,20 +56,23 @@ static struct dmx_uart_t {
   const int num;
   uart_dev_t *const dev;
   intr_handle_t isr_handle;
+  bool is_lp;  // Track if this is an LP-UART port
 } dmx_uart_context[DMX_NUM_MAX] = {
-    {.num = 0, .dev = UART_LL_GET_HW(0)},
-    {.num = 1, .dev = UART_LL_GET_HW(1)},
+    {.num = 0, .dev = UART_LL_GET_HW(0), .is_lp = false},
+    {.num = 1, .dev = UART_LL_GET_HW(1), .is_lp = false},
 #if defined(SOC_UART_HP_NUM)
 #if SOC_UART_HP_NUM > 2
-    {.num = 2, .dev = UART_LL_GET_HW(2)},
+    {.num = 2, .dev = UART_LL_GET_HW(2), .is_lp = false},
 #endif
 #else
 #if SOC_UART_NUM > 2 && !CONFIG_IDF_TARGET_ESP32C6
-    {.num = 2, .dev = UART_LL_GET_HW(2)},
+    {.num = 2, .dev = UART_LL_GET_HW(2), .is_lp = false},
 #endif
 #endif
 #if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
-    {.num = 0, .dev = NULL},  // Placeholder for LP-UART, actual dev set at init
+    // LP-UART port: Use UART_LP_NUM_0 as the UART port number for access to uart_periph_signal
+    // UART_LL_GET_HW will return the correct register base for LP-UART
+    {.num = 2, .dev = UART_LL_GET_HW(2), .is_lp = true},  // Port 2 is LP-UART on ESP32-C6
 #endif
 };
 
@@ -73,16 +84,6 @@ enum {
   RDM_TYPE_IS_REQUEST,      // The packet is a standard RDM request.
   RDM_TYPE_IS_UNKNOWN,  // The packet is RDM, but it is unclear what type it is.
 };
-
-static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
-  const int64_t now = dmx_timer_get_micros_since_boot();
-  dmx_driver_t *const driver = arg;
-  const dmx_port_t dmx_num = driver->dmx_num;
-  int task_awoken = false;
-
-  while (true) {
-    const uint32_t intr_flags = dmx_uart_get_interrupt_status(dmx_num);
-    if (intr_flags == 0) break;
 
     // DMX Receive ####################################################
     if (intr_flags & DMX_INTR_RX_ALL) {
@@ -479,39 +480,55 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
 
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
   printf("DMX_UART INIT: port=%d, baudrate=%lu\n", (int)dmx_num, (unsigned long)DMX_BAUD_RATE);
-  
-  // Check if this is an LP-UART port (available on ESP32-C6 and later)
-#if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
-  // For now, LP-UART is not fully supported. Only HP-UART initialization is implemented.
-  if (dmx_num >= DMX_NUM_0 + SOC_UART_HP_NUM) {
-    printf("WARNING: LP-UART (port %d) is not yet fully implemented. ", (int)dmx_num);
-    printf("Only HP-UART ports are currently supported.\n");
-    return false;
-  }
-#endif
     
   #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
-      // Enable UART clock.
+      // Enable UART clock (works for both HP and LP UART)
       uart_ll_enable_bus_clock((uart_port_t)uart->num, true);
   
-      // Reset UART.
+      // Reset UART (works for both HP and LP UART)
       uart_ll_reset_register((uart_port_t)uart->num);
   
-      // Configure UART clock.
+      // Configure UART clock (works for both HP and LP UART)
       uart_ll_set_sclk(uart->dev, UART_SCLK_DEFAULT);
       uart_ll_sclk_enable(uart->dev);
   #else      
-    // Enable UART peripheral.
-    periph_module_enable((periph_module_t)(dmx_num + 1));
+    // Enable UART peripheral (handle both HP and LP UART)
+    #if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
+      if (uart->is_lp) {
+        // LP-UART clock gating
+        periph_module_enable(PERIPH_UART_LP0);
+      } else {
+        // HP-UART clock gating
+        periph_module_enable((periph_module_t)(dmx_num + 1));
+      }
+    #else
+      periph_module_enable((periph_module_t)(dmx_num + 1));
+    #endif
   
     if (dmx_num != 0) {
   #if SOC_UART_REQUIRE_CORE_RESET
-      // ESP32C3 workaround.
+      // ESP32C3 workaround (HP-UART only).
       uart_ll_set_reset_core(uart->dev, true);
-      periph_module_enable((periph_module_t)(dmx_num + 1));
+      #if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
+        if (uart->is_lp) {
+          periph_module_enable(PERIPH_UART_LP0);
+        } else {
+          periph_module_enable((periph_module_t)(dmx_num + 1));
+        }
+      #else
+        periph_module_enable((periph_module_t)(dmx_num + 1));
+      #endif
       uart_ll_set_reset_core(uart->dev, false);
   #else
-      periph_module_enable((periph_module_t)(dmx_num + 1));
+      #if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
+        if (uart->is_lp) {
+          periph_module_enable(PERIPH_UART_LP0);
+        } else {
+          periph_module_enable((periph_module_t)(dmx_num + 1));
+        }
+      #else
+        periph_module_enable((periph_module_t)(dmx_num + 1));
+      #endif
   #endif
     }
   #endif
@@ -538,7 +555,11 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
   uart_ll_set_data_bit_num(uart->dev, UART_DATA_8_BITS);
   uart_ll_set_stop_bits(uart->dev, UART_STOP_BITS_2);
   
+  #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
   uint32_t actual_baud = uart_ll_get_baudrate(uart->dev, sclk_freq);
+  #else
+  uint32_t actual_baud = uart_ll_get_baudrate(uart->dev);
+  #endif
 
   uart_word_length_t data_bits;
   uart_stop_bits_t stop_bits;
@@ -583,7 +604,16 @@ void dmx_uart_deinit(dmx_port_t dmx_num) {
     uart_ll_sclk_disable(uart->dev);
     uart_ll_enable_bus_clock((uart_port_t)uart->num, false);
 #else
-    periph_module_disable((periph_module_t)(uart->num + 1));
+    // Handle both HP and LP UART
+    #if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
+      if (uart->is_lp) {
+        periph_module_disable(PERIPH_UART_LP0);
+      } else {
+        periph_module_disable((periph_module_t)(uart->num + 1));
+      }
+    #else
+      periph_module_disable((periph_module_t)(uart->num + 1));
+    #endif
 #endif
   }
 }
