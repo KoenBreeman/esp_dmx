@@ -1,5 +1,6 @@
 #include "rdm/controller/include/queue.h"
 
+#include <assert.h>
 #include <string.h>
 
 #include "dmx/include/driver.h"
