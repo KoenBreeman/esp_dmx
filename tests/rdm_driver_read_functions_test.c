@@ -69,7 +69,8 @@ typedef struct {
 } dmx_driver_t;
 
 /* Global driver array (must be linkable) */
-dmx_driver_t *dmx_driver[DMX_NUM_MAX] = {};
+dmx_driver_t *dmx_driver[DMX_NUM_MAX] = {NULL, NULL, NULL};
+
 
 /* Required stub function */
 #define ESP_RETURN_ON_FALSE(a, err_code, tag, format, ...) \
@@ -81,6 +82,7 @@ dmx_driver_t *dmx_driver[DMX_NUM_MAX] = {};
 
 #define DMX_CHECK(a, err_code, format, ...) \
   ESP_RETURN_ON_FALSE(a, err_code, "DMX", format, ##__VA_ARGS__)
+
 
 #define DMX_ISR_ATTR
 #define IRAM_ATTR
@@ -116,8 +118,11 @@ static bool rdm_format_is_valid(const char *format) {
 static size_t rdm_format_encode(void *restrict dest,
                                 const char *restrict format,
                                 const void *restrict src, size_t src_size,
-                                bool encode_nulls) {
+                                bool encode_nulls_unused) {
+  (void)encode_nulls_unused; /* Unused in minimal stub */
+  
   if (dest == NULL || format == NULL || src == NULL) return 0;
+
   
   size_t encoded = 0;
   
@@ -167,9 +172,11 @@ static size_t rdm_format_encode(void *restrict dest,
 /* =========== ACTUAL PRODUCTION FUNCTIONS FROM src/rdm/driver.c =========== */
 
 /* Copied from src/rdm/driver.c - rdm_read_header */
-bool DMX_ISR_ATTR rdm_read_header(dmx_port_t dmx_num, rdm_header_t *header) {
-  DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
-  DMX_CHECK(dmx_driver[dmx_num] != NULL, 0, "driver is not installed");
+bool DMX_ISR_ATTR rdm_read_header(dmx_port_t dmx_num, rdm_header_t *header_unused) {
+  (void)header_unused; /* Unused in minimal stub */
+  
+  DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "%s", "dmx_num error");
+  DMX_CHECK(dmx_driver[dmx_num] != NULL, 0, "%s", "driver is not installed");
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
@@ -185,8 +192,6 @@ bool DMX_ISR_ATTR rdm_read_header(dmx_port_t dmx_num, rdm_header_t *header) {
     data = driver->dmx.data;
   }
 
-  uint16_t checksum = 0;
-
   /* For testing, we just check if we're reading from the right source.
    * We skip full validation to keep test simple.
    */
@@ -197,10 +202,10 @@ bool DMX_ISR_ATTR rdm_read_header(dmx_port_t dmx_num, rdm_header_t *header) {
 /* Copied from src/rdm/driver.c - rdm_read_pd */
 size_t rdm_read_pd(dmx_port_t dmx_num, const char *format, void *destination,
                    size_t size) {
-  DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
-  DMX_CHECK(rdm_format_is_valid(format), 0, "format is invalid");
-  DMX_CHECK(format != NULL || destination == NULL, 0, "format is null");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
+  DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "%s", "dmx_num error");
+  DMX_CHECK(rdm_format_is_valid(format), 0, "%s", "format is invalid");
+  DMX_CHECK(format != NULL || destination == NULL, 0, "%s", "format is null");
+  DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "%s", "driver is not installed");
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
