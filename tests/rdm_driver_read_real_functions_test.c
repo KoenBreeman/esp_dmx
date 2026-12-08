@@ -31,7 +31,7 @@
 #define DMX_ISR_ATTR IRAM_ATTR
 
 /* Shared lease-access logic from production code */
-#include "../../src/rdm/lease_access.h"
+#include "rdm/lease_access.h"
 
 /* TEST SUITE */
 typedef struct { int passed; int failed; } results_t;
