@@ -6,10 +6,10 @@
 
 static size_t rdm_rhd_set_reset_device(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
-    const rdm_header_t *header) {
+    const rdm_header_t *header, const dmx_rx_lease_t *lease) {
   // Verify the reset state is valid
   uint8_t reset;
-  if (!rdm_read_pd(dmx_num, NULL, definition->set.request.format, &reset,
+  if (!rdm_read_pd(dmx_num, lease, definition->set.request.format, &reset,
                    sizeof(reset))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }

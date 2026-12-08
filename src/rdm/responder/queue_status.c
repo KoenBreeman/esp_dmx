@@ -25,7 +25,7 @@ static rdm_queue_t *rdm_get_queue(dmx_port_t dmx_num) {
 
 static size_t rdm_rhd_get_queued_message(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
-    const rdm_header_t *header) {
+    const rdm_header_t *header, const dmx_rx_lease_t *lease) {
   if (header->sub_device != RDM_SUB_DEVICE_ROOT) {
     // Requests may only be made to the root device
     return rdm_write_nack_reason(dmx_num, header,
@@ -34,7 +34,7 @@ static size_t rdm_rhd_get_queued_message(
 
   // Verify status type is valid
   uint8_t status_type;
-  if (!rdm_read_pd(dmx_num, NULL, definition->get.request.format, &status_type,
+  if (!rdm_read_pd(dmx_num, lease, definition->get.request.format, &status_type,
                    sizeof(status_type))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }
@@ -62,7 +62,7 @@ static size_t rdm_rhd_get_queued_message(
 
   response_header.pid = pid;
   return response_definition->get.handler(dmx_num, response_definition,
-                                          &response_header);
+                                          &response_header, lease);
 }
 
 bool rdm_register_queued_message(dmx_port_t dmx_num, uint32_t max_count,

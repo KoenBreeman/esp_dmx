@@ -104,12 +104,12 @@ bool rdm_send_response(dmx_port_t dmx_num) {
         packet_size = rdm_write_nack_reason(
             dmx_num, &header, RDM_NR_UNSUPPORTED_COMMAND_CLASS);
       } else {
-        // Call the response handler for the parameter
+        // Call the response handler for the parameter, passing the RDM lease
         if (header.cc == RDM_CC_SET_COMMAND) {
-          packet_size = def->set.handler(dmx_num, def, &header);
+          packet_size = def->set.handler(dmx_num, def, &header, &rdm_lease);
         } else {
           // RDM_CC_DISC_COMMAND uses get.handler()
-          packet_size = def->get.handler(dmx_num, def, &header);
+          packet_size = def->get.handler(dmx_num, def, &header, &rdm_lease);
         }
 
         // Validate the response
@@ -176,10 +176,9 @@ bool rdm_send_response(dmx_port_t dmx_num) {
         dmx_parameter_get_entry(dmx_num, header.sub_device, header.pid);
     if (parameter != NULL && parameter->callback != NULL) {
       rdm_header_t response_header;
-      /* Use the lease for reading the response header if it's still set.
-       * If we cleared it before dmx_send_num(), we read from driver->dmx.data
+      /* Use NULL lease for reading the response header - reads from driver->dmx.data
        * which is the TX response. */
-      if (!rdm_read_header(dmx_num, &response_header)) {
+      if (!rdm_read_header(dmx_num, NULL, &response_header)) {
         // Set the response header to NULL if an RDM header can't be read
         memset(&response_header, 0, sizeof(response_header));
       }

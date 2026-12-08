@@ -114,7 +114,7 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   }
 
   // Return early if the response checksum was invalid
-  if (!rdm_read_header(dmx_num, &header)) {
+  if (!rdm_read_header(dmx_num, NULL, &header)) {
     dmx_write(dmx_num, old_data, packet_size);  // Write old data back
     xSemaphoreGiveRecursive(driver->mux);
     if (ack != NULL) {

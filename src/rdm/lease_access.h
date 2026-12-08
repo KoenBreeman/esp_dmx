@@ -20,37 +20,33 @@ extern "C" {
 #endif
 
 /**
- * @brief Get RX data pointer, preferring passed-in lease if available.
+ * @brief Get RX data pointer, using passed-in lease or legacy driver buffer.
  * 
  * This is the shared lease-selection logic used by rdm_read_header
- * and rdm_read_pd. It encapsulates the critical concurrent-safety check:
- * - If a valid RDM lease is passed in and not NULL, use it
- * - Otherwise, fall back to driver->rx_current_rdm_lease (if set)
+ * and rdm_read_pd. It encapsulates the concurrent-safety check:
+ * - If a valid RDM lease is passed in and not NULL, use it exclusively
  * - Otherwise, fall back to driver->dmx.data for legacy compatibility
  * 
- * By accepting an explicit lease parameter instead of always reading from
- * the shared driver->rx_current_rdm_lease field, we avoid racecondititions where
- * the ISR or concurrent requests could overwrite the lease while this
- * function is executing.
+ * By accepting an explicit lease parameter, we avoid race conditions where
+ * concurrent ISR writes or other tasks could overwrite a shared lease.
+ * Callers must pass the lease they acquired and want to read from; there is
+ * no implicit fallback to a shared driver->rx_current_rdm_lease field.
  * 
  * @param driver The DMX driver instance
- * @param lease Optional RDM lease; if NULL, may fall back to driver->rx_current_rdm_lease
+ * @param lease Optional RDM lease; if NULL or invalid, uses driver->dmx.data
  * @return Pointer to RX data (either from lease or driver buffer)
  */
 static inline const uint8_t* rdm_get_rx_data(
     const dmx_driver_t *driver,
     const dmx_rx_lease_t *lease) {
-  /* Prefer to read from the passed-in RDM lease if available.
-   * If no lease is passed in, fall back to driver->rx_current_rdm_lease
-   * (which should be set and protected by spinlock during handler execution).
-   * Finally, fall back to driver->dmx.data for legacy compatibility.
+  /* Use the passed-in RDM lease if available and valid.
+   * Otherwise, fall back to driver->dmx.data for legacy compatibility.
+   * No implicit fallback to a shared driver->rx_current_rdm_lease;
+   * callers must pass the lease they want to read from.
    */
   if (lease != NULL && lease->valid &&
       lease->kind == DMX_RX_FRAME_KIND_RDM) {
     return lease->data;
-  } else if (driver->rx_current_rdm_lease.valid &&
-             driver->rx_current_rdm_lease.kind == DMX_RX_FRAME_KIND_RDM) {
-    return driver->rx_current_rdm_lease.data;
   } else {
     return driver->dmx.data;
   }

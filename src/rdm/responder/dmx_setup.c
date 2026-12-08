@@ -11,10 +11,10 @@
 
 static size_t rdm_rhd_set_dmx_personality(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
-    const rdm_header_t *header) {
+    const rdm_header_t *header, const dmx_rx_lease_t *lease) {
   // Get the personality number from the packet
   uint8_t personality_num;
-  if (!rdm_read_pd(dmx_num, NULL, definition->set.request.format, &personality_num,
+  if (!rdm_read_pd(dmx_num, lease, definition->set.request.format, &personality_num,
                    sizeof(personality_num))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }
@@ -49,14 +49,14 @@ static size_t rdm_rhd_set_dmx_personality(
 
 static size_t rdm_rhd_get_dmx_personality_description(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
-    const rdm_header_t *header) {
+    const rdm_header_t *header, const dmx_rx_lease_t *lease) {
   if (header->sub_device != RDM_SUB_DEVICE_ROOT) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_DATA_OUT_OF_RANGE);
   }
 
   // Get the personality number from the packet
   uint8_t personality_num;
-  if (!rdm_read_pd(dmx_num, NULL, definition->get.request.format, &personality_num,
+  if (!rdm_read_pd(dmx_num, lease, definition->get.request.format, &personality_num,
                    sizeof(personality_num))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }

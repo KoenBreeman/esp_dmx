@@ -9,7 +9,8 @@
 
 static size_t rdm_rhd_get_supported_parameters(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
-    const rdm_header_t *header) {
+    const rdm_header_t *header, const dmx_rx_lease_t *lease) {
+  (void)lease;  /* Not used for GET_COMMAND responses */
   int pid_count = 0;
   uint16_t pids[115];
 
@@ -44,7 +45,7 @@ static size_t rdm_rhd_get_supported_parameters(
 
 static size_t rdm_rhd_get_parameter_description(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
-    const rdm_header_t *header) {
+    const rdm_header_t *header, const dmx_rx_lease_t *lease) {
   // This request may only be sent to the root device
   if (header->sub_device != RDM_SUB_DEVICE_ROOT) {
     return rdm_write_nack_reason(dmx_num, header,
@@ -53,7 +54,7 @@ static size_t rdm_rhd_get_parameter_description(
 
   // Read the request data
   uint16_t pid;
-  if (!rdm_read_pd(dmx_num, NULL, definition->get.request.format, &pid,
+  if (!rdm_read_pd(dmx_num, lease, definition->get.request.format, &pid,
                    sizeof(pid))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }

@@ -21,7 +21,7 @@ static rdm_sensors_t *rdm_get_sensors(dmx_port_t dmx_num,
 
 static size_t rdm_rhd_get_set_sensor_value(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
-    const rdm_header_t *header) {
+    const rdm_header_t *header, const dmx_rx_lease_t *lease) {
   // Get a pointer to the desired command
   const struct rdm_command_t *command;
   if (header->cc == RDM_CC_SET_COMMAND) {
@@ -32,7 +32,7 @@ static size_t rdm_rhd_get_set_sensor_value(
 
   // Verify the requested sensor num is valid
   uint8_t sensor_num;
-  if (!rdm_read_pd(dmx_num, NULL, command->request.format, &sensor_num,
+  if (!rdm_read_pd(dmx_num, lease, command->request.format, &sensor_num,
                    sizeof(sensor_num))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }
@@ -83,10 +83,10 @@ static size_t rdm_rhd_get_set_sensor_value(
 
 static size_t rdm_rhd_set_record_sensors(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
-    const rdm_header_t *header) {
+    const rdm_header_t *header, const dmx_rx_lease_t *lease) {
   // Verify the requested sensor num is valid
   uint8_t sensor_num;
-  if (!rdm_read_pd(dmx_num, NULL, definition->set.request.format, &sensor_num,
+  if (!rdm_read_pd(dmx_num, lease, definition->set.request.format, &sensor_num,
                    sizeof(sensor_num))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }

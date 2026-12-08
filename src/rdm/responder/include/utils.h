@@ -35,7 +35,8 @@ typedef struct rdm_parameter_definition_t {
     /** @brief The function that is called to handle the RDM request.*/
     size_t (*handler)(dmx_port_t dmx_num,
                       const struct rdm_parameter_definition_t *definition,
-                      const rdm_header_t *header);
+                      const rdm_header_t *header,
+                      const dmx_rx_lease_t *lease);
   } get, set;
   /** @brief The maximum parameter data length for the parameter.*/
   uint8_t pdl_size;

@@ -19,7 +19,9 @@ struct rdm_product_info_t {
 
 static size_t rdm_rhd_get_device_info(dmx_port_t dmx_num,
                                       const rdm_parameter_definition_t *def,
-                                      const rdm_header_t *header) {
+                                      const rdm_header_t *header,
+                                      const dmx_rx_lease_t *lease) {
+  (void)lease;  /* Not used for GET_COMMAND responses */
   rdm_device_info_t device_info;
   size_t pdl = rdm_get_device_info(dmx_num, &device_info);
   if (pdl != sizeof(device_info)) {
@@ -32,7 +34,7 @@ static size_t rdm_rhd_get_device_info(dmx_port_t dmx_num,
 
 static size_t rdm_rhd_get_set_language(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
-    const rdm_header_t *header) {
+    const rdm_header_t *header, const dmx_rx_lease_t *lease) {
   if (header->cc == RDM_CC_GET_COMMAND) {
     // For subdevices, clone the parameter from root on first access
     if (header->sub_device != RDM_SUB_DEVICE_ROOT) {
@@ -61,7 +63,7 @@ static size_t rdm_rhd_get_set_language(
     }
     // Get the parameter from the request and write it to the RDM driver
     char language[3];
-    if (!rdm_read_pd(dmx_num, NULL, definition->set.request.format, language,
+    if (!rdm_read_pd(dmx_num, lease, definition->set.request.format, language,
                      sizeof(language))) {
       return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
     }

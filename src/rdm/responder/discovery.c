@@ -10,7 +10,8 @@
 
 static size_t rdm_rhd_discovery(dmx_port_t dmx_num,
                                 const rdm_parameter_definition_t *definition,
-                                const rdm_header_t *header) {
+                                const rdm_header_t *header,
+                                const dmx_rx_lease_t *lease) {
   // Return early if the sub-device is out of range
   if (header->sub_device != RDM_SUB_DEVICE_ROOT) {
     return 0;  // Cannot respond to RDM_CC_DISC_COMMAND with NACK
@@ -27,7 +28,7 @@ static size_t rdm_rhd_discovery(dmx_port_t dmx_num,
 
     // Get the discovery branch parameters
     rdm_disc_unique_branch_t branch;
-    if (!rdm_read_pd(dmx_num, NULL, definition->get.request.format, &branch,
+    if (!rdm_read_pd(dmx_num, lease, definition->get.request.format, &branch,
                      sizeof(branch))) {
       return 0;  // Don't send NACK on error
     }
