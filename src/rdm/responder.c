@@ -9,7 +9,7 @@
 #include "rdm/include/types.h"
 #include "rdm/include/uid.h"
 
-bool rdm_send_response(dmx_port_t dmx_num) {
+bool rdm_send_response(dmx_port_t dmx_num, const dmx_rx_lease_t *lease) {
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
@@ -19,23 +19,40 @@ bool rdm_send_response(dmx_port_t dmx_num) {
     return false;
   }
 
-  /* Acquire the most recent RDM frame from the pool if available.
+  /* If no lease was passed in, try to acquire one from the pool.
    * This protects rdm_read_header from reading concurrent ISR writes
    * to driver->dmx.data. Store it in rx_current_rdm_lease for the duration
    * of header and handler processing.
+   * 
+   * If a lease was passed in, use it directly and skip pool acquisition.
    */
-  dmx_rx_lease_t rdm_lease = {0};
-  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  bool has_rdm_in_pool = dmx_rx_pool_acquire(&driver->rx_pool, DMX_RX_FRAME_KIND_RDM, &rdm_lease);
-  if (has_rdm_in_pool) {
-    driver->rx_current_rdm_lease = rdm_lease;
+  dmx_rx_lease_t local_lease = {0};
+  dmx_rx_lease_t *current_lease = (dmx_rx_lease_t *)lease;
+  bool should_release = false;
+  
+  if (lease == NULL) {
+    /* No lease passed in; try to acquire from pool */
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    bool has_rdm_in_pool = dmx_rx_pool_acquire(&driver->rx_pool, DMX_RX_FRAME_KIND_RDM, &local_lease);
+    if (has_rdm_in_pool) {
+      current_lease = &local_lease;
+      driver->rx_current_rdm_lease = local_lease;
+      should_release = true;
+    }
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  } else {
+    /* Lease was explicitly passed in; use it directly */
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    driver->rx_current_rdm_lease = *lease;
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+    current_lease = (dmx_rx_lease_t *)lease;
+    should_release = false;  /* Caller owns the lease lifecycle */
   }
 
   // Get the RDM header information and update miscellaneous RDM driver fields
   bool is_rdm;
   rdm_header_t header;
-  is_rdm = rdm_read_header(dmx_num, has_rdm_in_pool ? &rdm_lease : NULL, &header);
-  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  is_rdm = rdm_read_header(dmx_num, current_lease, &header);
   
   if (!rdm_cc_is_valid(header.cc)) {
     is_rdm = false;  // Packet is not RDM if CC is invalid
@@ -55,9 +72,13 @@ bool rdm_send_response(dmx_port_t dmx_num) {
   // Return early if this packet isn't relevant to this device
   if (!is_rdm || !rdm_uid_is_target(this_uid, &header.dest_uid)) {
     // Release the lease if we acquired one
-    if (has_rdm_in_pool) {
+    if (should_release) {
       taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-      dmx_rx_pool_release(&driver->rx_pool, &rdm_lease);
+      dmx_rx_pool_release(&driver->rx_pool, &local_lease);
+      memset(&driver->rx_current_rdm_lease, 0, sizeof(driver->rx_current_rdm_lease));
+      taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+    } else {
+      taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
       memset(&driver->rx_current_rdm_lease, 0, sizeof(driver->rx_current_rdm_lease));
       taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
     }
@@ -106,10 +127,10 @@ bool rdm_send_response(dmx_port_t dmx_num) {
       } else {
         // Call the response handler for the parameter, passing the RDM lease
         if (header.cc == RDM_CC_SET_COMMAND) {
-          packet_size = def->set.handler(dmx_num, def, &header, &rdm_lease);
+          packet_size = def->set.handler(dmx_num, def, &header, current_lease);
         } else {
           // RDM_CC_DISC_COMMAND uses get.handler()
-          packet_size = def->get.handler(dmx_num, def, &header, &rdm_lease);
+          packet_size = def->get.handler(dmx_num, def, &header, current_lease);
         }
 
         // Validate the response
@@ -140,11 +161,9 @@ bool rdm_send_response(dmx_port_t dmx_num) {
   if (packet_size > 0) {
     /* Clear the lease before dmx_send_num() so it can read the TX header
      * from driver->dmx.data instead of the RX lease */
-    if (has_rdm_in_pool) {
-      taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-      memset(&driver->rx_current_rdm_lease, 0, sizeof(driver->rx_current_rdm_lease));
-      taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-    }
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    memset(&driver->rx_current_rdm_lease, 0, sizeof(driver->rx_current_rdm_lease));
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
     
     if (!dmx_send_num(dmx_num, packet_size)) {
       rdm_set_boot_loader(dmx_num);
@@ -187,10 +206,16 @@ bool rdm_send_response(dmx_port_t dmx_num) {
     }
   }
 
-  /* Release the RDM lease if we acquired one */
-  if (has_rdm_in_pool) {
+  /* Release the RDM lease if we acquired one from the pool.
+   * If the lease was passed in by the caller, they are responsible for its lifecycle.
+   */
+  if (should_release) {
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-    dmx_rx_pool_release(&driver->rx_pool, &rdm_lease);
+    dmx_rx_pool_release(&driver->rx_pool, &local_lease);
+    memset(&driver->rx_current_rdm_lease, 0, sizeof(driver->rx_current_rdm_lease));
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  } else {
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     memset(&driver->rx_current_rdm_lease, 0, sizeof(driver->rx_current_rdm_lease));
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
   }

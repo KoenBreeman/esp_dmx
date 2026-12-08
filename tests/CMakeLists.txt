@@ -40,6 +40,9 @@ add_executable(rdm_driver_read_functions_test
 add_executable(rdm_driver_read_real_functions_test 
     rdm_driver_read_real_functions_test.c)
 
+add_executable(rdm_responder_explicit_lease_test 
+    rdm_responder_explicit_lease_test.c)
+
 # Add all tests
 enable_testing()
 add_test(NAME rx_pool_test COMMAND rx_pool_test)
@@ -48,3 +51,4 @@ add_test(NAME uart_isr_first_bytes_test COMMAND uart_isr_first_bytes_test)
 add_test(NAME rdm_lease_safety_test COMMAND rdm_lease_safety_test)
 add_test(NAME rdm_driver_read_functions_test COMMAND rdm_driver_read_functions_test)
 add_test(NAME rdm_driver_read_real_functions_test COMMAND rdm_driver_read_real_functions_test)
+add_test(NAME rdm_responder_explicit_lease_test COMMAND rdm_responder_explicit_lease_test)

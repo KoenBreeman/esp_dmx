@@ -9,6 +9,7 @@
 #include <stdbool.h>
 
 #include "dmx/include/types.h"
+#include "dmx/rx_pool.h"
 #include "rdm/include/types.h"
 
 #ifdef __cplusplus
@@ -38,10 +39,14 @@ typedef void (*rdm_callback_t)(dmx_port_t dmx_num, rdm_header_t *request_header,
  * callback registered for the RDM request PID, the callback will be handled.
  *
  * @param dmx_num The DMX port number.
+ * @param lease Optional RDM lease to use for reading frame data. If NULL,
+ *              rdm_send_response will acquire a lease from the pool if available.
+ *              Passing an explicit lease ensures that header and parameter data
+ *              come from the same RDM frame, preventing concurrent ISR overwrites.
  * @return true if a response packet was sent.
  * @return false if a response packet was not sent.
  */
-bool rdm_send_response(dmx_port_t dmx_num);
+bool rdm_send_response(dmx_port_t dmx_num, const dmx_rx_lease_t *lease);
 
 #ifdef __cplusplus
 }
