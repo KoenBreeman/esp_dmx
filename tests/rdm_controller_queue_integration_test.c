@@ -147,7 +147,9 @@ static bool test_queue_polling_workflow(void) {
   
   // Simulate queue polling loop
   int polling_iteration = 0;
-  while (fixture.message_count > 0 && polling_iteration < 10) {
+  int remaining_message_count = fixture.message_count;
+  
+  while (remaining_message_count > 0 && polling_iteration < 10) {
     polling_iteration++;
     
     // Simulate rdm_get_queued_message() call
@@ -159,6 +161,7 @@ static bool test_queue_polling_workflow(void) {
     if (fixture.queue_index < fixture.message_count) {
       queued_msg.pid = fixture.queued_pids[fixture.queue_index];
       queued_msg.status_type = 0x00;
+      // Response says how many messages are STILL in queue (after this one)
       ack.message_count = fixture.message_count - fixture.queue_index - 1;
       fixture.queue_index++;
     } else {
@@ -169,8 +172,8 @@ static bool test_queue_polling_workflow(void) {
     
     // Verify response structure
     TEST_ASSERT(queued_msg.pid != 0, "Queued message PID is non-zero");
-    TEST_ASSERT(ack.message_count <= fixture.message_count,
-                "Updated message_count <= original count");
+    TEST_ASSERT(ack.message_count <= remaining_message_count,
+                "Updated message_count <= remaining count");
     
     // Check if we're done
     if (queued_msg.pid == 0x0004) {
@@ -183,10 +186,11 @@ static bool test_queue_polling_workflow(void) {
                   "Queue index is within bounds");
     }
     
-    fixture.message_count = ack.message_count;
+    // Update remaining count based on response
+    remaining_message_count = ack.message_count;
   }
   
-  TEST_ASSERT(fixture.message_count == 0, "Queue fully polled (message_count = 0)");
+  TEST_ASSERT(remaining_message_count == 0, "Queue fully polled (message_count = 0)");
   TEST_ASSERT(fixture.queue_index == 3, "All 3 messages were retrieved");
   
   return true;
