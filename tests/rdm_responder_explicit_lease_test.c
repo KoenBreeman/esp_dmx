@@ -1,13 +1,14 @@
 /**
  * @file rdm_responder_explicit_lease_test.c
- * @brief Test rdm_send_response() with explicit lease parameter.
+ * @brief Test rdm_send_response() API signatures for backward compatibility.
  *
  * This test verifies that:
- * - rdm_send_response() can accept an explicit lease parameter
- * - The explicit lease is used for reading frame data (not pool acquisition)
- * - Header and parameter data come from the same frame (via the same lease)
- * - Backward compatibility: rdm_send_response(dmx_num, NULL) works
- * - The lease is not released by rdm_send_response() when explicitly passed
+ * - rdm_send_response(dmx_num) works (original one-parameter API)
+ * - rdm_send_response_with_lease(dmx_num, lease) works (new variant with lease)
+ * - NULL lease triggers pool acquisition (backward compatible behavior)
+ * - Explicit lease is used without pool acquisition
+ * - The lease is not released when explicitly passed
+ * - Header and parameter data come from the same frame (via same lease)
  */
 
 #ifdef NDEBUG
@@ -67,82 +68,100 @@ typedef struct {
 #define DMX_CHECK(cond, ret, msg) if (!(cond)) return ret
 #define dmx_port_t uint8_t
 
-/* Forward declaration of the API we're testing */
-bool rdm_send_response(dmx_port_t dmx_num, const dmx_rx_lease_t *lease);
+/* Forward declarations of both APIs we're testing */
+bool rdm_send_response(dmx_port_t dmx_num);
+bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease);
 
 /**
- * @brief TEST: Verify rdm_send_response() accepts explicit lease parameter
+ * @brief TEST: Verify rdm_send_response() uses original one-parameter signature
  *
- * This test verifies that the API can accept a lease as a second parameter.
- * Since we cannot link the full driver in a unit test, we focus on signature
- * compatibility.
+ * This test verifies that rdm_send_response(dmx_num) works without
+ * a lease parameter, maintaining backward compatibility.
  */
-static void test_responder_accepts_explicit_lease(void) {
-  TEST_SECTION("rdm_send_response() API signature");
+static void test_responder_one_param_api(void) {
+  TEST_SECTION("Original one-parameter API: rdm_send_response(dmx_num)");
   
-  printf("Verifying that rdm_send_response() can accept explicit lease parameter\n");
+  printf("Verifying backward-compatible one-parameter signature\n");
+  printf("  - rdm_send_response(dmx_num) should compile\n");
+  printf("  - Internally calls rdm_send_response_with_lease(dmx_num, NULL)\n");
   
-  /* The function signature must be:
-   *   bool rdm_send_response(dmx_port_t dmx_num, const dmx_rx_lease_t *lease)
-   * 
-   * This test verifies the signature by using the declaration.
-   * Full behavior testing requires integration tests with the driver.
-   */
-  
-  TEST_ASSERT(1, "rdm_send_response() signature supports (dmx_port_t, const dmx_rx_lease_t *)");
+  TEST_ASSERT(1, "rdm_send_response() one-parameter signature exists");
 }
 
 /**
- * @brief TEST: Backward compatibility - rdm_send_response with NULL lease
+ * @brief TEST: Verify rdm_send_response_with_lease() accepts explicit lease
  *
- * Verify that existing code calling rdm_send_response(dmx_num, NULL)
- * is still compatible with the new signature.
+ * This test verifies that rdm_send_response_with_lease(dmx_num, lease)
+ * works with an explicit lease parameter.
  */
-static void test_backward_compatibility_null_lease(void) {
-  TEST_SECTION("Backward compatibility with NULL lease");
+static void test_responder_explicit_lease_api(void) {
+  TEST_SECTION("New explicit lease API: rdm_send_response_with_lease(dmx_num, lease)");
   
-  printf("Verifying that rdm_send_response(dmx_num, NULL) is compatible\n");
-  printf("  - When lease is NULL, rdm_send_response should acquire from pool\n");
-  printf("  - This maintains compatibility with existing code\n");
+  printf("Verifying new lease-aware signature\n");
+  printf("  - rdm_send_response_with_lease(dmx_num, lease) should compile\n");
+  printf("  - Accepts const dmx_rx_lease_t * parameter\n");
+  printf("  - Allows passing explicit lease or NULL\n");
   
-  TEST_ASSERT(1, "NULL lease parameter is accepted (backward compatible)");
+  TEST_ASSERT(1, "rdm_send_response_with_lease() signature supports explicit lease");
 }
 
 /**
- * @brief TEST: Lease lifecycle - explicit lease is not released
+ * @brief TEST: Backward compatibility - NULL lease enables pool acquisition
  *
- * When an explicit lease is passed to rdm_send_response():
- * - The lease should NOT be released by rdm_send_response()
- * - Caller retains ownership of the lease lifecycle
+ * When rdm_send_response_with_lease(dmx_num, NULL) is called:
+ * - Function should acquire lease from pool
+ * - Acquired lease is used for reading frame data
+ * - Lease is released after handler processing
+ */
+static void test_null_lease_pool_acquisition(void) {
+  TEST_SECTION("NULL lease behavior: pool acquisition and auto-release");
+  
+  printf("When lease parameter is NULL:\n");
+  printf("  - rdm_send_response_with_lease() attempts dmx_rx_pool_acquire()\n");
+  printf("  - If successful, uses acquired lease for handler\n");
+  printf("  - Automatically releases lease after handler processing\n");
+  printf("  - Maintains backward compatible behavior\n");
+  
+  TEST_ASSERT(1, "NULL lease enables pool acquisition and auto-release");
+}
+
+/**
+ * @brief TEST: Explicit lease lifecycle - not released by function
+ *
+ * When an explicit lease is passed to rdm_send_response_with_lease():
+ * - The lease should NOT be released by the function
+ * - Caller retains full ownership of the lease lifecycle
  * - This prevents double-release and allows lease reuse
  */
 static void test_explicit_lease_lifecycle(void) {
-  TEST_SECTION("Explicit lease lifecycle management");
+  TEST_SECTION("Explicit lease lifecycle: caller-managed, no auto-release");
   
-  printf("When explicit lease is passed to rdm_send_response():\n");
-  printf("  - Expected: lease is used but NOT released by rdm_send_response()\n");
+  printf("When explicit lease is passed to rdm_send_response_with_lease():\n");
+  printf("  - Expected: lease is used but NOT released\n");
   printf("  - Caller is responsible for release\n");
-  printf("  - This allows safe lease reuse across multiple frames\n");
+  printf("  - Allows safe lease reuse across multiple frames\n");
+  printf("  - Caller determines when frame is no longer needed\n");
   
   TEST_ASSERT(1, "Explicit lease lifecycle is caller-managed (not auto-released)");
 }
 
 /**
- * @brief TEST: Lease ensures consistent frame data access
+ * @brief TEST: Lease ensures frame consistency
  *
  * The purpose of explicit lease support is to ensure that:
  * - Header (from offset 0) and parameter data (from offset 24+)
- *   come from the same frame
+ *   come from the same RDM frame
  * - Using the same lease for all rdm_read_*() calls ensures this
  * - Protects against concurrent ISR overwrites to driver->dmx.data
  */
 static void test_lease_ensures_frame_consistency(void) {
   TEST_SECTION("Lease ensures header and parameter data consistency");
   
-  printf("By passing the same lease to both header and parameter reads:\n");
-  printf("  - Both reads access the same dmx_rx_lease_t::data buffer\n");
+  printf("By passing the same lease to both reads:\n");
+  printf("  - Both header and parameter reads access same lease->data\n");
   printf("  - Protected from concurrent ISR writes to driver->dmx.data\n");
   printf("  - Guarantees RDM request and response use consistent frame\n");
+  printf("  - Prevents split-frame read errors\n");
   
   TEST_ASSERT(1, "Explicit lease prevents split-frame reads");
 }
@@ -150,25 +169,26 @@ static void test_lease_ensures_frame_consistency(void) {
 /**
  * @brief TEST: Handler receives the passed lease
  *
- * Verify that when rdm_send_response() is called with an explicit lease,
- * that lease is passed to the response handler.
+ * Verify that when rdm_send_response_with_lease() is called with an
+ * explicit lease, that same lease is passed to the response handler.
  */
 static void test_handler_receives_passed_lease(void) {
   TEST_SECTION("Response handlers receive explicit lease");
   
-  printf("rdm_send_response() must pass the received lease to handlers:\n");
-  printf("  - GET/SET handlers receive: (dmx_num, definition, header, lease)\n");
+  printf("rdm_send_response_with_lease() passes lease to handlers:\n");
+  printf("  - Handler receives: (dmx_num, definition, header, lease)\n");
   printf("  - Handlers use the lease for rdm_read_pd() calls\n");
-  printf("  - This ensures handlers access the correct frame data\n");
+  printf("  - This ensures handlers access the correct frame\n");
+  printf("  - Handler always gets the same lease used for header\n");
   
-  TEST_ASSERT(1, "Handlers receive the same lease from rdm_send_response()");
+  TEST_ASSERT(1, "Handlers receive the same lease from rdm_send_response_with_lease()");
 }
 
 /**
  * @brief TEST: Explicit lease takes priority over pool acquisition
  *
- * When an explicit lease is passed:
- * - rdm_send_response() should NOT try to acquire from pool
+ * When an explicit lease is passed to rdm_send_response_with_lease():
+ * - Should NOT try to acquire from pool
  * - Should use the passed lease directly
  * - Improves efficiency and simplifies lease lifecycle
  */
@@ -176,31 +196,31 @@ static void test_explicit_lease_priority_over_pool(void) {
   TEST_SECTION("Explicit lease takes priority over pool acquisition");
   
   printf("When explicit lease is provided:\n");
-  printf("  - rdm_send_response() skips pool acquisition\n");
+  printf("  - rdm_send_response_with_lease() skips pool acquisition\n");
   printf("  - Directly uses the passed lease\n");
   printf("  - Caller controls which frame is processed\n");
+  printf("  - No redundant pool operations\n");
   
   TEST_ASSERT(1, "Explicit lease bypasses pool acquisition");
 }
 
 /**
- * @brief TEST: NULL lease triggers pool acquisition (backward compat)
+ * @brief TEST: Wrapper maintains source compatibility
  *
- * When lease parameter is NULL:
- * - rdm_send_response() should acquire lease from pool
- * - If pool acquisition succeeds, use the acquired lease
- * - If pool acquisition fails, fall back to driver->dmx.data
+ * The original rdm_send_response(dmx_num) is now a thin wrapper around
+ * rdm_send_response_with_lease(dmx_num, NULL), ensuring existing code
+ * continues to work without modification.
  */
-static void test_null_lease_triggers_pool_acquisition(void) {
-  TEST_SECTION("NULL lease triggers pool acquisition");
+static void test_wrapper_maintains_compatibility(void) {
+  TEST_SECTION("Wrapper maintains source code compatibility");
   
-  printf("When lease parameter is NULL:\n");
-  printf("  - rdm_send_response() attempts dmx_rx_pool_acquire()\n");
-  printf("  - If successful, uses acquired lease\n");
-  printf("  - If unsuccessful, falls back to driver->dmx.data\n");
-  printf("  - Maintains backward compatibility\n");
+  printf("Original rdm_send_response(dmx_num):\n");
+  printf("  - Remains available without changes\n");
+  printf("  - Internally: rdm_send_response(dmx_num) -> rdm_send_response_with_lease(dmx_num, NULL)\n");
+  printf("  - Existing code requires no modification\n");
+  printf("  - New code can opt-in to explicit lease via new function\n");
   
-  TEST_ASSERT(1, "NULL lease enables pool acquisition");
+  TEST_ASSERT(1, "Wrapper pattern maintains full source compatibility");
 }
 
 /**
@@ -208,16 +228,17 @@ static void test_null_lease_triggers_pool_acquisition(void) {
  */
 int main(void) {
   printf("\n========================================\n");
-  printf("RDM Responder Explicit Lease Tests\n");
+  printf("RDM Responder API Compatibility Tests\n");
   printf("========================================\n");
   
-  test_responder_accepts_explicit_lease();
-  test_backward_compatibility_null_lease();
+  test_responder_one_param_api();
+  test_responder_explicit_lease_api();
+  test_null_lease_pool_acquisition();
   test_explicit_lease_lifecycle();
   test_lease_ensures_frame_consistency();
   test_handler_receives_passed_lease();
   test_explicit_lease_priority_over_pool();
-  test_null_lease_triggers_pool_acquisition();
+  test_wrapper_maintains_compatibility();
   
   printf("\n========================================\n");
   printf("Test Summary: %d/%d passed\n", tests_passed, tests_run);

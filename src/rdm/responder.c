@@ -9,7 +9,14 @@
 #include "rdm/include/types.h"
 #include "rdm/include/uid.h"
 
-bool rdm_send_response(dmx_port_t dmx_num, const dmx_rx_lease_t *lease) {
+/**
+ * @brief Implementation of RDM response sending with explicit lease support.
+ *
+ * This function contains the core logic for sending RDM responses. It is called
+ * by both rdm_send_response() (via NULL lease) and rdm_send_response_with_lease()
+ * (via explicit lease or NULL).
+ */
+bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease) {
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
@@ -222,4 +229,15 @@ bool rdm_send_response(dmx_port_t dmx_num, const dmx_rx_lease_t *lease) {
 
   xSemaphoreGiveRecursive(driver->mux);
   return (packet_size > 0);
+}
+
+/**
+ * @brief Backward-compatible wrapper for sending RDM responses.
+ *
+ * This function maintains the original one-parameter API by calling
+ * rdm_send_response_with_lease() with a NULL lease, allowing the
+ * function to acquire and manage its own lease from the pool.
+ */
+bool rdm_send_response(dmx_port_t dmx_num) {
+  return rdm_send_response_with_lease(dmx_num, NULL);
 }

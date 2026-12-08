@@ -38,15 +38,35 @@ typedef void (*rdm_callback_t)(dmx_port_t dmx_num, rdm_header_t *request_header,
  * device is muted. Regardless of whether a response is sent, if there is a
  * callback registered for the RDM request PID, the callback will be handled.
  *
+ * This is a convenience wrapper that calls rdm_send_response_with_lease() with
+ * NULL lease, maintaining source compatibility with code written for the
+ * original API.
+ *
  * @param dmx_num The DMX port number.
- * @param lease Optional RDM lease to use for reading frame data. If NULL,
- *              rdm_send_response will acquire a lease from the pool if available.
- *              Passing an explicit lease ensures that header and parameter data
- *              come from the same RDM frame, preventing concurrent ISR overwrites.
  * @return true if a response packet was sent.
  * @return false if a response packet was not sent.
  */
-bool rdm_send_response(dmx_port_t dmx_num, const dmx_rx_lease_t *lease);
+bool rdm_send_response(dmx_port_t dmx_num);
+
+/**
+ * @brief Sends an RDM response with explicit lease support for frame data access.
+ *
+ * Extended API that allows callers to provide an explicit RDM lease for safe,
+ * consistent access to frame data. This prevents concurrent ISR overwrites and
+ * ensures header and parameter data come from the same frame.
+ *
+ * @param dmx_num The DMX port number.
+ * @param lease Optional RDM lease to use for reading frame data. If NULL,
+ *              rdm_send_response_with_lease will acquire a lease from the pool
+ *              if available and will release it after processing. Passing an
+ *              explicit lease ensures that header and parameter data come from
+ *              the same RDM frame, preventing concurrent ISR overwrites. When an
+ *              explicit lease is passed, the caller retains ownership and must
+ *              manage its lifecycle.
+ * @return true if a response packet was sent.
+ * @return false if a response packet was not sent.
+ */
+bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease);
 
 #ifdef __cplusplus
 }
