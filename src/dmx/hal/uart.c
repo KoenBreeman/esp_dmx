@@ -33,6 +33,13 @@
 #endif
 #endif
 
+/* LP-UART Support (Low-Power UART for ESP32-C6 and later)
+ * Currently, LP-UART support is limited to detection and basic initialization.
+ * Full LP-UART functionality requires separate register handling as LP-UART
+ * uses different hardware peripherals than regular (HP) UART.
+ * See ESP-IDF documentation: https://docs.espressif.com/projects/esp-idf/
+ */
+
 #define DMX_UART_FULL_DEFAULT 1
 #define DMX_UART_EMPTY_DEFAULT 8
 

@@ -52,6 +52,7 @@ idf_component_register(
        "src/rdm/controller/device_control.c"
        "src/rdm/controller/dmx_setup.c"
        "src/rdm/controller/utils.c"
+       "src/rdm/controller/queue.c"
 
        # RDM responder
        "src/rdm/responder.c"
