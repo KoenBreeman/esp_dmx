@@ -1,0 +1,211 @@
+/* Exercises the production responder with host stubs at its hardware edges. */
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#ifdef _MSC_VER
+#define __attribute__(attributes)
+#endif
+#ifndef ESP_LOGW
+#define ESP_LOGW(...) ((void)0)
+#endif
+
+#include "dmx/include/service.h"
+#include "dmx/include/driver.h"
+#include "rdm/include/driver.h"
+#include "rdm/include/uid.h"
+
+#define taskENTER_CRITICAL(lock) ((void)(lock))
+#define taskEXIT_CRITICAL(lock) ((void)(lock))
+
+BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t mux, TickType_t wait);
+BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t mux);
+
+/* Include the actual implementation under test. */
+#include "../src/rdm/responder.c"
+
+static dmx_driver_t driver;
+dmx_driver_t *dmx_driver[DMX_NUM_MAX] = {&driver};
+const char *TAG = "rdm-test";
+
+static rdm_header_t request;
+static int send_count;
+static int subdevice_exists_calls;
+static int definition_lookup_calls;
+static int get_handler_calls;
+static int set_handler_calls;
+static rdm_nr_t written_nack;
+static rdm_header_t written_header;
+static bool is_installed = true;
+static bool subdevices[ RDM_SUB_DEVICE_MAX ];
+
+static size_t test_get(dmx_port_t port, const rdm_parameter_definition_t *def,
+                       const rdm_header_t *header,
+                       const dmx_rx_lease_t *lease) {
+  (void)port; (void)def; (void)lease;
+  ++get_handler_calls;
+  return rdm_write_ack(0, header, NULL, NULL, 0);
+}
+
+static size_t test_set(dmx_port_t port, const rdm_parameter_definition_t *def,
+                       const rdm_header_t *header,
+                       const dmx_rx_lease_t *lease) {
+  (void)port; (void)def; (void)lease;
+  ++set_handler_calls;
+  assert(header->sub_device == request.sub_device);
+  return rdm_write_ack(0, header, NULL, NULL, 0);
+}
+
+static const rdm_parameter_definition_t root_definition = {
+    .pid_cc = RDM_CC_GET_SET,
+    .get = {.handler = test_get},
+    .set = {.handler = test_set},
+};
+static const rdm_parameter_definition_t sub_definition = {
+    .pid_cc = RDM_CC_GET_SET,
+    .get = {.handler = test_get},
+    .set = {.handler = test_set},
+};
+
+BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t mux, TickType_t wait) {
+  (void)mux; (void)wait; return pdTRUE;
+}
+BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t mux) {
+  (void)mux; return pdTRUE;
+}
+bool dmx_driver_is_installed(dmx_port_t port) { (void)port; return is_installed; }
+bool rdm_read_header(dmx_port_t port, const dmx_rx_lease_t *lease,
+                     rdm_header_t *header) {
+  (void)port; (void)lease; *header = request; return true;
+}
+const rdm_uid_t *rdm_uid_get(dmx_port_t port) { return &dmx_driver[port]->uid; }
+bool dmx_sub_device_exists(dmx_port_t port, dmx_device_num_t num) {
+  (void)port;
+  ++subdevice_exists_calls;
+  assert(num < RDM_SUB_DEVICE_MAX);
+  return subdevices[num];
+}
+const rdm_parameter_definition_t *rdm_definition_get(
+    dmx_port_t port, rdm_sub_device_t subdevice, rdm_pid_t pid) {
+  (void)port;
+  ++definition_lookup_calls;
+  if (pid != 0x1234) return NULL;
+  if (subdevice == RDM_SUB_DEVICE_ROOT) return &root_definition;
+  if (subdevice < RDM_SUB_DEVICE_MAX && subdevices[subdevice])
+    return &sub_definition;
+  return NULL;
+}
+size_t rdm_write_nack_reason(dmx_port_t port, const rdm_header_t *header,
+                             rdm_nr_t reason) {
+  (void)port; written_nack = reason; written_header = *header; return 26;
+}
+size_t rdm_write_ack(dmx_port_t port, const rdm_header_t *header,
+                     const char *format, const void *pd, size_t pdl) {
+  (void)port; (void)format; (void)pd; (void)pdl;
+  written_header = *header; return 24;
+}
+bool dmx_rx_pool_acquire(dmx_rx_pool_t *pool, dmx_rx_frame_kind_t kind,
+                         dmx_rx_lease_t *lease) {
+  (void)pool; (void)kind; (void)lease; return false;
+}
+bool dmx_rx_pool_release(dmx_rx_pool_t *pool, dmx_rx_lease_t *lease) {
+  (void)pool; (void)lease; return true;
+}
+dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t port,
+                                         dmx_device_num_t device,
+                                         rdm_pid_t pid) {
+  (void)port; (void)device; (void)pid; return NULL;
+}
+size_t dmx_send_num(dmx_port_t port, size_t size) {
+  (void)port; (void)size; ++send_count; return true;
+}
+bool dmx_wait_sent(dmx_port_t port, TickType_t ticks) {
+  (void)port; (void)ticks; return true;
+}
+void dmx_uart_set_rts(dmx_port_t port, int level) { (void)port; (void)level; }
+int64_t dmx_timer_get_micros_since_boot(void) { return 0; }
+void rdm_set_boot_loader(dmx_port_t port) { (void)port; }
+
+static void reset_request(uint16_t subdevice, uint8_t cc, uint16_t pid,
+                          bool broadcast) {
+  memset(&request, 0, sizeof(request));
+  request.dest_uid = broadcast ? RDM_UID_BROADCAST_ALL : driver.uid;
+  request.src_uid = (rdm_uid_t){.man_id = 0x1234, .dev_id = 0x5678};
+  request.sub_device = subdevice;
+  request.cc = cc;
+  request.pid = pid;
+  request.pdl = 0;
+  written_nack = 0;
+  written_header = (rdm_header_t){0};
+  definition_lookup_calls = subdevice_exists_calls = 0;
+  get_handler_calls = set_handler_calls = 0;
+}
+
+#define CHECK(expr, label) do { \
+  if (!(expr)) { fprintf(stderr, "FAIL: %s\n", label); return 1; } \
+  printf("PASS: %s\n", label); \
+} while (0)
+
+int main(void) {
+  memset(&driver, 0, sizeof(driver));
+  driver.mux = (SemaphoreHandle_t)1;
+  driver.uid = (rdm_uid_t){.man_id = 0x1111, .dev_id = 0x2222};
+  memset(subdevices, 0, sizeof(subdevices));
+  subdevices[1] = true;
+
+  reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_GET_COMMAND, 0x1234, false);
+  CHECK(rdm_send_response_with_lease(0, NULL), "known PID GET ALL sends NACK");
+  CHECK(written_nack == RDM_NR_SUB_DEVICE_OUT_OF_RANGE &&
+        written_header.sub_device == RDM_SUB_DEVICE_ALL,
+        "known PID GET ALL returns NACK 9 with ALL header");
+  CHECK(definition_lookup_calls == 0 && get_handler_calls == 0,
+        "GET ALL exits before PID lookup and handler");
+
+  reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_GET_COMMAND, 0x4321, false);
+  CHECK(rdm_send_response_with_lease(0, NULL), "unknown PID GET ALL sends NACK");
+  CHECK(written_nack == RDM_NR_SUB_DEVICE_OUT_OF_RANGE &&
+        definition_lookup_calls == 0,
+        "unknown PID GET ALL returns NACK 9 before lookup");
+
+  reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_SET_COMMAND, 0x1234, false);
+  CHECK(rdm_send_response_with_lease(0, NULL), "ALL SET sends response");
+  CHECK(set_handler_calls == 1 && written_header.sub_device == RDM_SUB_DEVICE_ALL,
+        "ALL SET invokes root handler with original ALL header");
+
+  reset_request(RDM_SUB_DEVICE_ROOT, RDM_CC_GET_COMMAND, 0x1234, false);
+  CHECK(rdm_send_response_with_lease(0, NULL) && get_handler_calls == 1,
+        "root GET dispatch remains intact");
+  reset_request(RDM_SUB_DEVICE_ROOT, RDM_CC_SET_COMMAND, 0x1234, false);
+  CHECK(rdm_send_response_with_lease(0, NULL) && set_handler_calls == 1,
+        "root SET dispatch remains intact");
+  reset_request(1, RDM_CC_GET_COMMAND, 0x1234, false);
+  CHECK(rdm_send_response_with_lease(0, NULL) && get_handler_calls == 1,
+        "registered subdevice GET dispatch remains intact");
+  reset_request(1, RDM_CC_SET_COMMAND, 0x1234, false);
+  CHECK(rdm_send_response_with_lease(0, NULL) && set_handler_calls == 1,
+        "registered subdevice SET dispatch remains intact");
+
+  reset_request(2, RDM_CC_GET_COMMAND, 0x4321, false);
+  CHECK(rdm_send_response_with_lease(0, NULL) &&
+        written_nack == RDM_NR_SUB_DEVICE_OUT_OF_RANGE &&
+        definition_lookup_calls == 0,
+        "missing subdevice returns NACK 9 before PID lookup");
+
+  reset_request(513, RDM_CC_GET_COMMAND, 0x1234, false);
+  CHECK(rdm_send_response_with_lease(0, NULL) && subdevice_exists_calls == 0,
+        "subdevice 513 is rejected without device lookup/assertion");
+  reset_request(65534, RDM_CC_GET_COMMAND, 0x1234, false);
+  CHECK(rdm_send_response_with_lease(0, NULL) && subdevice_exists_calls == 0,
+        "subdevice 65534 is rejected without device lookup/assertion");
+
+  int before = send_count;
+  reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_GET_COMMAND, 0x1234, true);
+  CHECK(!rdm_send_response_with_lease(0, NULL) && send_count == before,
+        "broadcast GET ALL response is suppressed");
+
+  printf("All production responder dispatch tests passed.\n");
+  return 0;
+}

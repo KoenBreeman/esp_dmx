@@ -28,6 +28,18 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic \
 /tmp/esp_dmx_rdm_subdevice_integration_test
 echo ""
 
+# Test 3: Production responder dispatch for sub-device addressing
+echo "Building and running: Production RDM Responder Sub-device Dispatch Test..."
+cc -std=c11 -Wall -Wextra -Werror -pedantic \
+  -DDMX_HOST_TEST=1 \
+  -Itests \
+  -Isrc \
+  tests/rdm_responder_subdevice_dispatch_test.c \
+  -o /tmp/esp_dmx_rdm_responder_subdevice_dispatch_test
+
+/tmp/esp_dmx_rdm_responder_subdevice_dispatch_test
+echo ""
+
 echo "======================================"
 echo "All RDM Sub-device tests passed!"
 echo "======================================"
