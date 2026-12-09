@@ -9,9 +9,13 @@
 #ifdef _MSC_VER
 #define __attribute__(attributes)
 #endif
+static void test_log(const char *tag, const char *format, ...) {
+  (void)tag;
+  (void)format;
+}
 #ifndef ESP_LOGW
 #define ESP_LOGW(tag, format, ...) \
-  ((void)(tag), (void)fprintf(stderr, format, __VA_ARGS__))
+  test_log(tag, format, __VA_ARGS__)
 #endif
 
 #include "dmx/include/service.h"
