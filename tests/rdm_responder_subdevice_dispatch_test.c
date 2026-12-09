@@ -10,7 +10,8 @@
 #define __attribute__(attributes)
 #endif
 #ifndef ESP_LOGW
-#define ESP_LOGW(...) ((void)0)
+#define ESP_LOGW(tag, format, ...) \
+  ((void)(tag), (void)fprintf(stderr, format, __VA_ARGS__))
 #endif
 
 #include "dmx/include/service.h"
@@ -20,6 +21,14 @@
 
 #define taskENTER_CRITICAL(lock) ((void)(lock))
 #define taskEXIT_CRITICAL(lock) ((void)(lock))
+
+/* responder.c only uses this macro with its three required arguments. */
+#undef DMX_CHECK
+#define DMX_CHECK(condition, error_code, format) \
+  do {                                             \
+    (void)(format);                                \
+    if (!(condition)) return (error_code);         \
+  } while (0)
 
 BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t mux, TickType_t wait);
 BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t mux);
