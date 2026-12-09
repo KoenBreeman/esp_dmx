@@ -168,6 +168,7 @@ int main(void) {
   driver.uid = (rdm_uid_t){.man_id = 0x1111, .dev_id = 0x2222};
   memset(subdevices, 0, sizeof(subdevices));
   subdevices[1] = true;
+  subdevices[512] = true;
 
   reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_GET_COMMAND, 0x1234, false);
   CHECK(rdm_send_response_with_lease(0, NULL), "known PID GET ALL sends NACK");
@@ -200,6 +201,14 @@ int main(void) {
   reset_request(1, RDM_CC_SET_COMMAND, 0x1234, false);
   CHECK(rdm_send_response_with_lease(0, NULL) && set_handler_calls == 1,
         "registered subdevice SET dispatch remains intact");
+  reset_request(512, RDM_CC_GET_COMMAND, 0x1234, false);
+  CHECK(rdm_send_response_with_lease(0, NULL) && get_handler_calls == 1 &&
+        written_header.sub_device == 512,
+        "boundary subdevice 512 GET dispatch remains intact");
+  reset_request(512, RDM_CC_SET_COMMAND, 0x1234, false);
+  CHECK(rdm_send_response_with_lease(0, NULL) && set_handler_calls == 1 &&
+        written_header.sub_device == 512,
+        "boundary subdevice 512 SET dispatch remains intact");
 
   reset_request(2, RDM_CC_GET_COMMAND, 0x4321, false);
   CHECK(rdm_send_response_with_lease(0, NULL) &&
@@ -208,11 +217,25 @@ int main(void) {
         "missing subdevice returns NACK 9 before PID lookup");
 
   reset_request(513, RDM_CC_GET_COMMAND, 0x1234, false);
-  CHECK(rdm_send_response_with_lease(0, NULL) && subdevice_exists_calls == 0,
-        "subdevice 513 is rejected without device lookup/assertion");
+  CHECK(rdm_send_response_with_lease(0, NULL) &&
+        written_nack == RDM_NR_SUB_DEVICE_OUT_OF_RANGE &&
+        subdevice_exists_calls == 0 && definition_lookup_calls == 0,
+        "subdevice 513 returns NACK 9 without device/PID lookup");
   reset_request(65534, RDM_CC_GET_COMMAND, 0x1234, false);
-  CHECK(rdm_send_response_with_lease(0, NULL) && subdevice_exists_calls == 0,
-        "subdevice 65534 is rejected without device lookup/assertion");
+  CHECK(rdm_send_response_with_lease(0, NULL) &&
+        written_nack == RDM_NR_SUB_DEVICE_OUT_OF_RANGE &&
+        subdevice_exists_calls == 0 && definition_lookup_calls == 0,
+        "subdevice 65534 returns NACK 9 without device/PID lookup");
+
+  reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_GET_COMMAND, 0x1234, false);
+  CHECK(rdm_send_response_with_lease(0, NULL) &&
+        written_nack == RDM_NR_SUB_DEVICE_OUT_OF_RANGE &&
+        definition_lookup_calls == 0 && get_handler_calls == 0,
+        "subdevice 65535 GET returns NACK 9 before lookup");
+  reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_SET_COMMAND, 0x1234, false);
+  CHECK(rdm_send_response_with_lease(0, NULL) && set_handler_calls == 1 &&
+        written_header.sub_device == RDM_SUB_DEVICE_ALL,
+        "subdevice 65535 SET retains ALL dispatch and request header");
 
   int before = send_count;
   reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_GET_COMMAND, 0x1234, true);

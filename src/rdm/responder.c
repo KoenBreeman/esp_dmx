@@ -99,9 +99,11 @@ bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *leas
   // Validate request fields before looking up any parameter. ALL is a valid RDM
   // address, but cannot be used as a parameter-table index.
   size_t packet_size;  // Size of the response packet
-  if ((header.sub_device >= RDM_SUB_DEVICE_MAX &&
-       header.sub_device != RDM_SUB_DEVICE_ALL) ||
-      header.pdl >= RDM_PD_SIZE_MAX) {
+  if (header.sub_device >= RDM_SUB_DEVICE_MAX &&
+      header.sub_device != RDM_SUB_DEVICE_ALL) {
+    packet_size = rdm_write_nack_reason(
+        dmx_num, &header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+  } else if (header.pdl >= RDM_PD_SIZE_MAX) {
     packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_FORMAT_ERROR);
   } else if (header.sub_device == RDM_SUB_DEVICE_ALL &&
              header.cc == RDM_CC_GET_COMMAND) {
