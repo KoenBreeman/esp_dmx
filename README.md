@@ -4,63 +4,78 @@ This repository is a fork of [ESP-DMX](https://github.com/someweisguy/esp_dmx), 
 
 Many thanks to someweisguy for the original work and contribution to the ESP community.
 
-As the original project is no longer actively maintained, this fork is maintained to provide continued development and compatibility with [ESPHome](https://esphome.io/).
-
-This fork includes modifications and updates specifically for ESPHome integration and may differ from the original project.
+This fork provides continued development of ESP-DMX, with a particular focus on ESPHome integration, reliable DMX/RDM communication and support for additional ESP32 hardware platforms.
 
 All credit for the original implementation goes to the original author.
 
-
 # esp_dmx
 
-This library allows for transmitting and receiving ANSI-ESTA E1.11 DMX-512A and ANSI-ESTA E1.20 RDM using an Espressif ESP32. It provides control and analysis of the packet configuration and allows the user to read or write synchronously or asynchronously from the DMX bus using whichever hardware UART port that is desired. This library also includes tools for data error-checking to safely process DMX and RDM commands as well as DMX packet metadata extraction to assist with troubleshooting errors.
+ESP-DMX is a library for transmitting and receiving ANSI-ESTA E1.11 DMX-512A and ANSI-ESTA E1.20 Remote Device Management (RDM) using Espressif ESP32 microcontrollers.
 
-## Contents
+The library provides synchronous and asynchronous DMX communication through hardware UART peripherals. It includes packet handling, timing control, error checking, DMX metadata extraction, RDM controller and responder functionality, device discovery and parameter management.
 
-- [Library Installation](#library-installation)
-  - [Arduino](#arduino)
-  - [ESP-IDF](#esp-idf)
-  - [PlatformIO](#platformio)
-- [Quick-Start Guide](#quick-start-guide)
-- [What is DMX?](#what-is-dmx)
-  - [What is RDM?](#what-is-rdm)
-- [DMX Basics](#dmx-basics)
-  - [Addresses and the Start Code](#addresses-and-the-start-code)
-  - [Footprints](#footprints)
-  - [Universes](#universes)
-- [RDM Basics](#rdm-basics)
-  - [Unique IDs](#unique-ids)
-  - [Sub-devices](#sub-devices)
-  - [Parameters](#parameters)
-  - [Discovery](#discovery)
-  - [Responses](#responses)
-- [Configuring the DMX Port](#configuring-the-dmx-port)
-  - [Installing the Driver](#installing-the-driver)
-  - [Setting Communication Pins](#setting-communication-pins)
-  - [Timing Configuration](#timing-configuration)
-- [Reading and Writing DMX](#reading-and-writing-dmx)
-  - [Reading DMX](#reading-dmx)
-  - [DMX Sniffer](#dmx-sniffer)
-  - [Writing DMX](#writing-dmx)
-  - [DMX Parameters](#dmx-parameters)
-- [Reading and Writing RDM](#reading-and-writing-rdm)
-  - [RDM Requests](#rdm-requests)
-  - [Discovering Devices](#discovering-devices)
-  - [RDM Responder](#rdm-responder)
-- [Error Handling](#error-handling)
-  - [Timing Macros](#timing-macros)
-  - [DMX Start Codes](#dmx-start-codes)
-- [Additional Considerations](#additional-considerations)
-  - [Using Flash or Disabling Cache](#using-flash-or-disabling-cache)
-  - [Wiring an RS-485 Circuit](#wiring-an-rs-485-circuit)
-  - [Hardware Specifications](#hardware-specifications)
-- [To Do](#to-do)
-- [Appendix](#appendix)
-  - [Command Classes](#command-classes)
-  - [NACK Reason Codes](#nack-reason-codes)
-  - [Parameter IDs](#parameter-ids)
-  - [Product Categories](#product-categories)
-  - [Response Types](#response-types)
+This fork extends the original implementation with the following features and improvements.
+
+## Key Features
+
+### DMX communication
+- DMX-512A transmission and reception.
+- Configurable UART peripherals and communication pins.
+- Variable-length DMX frame handling.
+- Start-code detection and packet metadata.
+- Synchronous and asynchronous read/write operations.
+- Configurable DMX and RDM timing.
+- Error detection and packet validation.
+
+### Lossless RX frame handling
+- Dedicated RX buffer pool for received frames.
+- Buffer reservation immediately upon BREAK detection.
+- Reception of the start code and initial data slots directly into the reserved buffer.
+- Frame classification after start-code detection.
+- Controlled buffer ownership and lifecycle management.
+- Buffer leasing to protect received data during processing.
+- Safe handling of concurrent interrupt and task-context operations.
+- Fallback to the original receive-buffer path when pool buffers are unavailable.
+
+The RX architecture is designed to prevent loss of the first bytes of a frame and to ensure that received data remains valid while it is being processed.
+
+### RDM functionality
+- RDM controller and responder functionality.
+- RDM packet parsing, validation and response handling.
+- Device discovery and UID management.
+- GET and SET parameter operations.
+- Root-device and sub-device parameter management.
+- Automatic sub-device creation when parameters are registered.
+- Validation of sub-device addresses and existence.
+- Support for `RDM_SUB_DEVICE_ALL` SET operations across registered sub-devices.
+- RDM response processing with protected RX buffer access.
+
+### UART and hardware support
+- Hardware UART support for compatible ESP32 targets.
+- Low-power UART (LP-UART) support for ESP32-C6 and ESP32-H2.
+- ESP-IDF HAL-based UART register access.
+- Platform-aware interrupt and peripheral handling.
+- Compatibility work for ESP-IDF 5 and ESP-IDF 6.
+
+### Reliability and concurrency
+- ISR-safe RX buffer pool operations.
+- Explicit buffer ownership and lease management.
+- Protection against concurrent buffer modification.
+- Safe buffer cleanup on error and early-return paths.
+- Backward-compatible receive handling.
+
+### ESPHome integration
+This fork is maintained with ESPHome integration as a primary goal. It includes driver and RDM improvements required for reliable DMX and RDM operation within ESPHome applications.
+
+The implementation aims to preserve the original ESP-DMX public API and existing functionality wherever possible while improving the internal receive architecture and expanding hardware support.
+
+## Testing and verification
+
+The project includes tests and verification work covering RX buffer pool behavior, frame reception, first-byte preservation, RDM buffer leasing and RDM sub-device functionality.
+
+Build validation and host-side tests do not replace physical hardware validation. In particular, UART timing, interrupt behavior and LP-UART operation should be verified on the corresponding ESP32 hardware.
+
+For installation instructions, API usage, DMX/RDM protocol background and code examples, see the sections below.
 
 ## Library Installation
 
@@ -209,11 +224,21 @@ In this library, UIDs are represented with the `rdm_uid_t` type. The macro `rdm_
 
 ### Sub-devices
 
-Each RDM device may support up to 512 sub-devices. An example of a device that may support sub-devices is a dimmer rack which possesses multiple dimmers. Requests may be addressed to a specific dimmer in the dimmer rack by addressing the dimmer rack's UID, and specifying a sub-device number to target the appropriate dimmer.
+RDM sub-devices allow a single physical RDM device to expose multiple independently addressable logical devices. Each sub-device can have its own set of supported parameters and parameter values.
 
-The sub-device number which represents the root device is `0x0000`. A request may also be addressed to all sub-devices of a root device by using the sub-device number `0xffff`. The constants `RDM_SUB_DEVICE_ROOT` and `RDM_SUB_DEVICE_ALL` are provided to improve code readability.
+The root device is addressed using sub-device number `0x0000` (`RDM_SUB_DEVICE_ROOT`). The special address `0xffff` (`RDM_SUB_DEVICE_ALL`) refers to all sub-devices where supported by the operation.
 
-A root device and its sub-devices may support different RDM parameters, but each sub-device within a root device must support the same parameters as each other.
+This fork extends the original sub-device handling with the following functionality:
+
+- **Automatic sub-device creation:** A sub-device is created automatically when RDM parameters are registered for it.
+- **Independent parameter registration:** Parameters can be registered separately for the root device and individual sub-devices.
+- **Sub-device validation:** Requests are checked against the registered sub-devices, preventing access to non-existent or unsupported sub-devices.
+- **Root and sub-device separation:** The root device and its sub-devices can expose different parameters and parameter values.
+- **SET operations for all sub-devices:** Supported SET operations can target `RDM_SUB_DEVICE_ALL`, allowing the operation to be applied across registered sub-devices.
+
+GET requests must target the root device or an individual sub-device. `RDM_SUB_DEVICE_ALL` is not a valid target for GET requests.
+
+The automatic sub-device management simplifies application development: applications can register parameters for a sub-device without having to manage the sub-device creation and parameter-dispatch mechanism themselves.
 
 ### Parameters
 
@@ -920,6 +945,301 @@ ANSI-ESTA E1.11 DMX512-A specifies that DMX devices be electrically isolated fro
 For a list of planned features, see the [esp_dmx GitHub Projects](https://github.com/users/someweisguy/projects/5) page.
 
 ## Appendix
+
+## Extended RDM Functionality
+
+This fork extends the original ESP-DMX RDM implementation with improved sub-device management, parameter registration and receive-buffer handling.
+
+### RDM Sub-device Support
+
+RDM sub-devices allow a single physical RDM device to expose multiple independently addressable logical devices. Each sub-device can maintain its own set of supported parameters and parameter values.
+
+This implementation provides:
+
+- Automatic sub-device creation when RDM parameters are registered for a sub-device.
+- Independent parameter registration and storage for individual sub-devices.
+- Validation of sub-device numbers and registration state.
+- Separation of root-device and sub-device parameter handling.
+- Support for `RDM_SUB_DEVICE_ROOT` to address the root device.
+- Support for `RDM_SUB_DEVICE_ALL` for supported SET operations targeting all registered sub-devices.
+- Handling of requests addressed to non-existent or unsupported sub-devices.
+
+Sub-device management is handled by the driver. Applications can register parameters for individual sub-devices without implementing their own sub-device creation or parameter-dispatch mechanism.
+
+### Sub-device Addressing
+
+The following standard RDM sub-device addresses are used:
+
+| Constant | Value | Description |
+|---|---:|---|
+| `RDM_SUB_DEVICE_ROOT` | `0x0000` | Addresses the root device. |
+| `RDM_SUB_DEVICE_ALL` | `0xffff` | Addresses all sub-devices where supported by the operation. |
+| Individual sub-device | `0x0001`–`0xfffe` | Addresses an individual sub-device. |
+
+GET requests must target the root device or an individual sub-device. `RDM_SUB_DEVICE_ALL` is intended for supported SET operations and must not be used for GET requests.
+
+### Parameter Registration and Access
+
+RDM parameters can be registered for the root device or for individual sub-devices. The driver maintains the association between registered parameters and their respective device context.
+
+When a parameter is registered for a sub-device, the corresponding sub-device is created automatically if necessary.
+
+Incoming requests are validated against the addressed device and its registered parameters. This ensures that parameter access is handled in the correct root-device or sub-device context.
+
+### RDM Receive Buffer Management
+
+The receive implementation has been extended to improve reliability when processing incoming DMX and RDM frames.
+
+A dedicated RX buffer pool is used to reserve storage for incoming frames as soon as a DMX BREAK is detected. This allows the start code and initial data slots to be received directly into the reserved buffer, preventing the first bytes of a frame from being lost during buffer handover.
+
+After the start code has been received, the frame can be classified and processed accordingly.
+
+The implementation also provides:
+
+- Controlled RX buffer ownership and lifecycle management.
+- Buffer leasing to protect received frame data during processing.
+- Safe handling of concurrent interrupt and task-context operations.
+- Buffer cleanup on error and early-return paths.
+- Fallback to the original receive-buffer path when no pool buffer is available.
+
+Buffer leasing is particularly important for RDM responder operation, where received request data must remain valid while the request is being processed and a response is being prepared.
+
+### Parameter Registration
+
+RDM parameters can be registered for the root device or for individual sub-devices. The driver maintains the association between registered parameters and their respective device context.
+
+When a parameter is registered for a sub-device, the corresponding sub-device is created automatically if necessary. This simplifies application code and avoids requiring a separate sub-device creation step.
+
+The driver validates parameter access against the addressed device and returns the appropriate RDM response when a request targets an invalid or unavailable sub-device.
+
+### Receive Buffer Management
+
+The receive implementation has also been extended to improve reliability when processing RDM requests.
+
+Received frames are stored in dedicated RX pool buffers when available. Buffer leasing protects received frame contents while RDM requests are processed, preventing the receive interrupt from overwriting data that is still in use.
+
+This is particularly important for RDM responder operation, where request processing and response generation must happen within strict protocol timing requirements.
+
+### LP-UART Support
+
+This fork extends UART support to include the Low-Power UART (LP-UART) peripheral available on the ESP32-C6 and ESP32-H2.
+
+The UART hardware abstraction layer has been adapted to support both conventional UART peripherals (HP-UART) and LP-UART while retaining a shared implementation wherever possible.
+
+The implementation includes:
+
+- LP-UART peripheral identification and initialization.
+- Platform-aware interrupt allocation.
+- LP-UART register access through the ESP-IDF UART low-level driver interface.
+- LP-UART clock management for ESP-IDF 5 and ESP-IDF 6 compatibility.
+- Interrupt handling for RX data, BREAK detection and TX events.
+- Integration with the shared DMX RX buffer-pool architecture.
+
+The implementation uses the ESP-IDF UART low-level API (`uart_ll_*`) and peripheral definitions to access the appropriate UART hardware.
+
+**Hardware verification status**
+
+The LP-UART implementation has been reviewed against the ESP-IDF peripheral definitions and UART low-level interfaces for ESP32-C6 and ESP32-H2.
+
+The current CI verification covers conventional UART targets. Runtime testing of LP-UART operation still requires physical ESP32-C6 or ESP32-H2 hardware.
+
+### Testing and Verification
+
+The project includes host-side tests and ESP-IDF build checks to verify the DMX and RDM implementation.
+
+**Host-side tests**
+
+The following test groups have passed:
+
+- RX buffer-pool tests.
+- RDM sub-device tests.
+- RDM controller queue tests.
+
+These tests cover important parts of buffer management, RDM sub-device handling and controller request processing.
+
+**ESP-IDF build verification**
+
+The following targets have successfully built with ESP-IDF 5.3.2:
+
+| Target | UART type | Build status |
+|---|---|---|
+| ESP32 | HP-UART | Passed |
+| ESP32-C3 | HP-UART | Passed |
+| ESP32-S3 | HP-UART | Passed |
+| ESP32-C6 | LP-UART | Hardware validation pending |
+| ESP32-H2 | LP-UART | Hardware validation pending |
+
+**Hardware validation**
+
+Successful host-side tests and firmware builds do not replace testing on physical hardware.
+
+In particular, the following aspects still require hardware validation on the corresponding targets:
+
+- DMX transmission and reception.
+- BREAK detection and timing.
+- Variable-length DMX frame reception.
+- RDM discovery and request/response handling.
+- LP-UART interrupt behavior on ESP32-C6 and ESP32-H2.
+
+This distinction ensures that software verification results are not presented as proof of physical hardware operation.
+
+### RDM Controller Improvements
+
+The RDM controller implementation includes improvements to request handling, response processing and queued message retrieval.
+
+The controller provides:
+
+- Request serialization to prevent concurrent access to the DMX driver during RDM communication.
+- Protocol-aware timing control before transmitting RDM requests.
+- Response validation, including checksum and response-type validation.
+- Extraction of response information such as source UID, PID, response type, message count and parameter data.
+- Restoration of the previous DMX driver buffer contents after RDM request processing.
+- Retry handling during RDM discovery to improve reliability when communicating with responders.
+
+### RDM Queued Message Retrieval
+
+The controller includes support for retrieving queued RDM messages using `RDM_PID_QUEUED_MESSAGE`.
+
+The `rdm_get_queued_message()` helper retrieves the PID of a queued message and its associated status type. The controller can use this information to request the corresponding parameter data from the responder.
+
+This provides a basis for processing responder status messages and other queued RDM information.
+
+### Error Handling and Recovery
+
+This fork includes additional validation and error-handling measures throughout the DMX and RDM implementation.
+
+### RDM Request Validation
+
+Incoming RDM requests are validated before parameter lookup and processing.
+
+Validation includes:
+
+- RDM command class validation.
+- Sub-device address and existence validation.
+- Parameter data length validation.
+- Parameter definition and supported command class checks.
+- Validation of response packet sizes.
+
+Invalid requests are handled using the appropriate RDM NACK reason where a response is permitted.
+
+Examples include:
+
+- `RDM_NR_FORMAT_ERROR` for invalid request formatting.
+- `RDM_NR_SUB_DEVICE_OUT_OF_RANGE` for unavailable or invalid sub-devices.
+- `RDM_NR_UNKNOWN_PID` for unsupported parameter IDs.
+- `RDM_NR_UNSUPPORTED_COMMAND_CLASS` for unsupported command classes.
+
+### Receive and Response Error Handling
+
+The receive and response paths include additional safeguards:
+
+- Protection of received RDM data through RX buffer leasing.
+- Cleanup and release of acquired buffers on early-return and error paths.
+- Validation of received RDM response headers and checksums.
+- Detection of invalid response types and unexpected packet sizes.
+- Handling of missing responses and UART receive errors.
+
+These measures help prevent invalid requests, incomplete packets and buffer-management errors from affecting subsequent communication.
+
+### Backward Compatibility
+
+This fork aims to preserve compatibility with existing ESP-DMX applications while extending the internal implementation and adding new functionality.
+
+The following compatibility considerations apply:
+
+- Existing applications using the root RDM device (`RDM_SUB_DEVICE_ROOT`) retain the original root-device model.
+- Existing parameter registration functions remain available.
+- Sub-device functionality is additive and does not require existing applications to use sub-devices.
+- The original `rdm_send_response()` API remains available.
+- The extended `rdm_send_response_with_lease()` function provides explicit RX buffer lease handling while retaining the original response API.
+
+The implementation is designed to minimize changes required by applications using the original ESP-DMX API.
+
+New functionality can be adopted independently where required.
+
+### DMX Frame Reception
+
+The DMX receive implementation is designed to handle incoming frames without losing the initial bytes during buffer handover.
+
+When a DMX BREAK is detected, the driver attempts to reserve a buffer from the RX buffer pool. The start code and subsequent data slots can then be received directly into that buffer.
+
+After reception of the start code, the frame can be classified and handled according to its type, including standard DMX data and RDM-related traffic.
+
+The receive implementation supports:
+
+- Detection of DMX BREAK conditions.
+- Reception of the start code and subsequent data slots.
+- Handling of variable-length DMX frames.
+- Classification of received frames based on the start code.
+- Controlled transfer of completed frames to the processing context.
+- Cleanup of receive buffers when reception cannot be completed successfully.
+
+This approach helps prevent the loss of the first bytes of a frame when transitioning between receive buffers.
+
+### RX Buffer Pool Architecture
+
+This fork introduces a dedicated RX buffer pool to improve the reliability of incoming DMX and RDM frame handling.
+
+Instead of relying exclusively on a conventional receive buffer, the driver can reserve a buffer as soon as a BREAK condition is detected. This makes storage available before the start code and initial data slots arrive.
+
+The buffer pool provides the following functionality:
+
+- **Early buffer reservation:** A buffer is reserved when a BREAK is detected.
+- **Direct frame reception:** Initial frame data is received into the reserved buffer.
+- **Buffer ownership:** Buffer ownership is managed throughout reception and processing.
+- **Buffer leasing:** A buffer can be leased to keep its contents valid while the data is being processed.
+- **Controlled release:** Buffers are returned to the pool when they are no longer needed.
+- **Fallback handling:** The driver can use the existing receive-buffer path when no pool buffer is available.
+
+Buffer leasing is particularly relevant to RDM responder operation. The received request must remain available while the responder processes it and prepares its response.
+
+The buffer pool is intended to reduce data loss and make receive-buffer lifecycle management more predictable.
+
+### Concurrency and Thread Safety
+
+DMX and RDM communication involves multiple execution contexts. UART interrupt handling and application-level processing may access receive data at different points in time.
+
+The driver therefore uses controlled buffer ownership and synchronization to coordinate access to received data.
+
+Important design considerations include:
+
+- Protecting shared RX buffer state during interrupt and task-context operations.
+- Preventing a buffer from being reused while it is still leased.
+- Releasing acquired buffers on error and early-return paths.
+- Keeping received request data valid during RDM responder processing.
+- Managing access to shared driver resources during RDM communication.
+
+Applications should still follow the documented API usage rules. Internal buffer management does not automatically make every driver function safe to call concurrently from arbitrary tasks or interrupt contexts.
+
+### Known Limitations
+
+The following limitations and verification considerations currently apply to this fork.
+
+**Hardware validation**
+
+Successful host-side tests and firmware builds do not replace testing on physical hardware.
+
+The following areas require validation on the corresponding ESP32 targets:
+
+- DMX transmission and reception.
+- BREAK detection and timing.
+- Variable-length DMX frame reception.
+- RDM discovery and request/response handling.
+- LP-UART interrupt behavior on ESP32-C6 and ESP32-H2.
+
+**LP-UART support**
+
+LP-UART support has been implemented for the ESP32-C6 and ESP32-H2. The implementation has been reviewed against the relevant ESP-IDF peripheral definitions and UART low-level interfaces.
+
+Physical hardware testing is still required to confirm runtime behavior on these targets.
+
+**ESP-IDF compatibility**
+
+The implementation is intended to support ESP-IDF 5 and ESP-IDF 6. Build verification results should be considered separately for each ESP-IDF version and target. Do not assume that compatibility has been confirmed for every combination unless it has been included in the build or test results.
+
+**Concurrency**
+
+Applications should follow the driver's API and buffer-lifecycle requirements. They should not assume that all public functions can be called concurrently or from interrupt context unless explicitly documented.
 
 ### Command Classes
 
