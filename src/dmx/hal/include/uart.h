@@ -60,7 +60,7 @@ bool dmx_uart_isr_quiesce(dmx_port_t dmx_num);
  * @param dmx_num The DMX port number.
  * @return true on success; false if the ISR could not be quiesced.
  */
-void dmx_uart_deinit(dmx_port_t dmx_num);
+bool dmx_uart_deinit(dmx_port_t dmx_num);
 
 /**
  * @brief Sets the pins to be used by the DMX UART.

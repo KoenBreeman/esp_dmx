@@ -10,16 +10,17 @@
 
 struct dmx_gpio_t {
   int sniffer_pin;
+  bool isr_handler_registered;
 } dmx_gpio_context[DMX_NUM_MAX] = {
-    {-1},
-    {-1},
+    {-1, false},
+    {-1, false},
 #if defined(SOC_UART_HP_NUM)
 #if SOC_UART_HP_NUM > 2
-    {-1},
+    {-1, false},
 #endif
 #else
 #if SOC_UART_NUM > 2 && !CONFIG_IDF_TARGET_ESP32C6
-    {-1},
+    {-1, false},
 #endif
 #endif
 };
@@ -86,35 +87,44 @@ bool dmx_gpio_init(dmx_port_t dmx_num, void *isr_context, int sniffer_pin) {
     return false;
   }
   gpio->sniffer_pin = sniffer_pin;
+  gpio->isr_handler_registered = true;
   return true;
 }
 
 bool dmx_gpio_deinit(dmx_port_t dmx_num) {
   struct dmx_gpio_t *gpio = &dmx_gpio_context[dmx_num];
   const int pin = gpio->sniffer_pin;
+
   if (pin < 0) {
     return true;
   }
 
-  // Mask and clear this pin only; the shared GPIO ISR service and other pin
-  // handlers remain installed.
-  const esp_err_t disable_err = gpio_intr_disable(pin);
-  const esp_err_t type_err = gpio_set_intr_type(pin, GPIO_INTR_DISABLE);
-  dmx_gpio_clear_intr_status(pin);
-  const esp_err_t remove_err = gpio_isr_handler_remove(pin);
-  dmx_gpio_clear_intr_status(pin);
-  if (disable_err != ESP_OK || type_err != ESP_OK || remove_err != ESP_OK) {
+  // Mask and disable this pin before removing its handler.
+  if (gpio_intr_disable(pin) != ESP_OK) {
     return false;
   }
 
+  if (gpio_set_intr_type(pin, GPIO_INTR_DISABLE) != ESP_OK) {
+    return false;
+  }
+
+  dmx_gpio_clear_intr_status(pin);
+
+  // Remember successful removal so a retry does not remove it twice.
+  if (gpio->isr_handler_registered) {
+    if (gpio_isr_handler_remove(pin) != ESP_OK) {
+      return false;
+    }
+    gpio->isr_handler_registered = false;
+  }
+
+  dmx_gpio_clear_intr_status(pin);
+
 #if !CONFIG_FREERTOS_UNICORE
-  // gpio_isr_handler_remove() does not drain a callback already dispatched on
-  // the other core. The current task cannot execute concurrently with an ISR
-  // on its own core. After the pin is masked/cleared and removed, this blocking
-  // IPC callback fences any already-running callback on the remote core.
+  // Fence any callback already running on the remote core.
   const uint32_t other_core = xPortGetCoreID() == 0 ? 1 : 0;
-  if (esp_ipc_call_blocking(other_core, dmx_gpio_isr_quiescence_barrier, NULL) !=
-      ESP_OK) {
+  if (esp_ipc_call_blocking(
+          other_core, dmx_gpio_isr_quiescence_barrier, NULL) != ESP_OK) {
     return false;
   }
 #endif

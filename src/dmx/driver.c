@@ -59,6 +59,7 @@ static unsigned registry_guards[DMX_NUM_MAX];
 static unsigned registry_leases[DMX_NUM_MAX];
 static bool registry_deleting[DMX_NUM_MAX];
 static bool registry_installing[DMX_NUM_MAX];
+static bool registry_teardown_failed[DMX_NUM_MAX];
 static TaskHandle_t registry_installer[DMX_NUM_MAX];
 
 bool dmx_driver_guard_acquire(dmx_port_t port, dmx_driver_guard_t *guard) {
@@ -68,6 +69,7 @@ bool dmx_driver_guard_acquire(dmx_port_t port, dmx_driver_guard_t *guard) {
   bool installer_call = registry_installing[port] &&
       registry_installer[port] == xTaskGetCurrentTaskHandle();
   bool acquired = driver != NULL && !registry_deleting[port] &&
+      !registry_teardown_failed[port] &&
       (!registry_installing[port] || installer_call);
   if (acquired) ++registry_guards[port];
   taskEXIT_CRITICAL(&registry_mux);
@@ -87,8 +89,9 @@ bool dmx_driver_lease_acquired(dmx_port_t port) {
   if (port >= DMX_NUM_MAX) return false;
   taskENTER_CRITICAL(&registry_mux);
   bool ok = dmx_driver[port] != NULL && !registry_deleting[port] &&
+      !registry_teardown_failed[port] &&
       (!registry_installing[port] ||
-       registry_installer[port] == xTaskGetCurrentTaskHandle());
+        registry_installer[port] == xTaskGetCurrentTaskHandle());
   if (ok) ++registry_leases[port];
   taskEXIT_CRITICAL(&registry_mux); return ok;
 }
@@ -97,6 +100,20 @@ void dmx_driver_lease_released(dmx_port_t port) {
   if (port >= DMX_NUM_MAX) return;
   taskENTER_CRITICAL(&registry_mux);
   if (registry_leases[port] > 0) --registry_leases[port];
+  taskEXIT_CRITICAL(&registry_mux);
+}
+
+static void dmx_driver_delete_mark_teardown_failed(
+    dmx_port_t port, bool installer_call) {
+  taskENTER_CRITICAL(&registry_mux);
+  registry_teardown_failed[port] = true;
+  registry_deleting[port] = false;
+
+  if (installer_call) {
+    registry_installing[port] = false;
+    registry_installer[port] = NULL;
+  }
+
   taskEXIT_CRITICAL(&registry_mux);
 }
 
@@ -164,7 +181,10 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   );
   DMX_CHECK(driver != NULL, false, "DMX driver malloc error");
   taskENTER_CRITICAL(&registry_mux);
-  if (dmx_driver[dmx_num] != NULL || registry_deleting[dmx_num]) {
+  if (dmx_driver[dmx_num] != NULL ||
+      registry_installing[dmx_num] ||
+      registry_deleting[dmx_num] ||
+      registry_teardown_failed[dmx_num]) {
     taskEXIT_CRITICAL(&registry_mux);
     heap_caps_free(driver);
     return false;
@@ -330,24 +350,12 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
 
   // Initialize the UART peripheral
   if (!dmx_uart_init(dmx_num, driver, interrupt_flags)) {
-    taskENTER_CRITICAL(&registry_mux);
-    registry_installing[dmx_num] = false;
-    registry_installer[dmx_num] = NULL;
-    taskEXIT_CRITICAL(&registry_mux);
-    dmx_driver_guard_t failed_install = {driver, dmx_num};
-    dmx_driver_guard_release(&failed_install);
     dmx_driver_delete(dmx_num);
     DMX_CHECK(false, false, "UART init error");
   }
 
   // Initialize the timer peripheral
   if (!dmx_timer_init(dmx_num, driver, interrupt_flags)) {
-    taskENTER_CRITICAL(&registry_mux);
-    registry_installing[dmx_num] = false;
-    registry_installer[dmx_num] = NULL;
-    taskEXIT_CRITICAL(&registry_mux);
-    dmx_driver_guard_t failed_install = {driver, dmx_num};
-    dmx_driver_guard_release(&failed_install);
     dmx_driver_delete(dmx_num);
     DMX_CHECK(false, false, "timer init error");
   }
@@ -374,39 +382,69 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   taskENTER_CRITICAL(&registry_mux);
   dmx_driver_t *const driver = dmx_driver[dmx_num];
-  if (registry_installing[dmx_num] ||
-      !dmx_driver_lifetime_delete_reserve(
-          driver != NULL, &registry_deleting[dmx_num],
-          registry_guards[dmx_num], registry_leases[dmx_num])) {
+
+  bool installer_call =
+      registry_installing[dmx_num] &&
+      registry_installer[dmx_num] == xTaskGetCurrentTaskHandle();
+
+  bool reserved = false;
+
+  if (installer_call) {
+    if (driver != NULL && !registry_deleting[dmx_num] &&
+        !registry_teardown_failed[dmx_num] &&
+        registry_guards[dmx_num] == 1 &&
+        registry_leases[dmx_num] == 0) {
+      registry_guards[dmx_num] = 0;
+      registry_deleting[dmx_num] = true;
+      reserved = true;
+    }
+  } else if (!registry_installing[dmx_num]) {
+    reserved = dmx_driver_lifetime_delete_reserve(
+        driver != NULL, &registry_deleting[dmx_num],
+        registry_guards[dmx_num], registry_leases[dmx_num]);
+  }
+
+  if (!reserved) {
     taskEXIT_CRITICAL(&registry_mux);
     return false;
   }
+
   /* The reservation prevents another deleter from using this pointer. */
   taskEXIT_CRITICAL(&registry_mux);
 
   // Take the mutex without waiting. On failure, release the reservation.
   if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
-    taskENTER_CRITICAL(&registry_mux);
-    dmx_driver_lifetime_delete_cancel(&registry_deleting[dmx_num]);
-    taskEXIT_CRITICAL(&registry_mux);
+    if (installer_call) {
+      dmx_driver_delete_mark_teardown_failed(dmx_num, true);
+    } else {
+      taskENTER_CRITICAL(&registry_mux);
+      dmx_driver_lifetime_delete_cancel(&registry_deleting[dmx_num]);
+      taskEXIT_CRITICAL(&registry_mux);
+    }
     return false;
   }
   SemaphoreHandle_t mux = driver->mux;
 
   // Uninstall sniffer ISR
   if (!dmx_sniffer_disable_for_delete(dmx_num, driver)) {
-    taskENTER_CRITICAL(&registry_mux);
-    dmx_driver_lifetime_delete_cancel(&registry_deleting[dmx_num]);
-    taskEXIT_CRITICAL(&registry_mux);
     xSemaphoreGiveRecursive(driver->mux);
+    dmx_driver_delete_mark_teardown_failed(dmx_num, installer_call);
     return false;
   }
 
-  // Free hardware timer ISR
-  dmx_timer_deinit(dmx_num);
+  // Free hardware timer ISR. This also quiesces the UART ISR first.
+  if (!dmx_timer_deinit(dmx_num)) {
+    xSemaphoreGiveRecursive(mux);
+    dmx_driver_delete_mark_teardown_failed(dmx_num, installer_call);
+    return false;
+  }
 
-  // Disable UART module
-  dmx_uart_deinit(dmx_num);
+  // Disable UART module only after timer teardown succeeded.
+  if (!dmx_uart_deinit(dmx_num)) {
+    xSemaphoreGiveRecursive(mux);
+    dmx_driver_delete_mark_teardown_failed(dmx_num, installer_call);
+    return false;
+  }
 
   // Free root device parameters and its pointer array.
   for (size_t i = 0; i < driver->device.root.parameter_count; ++i) {
@@ -454,6 +492,7 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
   registry_deleting[dmx_num] = false;
   registry_installing[dmx_num] = false;
   registry_installer[dmx_num] = NULL;
+  registry_teardown_failed[dmx_num] = false;
   taskEXIT_CRITICAL(&registry_mux);
 
   // Free driver mutex
@@ -523,7 +562,10 @@ bool dmx_set_pin(dmx_port_t dmx_num, int tx_pin, int rx_pin, int rts_pin) {
 bool dmx_driver_is_installed(dmx_port_t dmx_num) {
   if (dmx_num >= DMX_NUM_MAX) return false;
   taskENTER_CRITICAL(&registry_mux);
-  bool installed = dmx_driver[dmx_num] != NULL;
+  bool installed = dmx_driver[dmx_num] != NULL &&
+      !registry_installing[dmx_num] &&
+      !registry_deleting[dmx_num] &&
+      !registry_teardown_failed[dmx_num];
   taskEXIT_CRITICAL(&registry_mux);
   return installed;
 }

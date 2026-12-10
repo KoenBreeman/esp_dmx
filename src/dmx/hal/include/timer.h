@@ -70,7 +70,7 @@ bool dmx_timer_init(dmx_port_t dmx_num, void *isr_context, int isr_flags);
  * @param dmx_num The DMX port number.
  * @return true on success; false if quiescence or timer teardown fails.
  */
-void dmx_timer_deinit(dmx_port_t dmx_num);
+bool dmx_timer_deinit(dmx_port_t dmx_num);
 
 /**
  * @brief Pauses the DMX timer.
