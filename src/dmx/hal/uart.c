@@ -59,6 +59,7 @@ static struct dmx_uart_t {
   const int num;
   uart_dev_t *const dev;
   intr_handle_t isr_handle;
+  bool peripheral_enabled;
   bool is_lp;  // Track if this is an LP-UART port
 } dmx_uart_context[DMX_NUM_MAX] = {
     {.num = 0, .dev = UART_LL_GET_HW(0), .is_lp = false},
@@ -596,6 +597,8 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
     }
   #endif
 
+  uart->peripheral_enabled = true;
+
   #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
     uint32_t sclk_freq = 0;
     esp_err_t clock_result = uart_get_sclk_freq(UART_SCLK_DEFAULT, &sclk_freq);
@@ -655,14 +658,36 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
   return true;
 }
 
-void dmx_uart_deinit(dmx_port_t dmx_num) {
+bool dmx_uart_isr_quiesce(dmx_port_t dmx_num) {
   int __DECLARE_RCC_ATOMIC_ENV __attribute__((unused));
 
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
 
-  esp_intr_free(uart->isr_handle);
+  if (uart->isr_handle != NULL) {
+    // Mask and clear peripheral sources first, then free the interrupt handle.
+    // In IDF 5.3.2 esp_intr_free() dispatches removal to the owning CPU and
+    // waits for that call to finish. Since an ISR runs on that CPU, its
+    // successful return is the quiescence boundary for this callback.
+    dmx_uart_disable_interrupt(dmx_num, UART_LL_INTR_MASK);
+    dmx_uart_clear_interrupt(dmx_num, UART_LL_INTR_MASK);
+    if (esp_intr_free(uart->isr_handle) != ESP_OK) {
+      return false;
+    }
+    uart->isr_handle = NULL;
+  }
+  return true;
+}
 
-  if (uart->num != 0) {
+bool dmx_uart_deinit(dmx_port_t dmx_num) {
+  int __DECLARE_RCC_ATOMIC_ENV __attribute__((unused));
+
+  struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
+
+  if (!dmx_uart_isr_quiesce(dmx_num)) {
+    return false;
+  }
+
+  if (uart->peripheral_enabled && uart->num != 0) {
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
     uart_ll_sclk_disable(uart->dev);
     uart_ll_enable_bus_clock((uart_port_t)uart->num, false);
@@ -679,6 +704,9 @@ void dmx_uart_deinit(dmx_port_t dmx_num) {
     #endif
 #endif
   }
+
+  uart->peripheral_enabled = false;
+  return true;
 }
 
 bool dmx_uart_set_pin(dmx_port_t dmx_num, int tx, int rx, int rts) {

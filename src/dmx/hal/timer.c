@@ -114,6 +114,15 @@ bool dmx_timer_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
 
 void dmx_timer_deinit(dmx_port_t dmx_num) {
   struct dmx_timer_t *timer = &dmx_timer_context[dmx_num];
+
+  // The UART ISR calls dmx_timer_set_counter(), dmx_timer_set_alarm(), and
+  // dmx_timer_stop(). Quiesce it before stopping/deleting the timer so no UART
+  // callback can race a timer API call against handle destruction. Keep the
+  // UART peripheral clocked because the timer ISR can still use UART hardware.
+  if (!dmx_uart_isr_quiesce(dmx_num)) {
+    return false;
+  }
+
 #if ESP_IDF_VERSION_MAJOR >= 5
   if (timer->gptimer_handle) {
     gptimer_disable(timer->gptimer_handle);

@@ -40,9 +40,25 @@ enum dmx_interrupt_mask_t {
 bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags);
 
 /**
+ * @brief Masks UART interrupt sources and synchronously removes its ISR.
+ *
+ * A successful return is a quiescence boundary: esp_intr_free() completes on
+ * the CPU that owns the interrupt before returning, so no UART ISR using the
+ * supplied context remains in flight. The UART peripheral stays clocked and
+ * may still be used by other callbacks until dmx_uart_deinit() is called.
+ * This operation is idempotent and can be retried after failure.
+ *
+ * @return true when no UART ISR is installed or running; false on failure.
+ */
+bool dmx_uart_isr_quiesce(dmx_port_t dmx_num);
+
+/**
  * @brief De-initializes the UART.
  *
- * @param uart A handle to the DMX UART.
+ * The UART ISR is quiesced before its peripheral clock is disabled.
+ *
+ * @param dmx_num The DMX port number.
+ * @return true on success; false if the ISR could not be quiesced.
  */
 void dmx_uart_deinit(dmx_port_t dmx_num);
 
