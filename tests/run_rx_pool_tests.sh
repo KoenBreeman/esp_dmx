@@ -14,6 +14,19 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic \
 
 /tmp/esp_dmx_rx_pool_test
 
+cc -std=c11 -Wall -Wextra -Werror -pedantic -pthread \
+  -DDMX_RX_POOL_HOST_TEST=1 \
+  -Isrc src/dmx/rx_pool.c tests/driver_lease_concurrency_test.c \
+  -o /tmp/esp_dmx_driver_lease_concurrency_test
+
+/tmp/esp_dmx_driver_lease_concurrency_test
+
+cc -std=c11 -Wall -Wextra -Werror -pedantic -pthread \
+  -Isrc tests/driver_delete_gate_test.c \
+  -o /tmp/esp_dmx_driver_delete_gate_test
+
+/tmp/esp_dmx_driver_delete_gate_test
+
 cc -std=c11 -Wall -Wextra -Werror -pedantic \
   -DDMX_RX_POOL_HOST_TEST=1 \
   -DDMX_RX_POOL_TEST_FIRST_INCARNATION=18446744073709551614ULL \

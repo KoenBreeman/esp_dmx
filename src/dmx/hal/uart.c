@@ -9,6 +9,9 @@
 #include "driver/uart.h"
 #include "endian.h"
 #include "rdm/include/driver.h"
+
+/* Private ISR-only entrypoint; deliberately not declared in a public header. */
+extern bool rdm_read_header_isr(dmx_port_t dmx_num, rdm_header_t *header);
 #include "rdm/include/uid.h"
 
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)

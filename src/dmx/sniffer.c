@@ -25,14 +25,22 @@ bool dmx_sniffer_enable(dmx_port_t dmx_num, int intr_pin) {
 bool dmx_sniffer_disable(dmx_port_t dmx_num) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
-  DMX_CHECK(dmx_sniffer_is_enabled(dmx_num), false, "sniffer is not enabled");
+  DMX_CHECK(_dmx_driver_guard.driver->sniffer.is_enabled, false,
+            "sniffer is not enabled");
+  return dmx_sniffer_disable_for_delete(
+      dmx_num, _dmx_driver_guard.driver);
+}
 
+bool dmx_sniffer_disable_for_delete(dmx_port_t dmx_num,
+                                    dmx_driver_t *driver) {
+  if (dmx_num >= DMX_NUM_MAX || driver == NULL ||
+      !driver->sniffer.is_enabled) return true;
   // Disable the interrupt and remove the interrupt handler
   if (!dmx_gpio_deinit(dmx_num)) {
     return false;
   }
 
-  dmx_driver[dmx_num]->sniffer.is_enabled = false;
+  driver->sniffer.is_enabled = false;
 
   return true;
 }

@@ -38,10 +38,6 @@ bool rdm_uid_copy(dmx_port_t dmx_num, rdm_uid_t *uid);
 bool rdm_read_header(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
                      rdm_header_t *header);
 
-/* Internal UART ISR entrypoint. Application tasks should use
- * rdm_read_header(), which pins the driver for the full operation. */
-bool rdm_read_header_isr(dmx_port_t dmx_num, rdm_header_t *header);
-
 /**
  * @brief Reads RDM parameter data from the DMX driver buffer. This function
  * does not verify that the packet being read is a valid RDM packet.

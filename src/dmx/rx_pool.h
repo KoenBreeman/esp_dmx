@@ -78,6 +78,9 @@ typedef struct dmx_rx_pool_t {
 
 typedef struct {
   const dmx_rx_pool_t *owner;
+  /* Borrowed pool memory. Valid only while this lease is actively owned and
+   * before release; struct copies do not extend the buffer lifetime. Prefer
+   * dmx_rx_lease_copy() when data must be checked at access time. */
   const uint8_t *data;
   dmx_rx_frame_metadata_t metadata;
   uint64_t epoch;
@@ -85,6 +88,8 @@ typedef struct {
   uint64_t generation;
   uint8_t index;
   dmx_rx_frame_kind_t kind;
+  /* Snapshot for callers; copied leases must be checked against the pool with
+   * dmx_rx_pool_lease_is_valid(), since release invalidates the shared slot. */
   bool valid;
 } dmx_rx_lease_t;
 
@@ -143,6 +148,12 @@ bool dmx_rx_pool_acquire(dmx_rx_pool_t *pool, dmx_rx_frame_kind_t kind,
  * Caller must hold owning port's portMUX. Transitions READY -> LEASED.
  * A non-NULL output lease is cleared on every failed call. */
 bool dmx_rx_pool_acquire_next(dmx_rx_pool_t *pool, dmx_rx_lease_t *lease);
+
+/* Validate a lease against the current LEASED slot without changing either.
+ * Task callers must hold the owning driver's portMUX. Copies of a lease stop
+ * validating as soon as the original lease is released or the slot is reused. */
+bool dmx_rx_pool_lease_is_valid(const dmx_rx_pool_t *pool,
+                                const dmx_rx_lease_t *lease);
 
 /* Validate owner, epoch, index, state, generation, kind and payload pointer;
  * on success transition LEASED -> FREE and invalidate this lease value. */

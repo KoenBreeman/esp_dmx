@@ -442,12 +442,9 @@ bool dmx_pool_release_lease(dmx_port_t dmx_num, dmx_rx_lease_t *lease) {
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  /* The owner value is compared only after the current registry entry has
-   * been obtained. It is never dereferenced; stale leases cannot touch freed
-   * pool memory. */
-  if (!lease->valid || lease->owner != &driver->rx_pool) return false;
-
-  /* Release is task-context only; use mutex */
+  /* Serialize before inspecting any lease field. Concurrent calls may pass the
+   * same mutable lease object; the pool lock then protects validation and
+   * invalidation as one operation. */
   if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
     return false;
   }
@@ -460,6 +457,28 @@ bool dmx_pool_release_lease(dmx_port_t dmx_num, dmx_rx_lease_t *lease) {
 
   xSemaphoreGiveRecursive(driver->mux);
   return released;
+}
+
+size_t dmx_rx_lease_copy(dmx_port_t dmx_num,
+                         const dmx_rx_lease_t *lease, size_t offset,
+                         void *destination, size_t size) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
+  if (lease == NULL || destination == NULL || size == 0) return 0;
+  dmx_driver_t *const driver = _dmx_driver_guard.driver;
+  if (!xSemaphoreTakeRecursive(driver->mux, 0)) return 0;
+
+  size_t copied = 0;
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  if (dmx_rx_pool_lease_is_valid(&driver->rx_pool, lease) &&
+      offset < lease->metadata.size) {
+    copied = lease->metadata.size - offset;
+    if (copied > size) copied = size;
+    memcpy(destination, lease->data + offset, copied);
+  }
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  xSemaphoreGiveRecursive(driver->mux);
+  return copied;
 }
 
 size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {

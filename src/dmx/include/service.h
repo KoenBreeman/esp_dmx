@@ -192,6 +192,7 @@ bool dmx_driver_guard_acquire(dmx_port_t port, dmx_driver_guard_t *guard);
 void dmx_driver_guard_release(dmx_driver_guard_t *guard);
 bool dmx_driver_lease_acquired(dmx_port_t port);
 void dmx_driver_lease_released(dmx_port_t port);
+bool dmx_sniffer_disable_for_delete(dmx_port_t port, dmx_driver_t *driver);
 
 /* GCC's cleanup attribute is supported by the ESP-IDF toolchains. Keeping the
  * guard in the function scope makes every early return release its pin. */

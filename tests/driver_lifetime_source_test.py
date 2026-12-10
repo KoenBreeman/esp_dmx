@@ -16,7 +16,7 @@ FUNCTION = re.compile(
 )
 ALLOWED_UNGUARDED = {
     "dmx_driver_install", "dmx_driver_delete", "dmx_driver_is_installed",
-    "rdm_read_header_isr",
+    "rdm_read_header_isr", "dmx_sniffer_disable_for_delete",
 }
 
 
@@ -46,10 +46,13 @@ class DriverLifetimeSourceTests(unittest.TestCase):
         source = (ROOT / "src/dmx/driver.c").read_text(encoding="utf-8")
         body = source.split("bool dmx_driver_delete(", 1)[1]
         body = body.split("bool dmx_driver_disable(", 1)[0]
-        self.assertIn("registry_guards[dmx_num] != 0", body)
-        self.assertIn("registry_leases[dmx_num] != 0", body)
+        self.assertIn("registry_guards[dmx_num]", body)
+        self.assertIn("registry_leases[dmx_num]", body)
         self.assertIn("xSemaphoreTakeRecursive(driver->mux, 0)", body)
-        self.assertIn("registry_deleting[dmx_num] = true", body)
+        self.assertIn("dmx_driver_lifetime_delete_reserve(", body)
+        self.assertLess(body.index("dmx_driver_lifetime_delete_reserve("),
+                        body.index("xSemaphoreTakeRecursive(driver->mux, 0)"))
+        self.assertIn("dmx_driver_lifetime_delete_cancel(", body)
 
     def test_concurrent_api_guards_share_registry_counter(self):
         source = (ROOT / "src/dmx/driver.c").read_text(encoding="utf-8")
@@ -62,24 +65,62 @@ class DriverLifetimeSourceTests(unittest.TestCase):
         self.assertIn("taskENTER_CRITICAL(&registry_mux)", release)
         self.assertIn("--registry_guards[guard->port]", release)
 
-    def test_lease_release_validates_before_pool_access(self):
+    def test_lease_release_serializes_before_reading_lease_fields(self):
         source = (ROOT / "src/dmx/io.c").read_text(encoding="utf-8")
         body = source.split("bool dmx_pool_release_lease(", 1)[1]
         body = body.split("size_t dmx_send_num(", 1)[0]
-        self.assertLess(body.index("lease->owner != &driver->rx_pool"),
+        self.assertLess(body.index("xSemaphoreTakeRecursive(driver->mux, 0)"),
                         body.index("dmx_rx_pool_release("))
         self.assertIn("if (released) dmx_driver_lease_released(dmx_num)", body)
-        self.assertIn("if (!lease->valid", body)
+        self.assertNotIn("lease->valid", body)
 
     def test_rdm_read_rejects_stale_or_foreign_lease(self):
-        source = (ROOT / "src/rdm/driver.c").read_text(encoding="utf-8")
-        validator = source.split("static bool rdm_rx_lease_matches(", 1)[1]
-        validator = validator.split("static size_t rdm_format_encode", 1)[0]
-        for token in ("lease->owner != &driver->rx_pool",
-                      "lease->incarnation == driver->rx_pool.incarnation",
+        source = (ROOT / "src/dmx/rx_pool.c").read_text(encoding="utf-8")
+        validator = source.split("bool dmx_rx_pool_lease_is_valid(", 1)[1]
+        validator = validator.split("bool dmx_rx_pool_release(", 1)[0]
+        for token in ("lease->owner != pool", "lease->incarnation != pool->incarnation",
                       "buffer->generation == lease->generation",
                       "lease->data == buffer->data"):
             self.assertIn(token, validator)
+
+    def test_concurrent_delete_and_guard_gate(self):
+        source = (ROOT / "src/dmx/driver.c").read_text(encoding="utf-8")
+        body = source.split("bool dmx_driver_delete(", 1)[1]
+        body = body.split("bool dmx_driver_disable(", 1)[0]
+        reserve = body.index("dmx_driver_lifetime_delete_reserve(")
+        take = body.index("xSemaphoreTakeRecursive(driver->mux, 0)")
+        self.assertLess(reserve, take)
+        self.assertIn("registry_installing[dmx_num] ||", body)
+        self.assertIn("registry_guards[dmx_num]", body)
+
+        gate_test = (ROOT / "tests/driver_delete_gate_test.c").read_text(
+            encoding="utf-8")
+        self.assertIn("assert(successes == 1)", gate_test)
+        self.assertIn("&deleting, 1, 0", gate_test)
+        self.assertIn("&deleting, 0, 1", gate_test)
+
+    def test_release_race_and_alias_runtime_test_is_registered(self):
+        source = (ROOT / "tests/driver_lease_concurrency_test.c").read_text(
+            encoding="utf-8")
+        self.assertIn("pthread_create(&first", source)
+        self.assertIn("pthread_create(&second", source)
+        self.assertIn("assert(successes == 1)", source)
+        self.assertIn("assert(!dmx_rx_pool_lease_is_valid(&pool, &alias))", source)
+
+    def test_isr_entrypoint_is_not_publicly_declared(self):
+        public_header = (ROOT / "src/rdm/include/driver.h").read_text(
+            encoding="utf-8")
+        uart_source = (ROOT / "src/dmx/hal/uart.c").read_text(
+            encoding="utf-8")
+        self.assertNotIn("rdm_read_header_isr", public_header)
+        self.assertIn("extern bool rdm_read_header_isr", uart_source)
+
+    def test_mutex_allocation_failure_does_not_read_freed_driver(self):
+        source = (ROOT / "src/dmx/driver.c").read_text(encoding="utf-8")
+        body = source.split("const bool mux_allocated", 1)[1]
+        body = body.split("// Driver configuration", 1)[0]
+        self.assertIn("DMX_CHECK(mux_allocated", body)
+        self.assertNotIn("DMX_CHECK(driver->mux", body)
 
     def test_external_leases_are_counted_on_acquire(self):
         source = (ROOT / "src/dmx/io.c").read_text(encoding="utf-8")

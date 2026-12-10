@@ -8,6 +8,7 @@
 #include "dmx/hal/include/timer.h"
 #include "dmx/hal/include/uart.h"
 #include "dmx/include/service.h"
+#include "dmx/driver_lifetime_gate.h"
 #include "dmx/sniffer.h"
 #include "endian.h"
 #include "rdm/include/types.h"
@@ -176,13 +177,13 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
 
   // Initialize RX frame pool
   if (!dmx_rx_pool_init(&driver->rx_pool, (uint64_t) dmx_num)) {
-    dmx_driver_guard_t failed_install = {driver, dmx_num};
-    dmx_driver_guard_release(&failed_install);
     taskENTER_CRITICAL(&registry_mux);
     dmx_driver[dmx_num] = NULL;
     registry_installing[dmx_num] = false;
     registry_installer[dmx_num] = NULL;
     taskEXIT_CRITICAL(&registry_mux);
+    dmx_driver_guard_t failed_install = {driver, dmx_num};
+    dmx_driver_guard_release(&failed_install);
     heap_caps_free(driver);
     DMX_CHECK(false, false, "RX pool init error");
   }
@@ -194,17 +195,18 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
 
   // Allocate mutex
   driver->mux = xSemaphoreCreateRecursiveMutex();
-  if (driver->mux == NULL) {
+  const bool mux_allocated = driver->mux != NULL;
+  if (!mux_allocated) {
     // Cleanup on mutex allocation failure
-    dmx_driver_guard_t failed_install = {driver, dmx_num};
-    dmx_driver_guard_release(&failed_install);
     taskENTER_CRITICAL(&registry_mux);
     dmx_driver[dmx_num] = NULL;
     registry_installing[dmx_num] = false;
     registry_installer[dmx_num] = NULL;
     taskEXIT_CRITICAL(&registry_mux);
+    dmx_driver_guard_t failed_install = {driver, dmx_num};
+    dmx_driver_guard_release(&failed_install);
     heap_caps_free(driver);
-    DMX_CHECK(driver->mux != NULL, false, "DMX driver mutex malloc error");
+    DMX_CHECK(mux_allocated, false, "DMX driver mutex malloc error");
   }
 
   // Driver configuration
@@ -243,13 +245,13 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
 
     if (driver->device.root.parameters == NULL) {
       vSemaphoreDelete(driver->mux);
-      dmx_driver_guard_t failed_install = {driver, dmx_num};
-      dmx_driver_guard_release(&failed_install);
       taskENTER_CRITICAL(&registry_mux);
       dmx_driver[dmx_num] = NULL;
       registry_installing[dmx_num] = false;
       registry_installer[dmx_num] = NULL;
       taskEXIT_CRITICAL(&registry_mux);
+      dmx_driver_guard_t failed_install = {driver, dmx_num};
+      dmx_driver_guard_release(&failed_install);
       heap_caps_free(driver);
       DMX_CHECK(false, false, "Root parameter array allocation error");
     }
@@ -328,6 +330,10 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
 
   // Initialize the UART peripheral
   if (!dmx_uart_init(dmx_num, driver, interrupt_flags)) {
+    taskENTER_CRITICAL(&registry_mux);
+    registry_installing[dmx_num] = false;
+    registry_installer[dmx_num] = NULL;
+    taskEXIT_CRITICAL(&registry_mux);
     dmx_driver_guard_t failed_install = {driver, dmx_num};
     dmx_driver_guard_release(&failed_install);
     dmx_driver_delete(dmx_num);
@@ -336,6 +342,10 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
 
   // Initialize the timer peripheral
   if (!dmx_timer_init(dmx_num, driver, interrupt_flags)) {
+    taskENTER_CRITICAL(&registry_mux);
+    registry_installing[dmx_num] = false;
+    registry_installer[dmx_num] = NULL;
+    taskEXIT_CRITICAL(&registry_mux);
     dmx_driver_guard_t failed_install = {driver, dmx_num};
     dmx_driver_guard_release(&failed_install);
     dmx_driver_delete(dmx_num);
@@ -364,37 +374,33 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   taskENTER_CRITICAL(&registry_mux);
   dmx_driver_t *const driver = dmx_driver[dmx_num];
-  if (driver == NULL || registry_guards[dmx_num] != 0 ||
-      registry_leases[dmx_num] != 0) {
+  if (registry_installing[dmx_num] ||
+      !dmx_driver_lifetime_delete_reserve(
+          driver != NULL, &registry_deleting[dmx_num],
+          registry_guards[dmx_num], registry_leases[dmx_num])) {
     taskEXIT_CRITICAL(&registry_mux);
     return false;
   }
+  /* The reservation prevents another deleter from using this pointer. */
   taskEXIT_CRITICAL(&registry_mux);
 
-  // Take the mutex
+  // Take the mutex without waiting. On failure, release the reservation.
   if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
+    taskENTER_CRITICAL(&registry_mux);
+    dmx_driver_lifetime_delete_cancel(&registry_deleting[dmx_num]);
+    taskEXIT_CRITICAL(&registry_mux);
     return false;
   }
   SemaphoreHandle_t mux = driver->mux;
 
   // Uninstall sniffer ISR
-  if (dmx_sniffer_is_enabled(dmx_num) && !dmx_sniffer_disable(dmx_num)) {
-    xSemaphoreGiveRecursive(driver->mux);
-    return false;
-  }
-
-  /* Do not close the registry to new calls until callback-capable cleanup
-   * above has completed. Recheck under the registry lock, then reject future
-   * guards before teardown starts. */
-  taskENTER_CRITICAL(&registry_mux);
-  if (dmx_driver[dmx_num] != driver || registry_guards[dmx_num] != 0 ||
-      registry_leases[dmx_num] != 0) {
+  if (!dmx_sniffer_disable_for_delete(dmx_num, driver)) {
+    taskENTER_CRITICAL(&registry_mux);
+    dmx_driver_lifetime_delete_cancel(&registry_deleting[dmx_num]);
     taskEXIT_CRITICAL(&registry_mux);
     xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
-  registry_deleting[dmx_num] = true;
-  taskEXIT_CRITICAL(&registry_mux);
 
   // Free hardware timer ISR
   dmx_timer_deinit(dmx_num);
