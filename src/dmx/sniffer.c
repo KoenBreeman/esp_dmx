@@ -26,7 +26,9 @@ bool dmx_sniffer_disable(dmx_port_t dmx_num) {
   DMX_CHECK(dmx_sniffer_is_enabled(dmx_num), false, "sniffer is not enabled");
 
   // Disable the interrupt and remove the interrupt handler
-  dmx_gpio_deinit(dmx_num);
+  if (!dmx_gpio_deinit(dmx_num)) {
+    return false;
+  }
 
   dmx_driver[dmx_num]->sniffer.is_enabled = false;
 

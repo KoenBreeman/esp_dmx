@@ -4,6 +4,9 @@
 #include "dmx/hal/include/uart.h"
 #include "dmx/include/service.h"
 #include "hal/gpio_hal.h"
+#if !CONFIG_FREERTOS_UNICORE
+#include "esp_ipc.h"
+#endif
 
 struct dmx_gpio_t {
   int sniffer_pin;
@@ -58,19 +61,66 @@ static void DMX_ISR_ATTR dmx_gpio_isr(void *arg) {
   }
 }
 
+#if !CONFIG_FREERTOS_UNICORE
+// A synchronous IPC callback runs as a task on the target core. The core cannot
+// run that task until an ISR already executing there has returned.
+static void dmx_gpio_isr_quiescence_barrier(void *arg) { (void)arg; }
+#endif
+
+static void dmx_gpio_clear_intr_status(int pin) {
+  gpio_hal_context_t gpio_hal = {.dev = GPIO_HAL_GET_HW(GPIO_PORT_0)};
+  gpio_hal_clear_intr_status_bit(&gpio_hal, pin);
+}
+
 bool dmx_gpio_init(dmx_port_t dmx_num, void *isr_context, int sniffer_pin) {
   struct dmx_gpio_t *gpio = &dmx_gpio_context[dmx_num];
-  gpio_set_intr_type(sniffer_pin, GPIO_INTR_ANYEDGE);
-  gpio_isr_handler_add(sniffer_pin, dmx_gpio_isr, isr_context);
+  if (gpio_set_intr_type(sniffer_pin, GPIO_INTR_ANYEDGE) != ESP_OK) {
+    return false;
+  }
+
+  // Discard any edge latched while this pin was not owned by the sniffer.
+  gpio_intr_disable(sniffer_pin);
+  dmx_gpio_clear_intr_status(sniffer_pin);
+  if (gpio_isr_handler_add(sniffer_pin, dmx_gpio_isr, isr_context) != ESP_OK) {
+    gpio_set_intr_type(sniffer_pin, GPIO_INTR_DISABLE);
+    return false;
+  }
   gpio->sniffer_pin = sniffer_pin;
   return true;
 }
 
-void dmx_gpio_deinit(dmx_port_t dmx_num) {
+bool dmx_gpio_deinit(dmx_port_t dmx_num) {
   struct dmx_gpio_t *gpio = &dmx_gpio_context[dmx_num];
-  gpio_set_intr_type(gpio->sniffer_pin, GPIO_INTR_DISABLE);
-  gpio_isr_handler_remove(gpio->sniffer_pin);
+  const int pin = gpio->sniffer_pin;
+  if (pin < 0) {
+    return true;
+  }
+
+  // Mask and clear this pin only; the shared GPIO ISR service and other pin
+  // handlers remain installed.
+  const esp_err_t disable_err = gpio_intr_disable(pin);
+  const esp_err_t type_err = gpio_set_intr_type(pin, GPIO_INTR_DISABLE);
+  dmx_gpio_clear_intr_status(pin);
+  const esp_err_t remove_err = gpio_isr_handler_remove(pin);
+  dmx_gpio_clear_intr_status(pin);
+  if (disable_err != ESP_OK || type_err != ESP_OK || remove_err != ESP_OK) {
+    return false;
+  }
+
+#if !CONFIG_FREERTOS_UNICORE
+  // gpio_isr_handler_remove() does not drain a callback already dispatched on
+  // the other core. The current task cannot execute concurrently with an ISR
+  // on its own core. After the pin is masked/cleared and removed, this blocking
+  // IPC callback fences any already-running callback on the remote core.
+  const uint32_t other_core = xPortGetCoreID() == 0 ? 1 : 0;
+  if (esp_ipc_call_blocking(other_core, dmx_gpio_isr_quiescence_barrier, NULL) !=
+      ESP_OK) {
+    return false;
+  }
+#endif
+
   gpio->sniffer_pin = -1;
+  return true;
 }
 
 int DMX_ISR_ATTR dmx_gpio_read(dmx_port_t dmx_num) {

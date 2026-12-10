@@ -290,8 +290,9 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
   SemaphoreHandle_t mux = driver->mux;
 
   // Uninstall sniffer ISR
-  if (dmx_sniffer_is_enabled(dmx_num)) {
-    dmx_sniffer_disable(dmx_num);
+  if (dmx_sniffer_is_enabled(dmx_num) && !dmx_sniffer_disable(dmx_num)) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return false;
   }
 
   // Free hardware timer ISR

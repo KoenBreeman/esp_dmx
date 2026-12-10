@@ -50,7 +50,7 @@ bool dmx_gpio_init(dmx_port_t dmx_num, void *isr_context, int sniffer_pin);
  *
  * @param gpio A handle to the DMX GPIO.
  */
-void dmx_gpio_deinit(dmx_port_t dmx_num);
+bool dmx_gpio_deinit(dmx_port_t dmx_num);
 
 /**
  * @brief Reads the level of the DMX sniffer GPIO.

@@ -23,7 +23,7 @@ elseif("${IDF_VERSION_MAJOR}" GREATER_EQUAL 5)
   )
 else()
   # IDF 4.x: everything via legacy driver
-  list(APPEND ESP_DMX_REQUIRES driver)
+  list(APPEND ESP_DMX_REQUIRES driver esp_ipc)
 endif()
 
 idf_component_register(
