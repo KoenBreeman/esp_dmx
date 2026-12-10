@@ -53,6 +53,51 @@
 const char *TAG = "dmx";  // The log tagline for the library.
 
 dmx_driver_t *dmx_driver[DMX_NUM_MAX] = {};  // The DMX drivers for each port.
+static portMUX_TYPE registry_mux = portMUX_INITIALIZER_UNLOCKED;
+static unsigned registry_guards[DMX_NUM_MAX];
+static unsigned registry_leases[DMX_NUM_MAX];
+static bool registry_deleting[DMX_NUM_MAX];
+static bool registry_installing[DMX_NUM_MAX];
+static TaskHandle_t registry_installer[DMX_NUM_MAX];
+
+bool dmx_driver_guard_acquire(dmx_port_t port, dmx_driver_guard_t *guard) {
+  if (port >= DMX_NUM_MAX || guard == NULL) return false;
+  taskENTER_CRITICAL(&registry_mux);
+  dmx_driver_t *driver = dmx_driver[port];
+  bool installer_call = registry_installing[port] &&
+      registry_installer[port] == xTaskGetCurrentTaskHandle();
+  bool acquired = driver != NULL && !registry_deleting[port] &&
+      (!registry_installing[port] || installer_call);
+  if (acquired) ++registry_guards[port];
+  taskEXIT_CRITICAL(&registry_mux);
+  if (!acquired) return false;
+  guard->driver = driver; guard->port = port; return true;
+}
+
+void dmx_driver_guard_release(dmx_driver_guard_t *guard) {
+  if (guard == NULL || guard->driver == NULL || guard->port >= DMX_NUM_MAX) return;
+  taskENTER_CRITICAL(&registry_mux);
+  if (registry_guards[guard->port] > 0) --registry_guards[guard->port];
+  taskEXIT_CRITICAL(&registry_mux);
+  guard->driver = NULL;
+}
+
+bool dmx_driver_lease_acquired(dmx_port_t port) {
+  if (port >= DMX_NUM_MAX) return false;
+  taskENTER_CRITICAL(&registry_mux);
+  bool ok = dmx_driver[port] != NULL && !registry_deleting[port] &&
+      (!registry_installing[port] ||
+       registry_installer[port] == xTaskGetCurrentTaskHandle());
+  if (ok) ++registry_leases[port];
+  taskEXIT_CRITICAL(&registry_mux); return ok;
+}
+
+void dmx_driver_lease_released(dmx_port_t port) {
+  if (port >= DMX_NUM_MAX) return;
+  taskENTER_CRITICAL(&registry_mux);
+  if (registry_leases[port] > 0) --registry_leases[port];
+  taskEXIT_CRITICAL(&registry_mux);
+}
 
 static void rdm_default_identify_cb(dmx_port_t dmx_num, rdm_header_t *request,
                                     rdm_header_t *response, void *context) {
@@ -117,11 +162,27 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
       MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT
   );
   DMX_CHECK(driver != NULL, false, "DMX driver malloc error");
+  taskENTER_CRITICAL(&registry_mux);
+  if (dmx_driver[dmx_num] != NULL || registry_deleting[dmx_num]) {
+    taskEXIT_CRITICAL(&registry_mux);
+    heap_caps_free(driver);
+    return false;
+  }
   dmx_driver[dmx_num] = driver;
+  registry_installing[dmx_num] = true;
+  registry_installer[dmx_num] = xTaskGetCurrentTaskHandle();
+  ++registry_guards[dmx_num]; /* Pin partial initialization from deletion. */
+  taskEXIT_CRITICAL(&registry_mux);
 
   // Initialize RX frame pool
   if (!dmx_rx_pool_init(&driver->rx_pool, (uint64_t) dmx_num)) {
+    dmx_driver_guard_t failed_install = {driver, dmx_num};
+    dmx_driver_guard_release(&failed_install);
+    taskENTER_CRITICAL(&registry_mux);
     dmx_driver[dmx_num] = NULL;
+    registry_installing[dmx_num] = false;
+    registry_installer[dmx_num] = NULL;
+    taskEXIT_CRITICAL(&registry_mux);
     heap_caps_free(driver);
     DMX_CHECK(false, false, "RX pool init error");
   }
@@ -135,7 +196,13 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   driver->mux = xSemaphoreCreateRecursiveMutex();
   if (driver->mux == NULL) {
     // Cleanup on mutex allocation failure
+    dmx_driver_guard_t failed_install = {driver, dmx_num};
+    dmx_driver_guard_release(&failed_install);
+    taskENTER_CRITICAL(&registry_mux);
     dmx_driver[dmx_num] = NULL;
+    registry_installing[dmx_num] = false;
+    registry_installer[dmx_num] = NULL;
+    taskEXIT_CRITICAL(&registry_mux);
     heap_caps_free(driver);
     DMX_CHECK(driver->mux != NULL, false, "DMX driver mutex malloc error");
   }
@@ -176,7 +243,13 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
 
     if (driver->device.root.parameters == NULL) {
       vSemaphoreDelete(driver->mux);
+      dmx_driver_guard_t failed_install = {driver, dmx_num};
+      dmx_driver_guard_release(&failed_install);
+      taskENTER_CRITICAL(&registry_mux);
       dmx_driver[dmx_num] = NULL;
+      registry_installing[dmx_num] = false;
+      registry_installer[dmx_num] = NULL;
+      taskEXIT_CRITICAL(&registry_mux);
       heap_caps_free(driver);
       DMX_CHECK(false, false, "Root parameter array allocation error");
     }
@@ -255,12 +328,16 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
 
   // Initialize the UART peripheral
   if (!dmx_uart_init(dmx_num, driver, interrupt_flags)) {
+    dmx_driver_guard_t failed_install = {driver, dmx_num};
+    dmx_driver_guard_release(&failed_install);
     dmx_driver_delete(dmx_num);
     DMX_CHECK(false, false, "UART init error");
   }
 
   // Initialize the timer peripheral
   if (!dmx_timer_init(dmx_num, driver, interrupt_flags)) {
+    dmx_driver_guard_t failed_install = {driver, dmx_num};
+    dmx_driver_guard_release(&failed_install);
     dmx_driver_delete(dmx_num);
     DMX_CHECK(false, false, "timer init error");
   }
@@ -274,14 +351,25 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
 
   // Give the mutex and return
   xSemaphoreGiveRecursive(driver->mux);
+  taskENTER_CRITICAL(&registry_mux);
+  registry_installing[dmx_num] = false;
+  registry_installer[dmx_num] = NULL;
+  taskEXIT_CRITICAL(&registry_mux);
+  dmx_driver_guard_t completed_install = {driver, dmx_num};
+  dmx_driver_guard_release(&completed_install);
   return true;
 }
 
 bool dmx_driver_delete(dmx_port_t dmx_num) {
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
-
+  taskENTER_CRITICAL(&registry_mux);
   dmx_driver_t *const driver = dmx_driver[dmx_num];
+  if (driver == NULL || registry_guards[dmx_num] != 0 ||
+      registry_leases[dmx_num] != 0) {
+    taskEXIT_CRITICAL(&registry_mux);
+    return false;
+  }
+  taskEXIT_CRITICAL(&registry_mux);
 
   // Take the mutex
   if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
@@ -294,6 +382,19 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
     xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
+
+  /* Do not close the registry to new calls until callback-capable cleanup
+   * above has completed. Recheck under the registry lock, then reject future
+   * guards before teardown starts. */
+  taskENTER_CRITICAL(&registry_mux);
+  if (dmx_driver[dmx_num] != driver || registry_guards[dmx_num] != 0 ||
+      registry_leases[dmx_num] != 0) {
+    taskEXIT_CRITICAL(&registry_mux);
+    xSemaphoreGiveRecursive(driver->mux);
+    return false;
+  }
+  registry_deleting[dmx_num] = true;
+  taskEXIT_CRITICAL(&registry_mux);
 
   // Free hardware timer ISR
   dmx_timer_deinit(dmx_num);
@@ -342,7 +443,12 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
 
   // Free driver
   heap_caps_free(driver);
+  taskENTER_CRITICAL(&registry_mux);
   dmx_driver[dmx_num] = NULL;
+  registry_deleting[dmx_num] = false;
+  registry_installing[dmx_num] = false;
+  registry_installer[dmx_num] = NULL;
+  taskEXIT_CRITICAL(&registry_mux);
 
   // Free driver mutex
   xSemaphoreGiveRecursive(mux);
@@ -352,6 +458,7 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
 }
 
 bool dmx_driver_disable(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
   DMX_CHECK(dmx_driver_is_enabled(dmx_num), false,
@@ -374,6 +481,7 @@ bool dmx_driver_disable(dmx_port_t dmx_num) {
 }
 
 bool dmx_driver_enable(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
   DMX_CHECK(!dmx_driver_is_enabled(dmx_num), false,
@@ -395,6 +503,7 @@ bool dmx_driver_enable(dmx_port_t dmx_num) {
 }
 
 bool dmx_set_pin(dmx_port_t dmx_num, int tx_pin, int rx_pin, int rts_pin) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_tx_pin_is_valid(tx_pin), false, "tx_pin error");
   DMX_CHECK(dmx_rx_pin_is_valid(rx_pin), false, "rx_pin error");
@@ -406,23 +515,25 @@ bool dmx_set_pin(dmx_port_t dmx_num, int tx_pin, int rx_pin, int rts_pin) {
 }
 
 bool dmx_driver_is_installed(dmx_port_t dmx_num) {
-  return dmx_num < DMX_NUM_MAX && dmx_driver[dmx_num] != NULL;
+  if (dmx_num >= DMX_NUM_MAX) return false;
+  taskENTER_CRITICAL(&registry_mux);
+  bool installed = dmx_driver[dmx_num] != NULL;
+  taskEXIT_CRITICAL(&registry_mux);
+  return installed;
 }
 
 bool dmx_driver_is_enabled(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   bool is_enabled;
-  if (dmx_driver_is_installed(dmx_num)) {
-    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-    is_enabled = dmx_driver[dmx_num]->is_enabled;
-    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-  } else {
-    is_enabled = false;
-  }
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  is_enabled = _dmx_driver_guard.driver->is_enabled;
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
   return is_enabled;
 }
 
 uint32_t dmx_get_baud_rate(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
 
   uint32_t baud_rate;
@@ -434,6 +545,7 @@ uint32_t dmx_get_baud_rate(dmx_port_t dmx_num) {
 }
 
 uint32_t dmx_set_baud_rate(dmx_port_t dmx_num, uint32_t baud_rate) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
 
   // Clamp the baud rate to within DMX specification
@@ -451,6 +563,7 @@ uint32_t dmx_set_baud_rate(dmx_port_t dmx_num, uint32_t baud_rate) {
 }
 
 uint32_t dmx_get_break_len(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
@@ -463,6 +576,7 @@ uint32_t dmx_get_break_len(dmx_port_t dmx_num) {
 }
 
 uint32_t dmx_set_break_len(dmx_port_t dmx_num, uint32_t break_len) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
@@ -481,6 +595,7 @@ uint32_t dmx_set_break_len(dmx_port_t dmx_num, uint32_t break_len) {
 }
 
 uint32_t dmx_get_mab_len(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
@@ -493,6 +608,7 @@ uint32_t dmx_get_mab_len(dmx_port_t dmx_num) {
 }
 
 uint32_t dmx_set_mab_len(dmx_port_t dmx_num, uint32_t mab_len) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
@@ -511,5 +627,15 @@ uint32_t dmx_set_mab_len(dmx_port_t dmx_num, uint32_t mab_len) {
 }
 
 const rdm_uid_t *rdm_uid_get(dmx_port_t dmx_num) {
-  return dmx_driver_is_installed(dmx_num) ? &dmx_driver[dmx_num]->uid : NULL;
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, NULL);
+  return & _dmx_driver_guard.driver->uid;
+}
+
+bool rdm_uid_copy(dmx_port_t dmx_num, rdm_uid_t *uid) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
+  if (uid == NULL) return false;
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  *uid = _dmx_driver_guard.driver->uid;
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  return true;
 }

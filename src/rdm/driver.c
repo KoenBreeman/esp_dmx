@@ -14,6 +14,25 @@
 #include "esp_idf_version.h"
 #include <stdlib.h>
 
+static bool rdm_rx_lease_matches(dmx_driver_t *driver,
+                                 const dmx_rx_lease_t *lease) {
+  if (lease == NULL) return true;
+  if (!lease->valid || lease->kind != DMX_RX_FRAME_KIND_RDM ||
+      lease->owner != &driver->rx_pool ||
+      lease->index >= DMX_RX_POOL_BUFFER_COUNT) return false;
+  bool matches;
+  taskENTER_CRITICAL(DMX_SPINLOCK(driver->dmx_num));
+  const dmx_rx_buffer_t *buffer = &driver->rx_pool.buffers[lease->index];
+  matches = lease->epoch == driver->rx_pool.epoch &&
+      lease->incarnation == driver->rx_pool.incarnation &&
+      buffer->state == DMX_RX_BUFFER_LEASED &&
+      buffer->kind == lease->kind &&
+      buffer->generation == lease->generation &&
+      lease->data == buffer->data;
+  taskEXIT_CRITICAL(DMX_SPINLOCK(driver->dmx_num));
+  return matches;
+}
+
 static size_t rdm_format_encode(void *restrict dest,
                                 const char *restrict format,
                                 const void *restrict src, size_t src_size,
@@ -115,14 +134,9 @@ static size_t rdm_format_encode(void *restrict dest,
   return encoded;
 }
 
-bool DMX_ISR_ATTR rdm_read_header(dmx_port_t dmx_num,
-                                 const dmx_rx_lease_t *lease,
-                                 rdm_header_t *header) {
-  DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
-  DMX_CHECK(dmx_driver[dmx_num] != NULL, 0, "driver is not installed");
-
-  dmx_driver_t *const driver = dmx_driver[dmx_num];
-
+static bool DMX_ISR_ATTR rdm_read_header_impl(
+    dmx_driver_t *driver, const dmx_rx_lease_t *lease,
+    rdm_header_t *header) {
   /* Get RX data, preferring passed-in lease if available */
   const uint8_t *data = rdm_get_rx_data(driver, lease);
 
@@ -203,8 +217,26 @@ bool DMX_ISR_ATTR rdm_read_header(dmx_port_t dmx_num,
   return false;
 }
 
+bool rdm_read_header(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
+                     rdm_header_t *header) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
+  if (!rdm_rx_lease_matches(_dmx_driver_guard.driver, lease)) return false;
+  return rdm_read_header_impl(_dmx_driver_guard.driver, lease, header);
+}
+
+/* UART ISR-only entrypoint. The UART teardown disables and synchronizes its
+ * ISR before driver storage is released; task callers must use the guarded API. */
+bool DMX_ISR_ATTR rdm_read_header_isr(dmx_port_t dmx_num,
+                                      rdm_header_t *header) {
+  if (dmx_num >= DMX_NUM_MAX) return false;
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  return driver != NULL && rdm_read_header_impl(driver, NULL, header);
+}
+
 size_t rdm_read_pd(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
                    const char *format, void *destination, size_t size) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
+  if (!rdm_rx_lease_matches(_dmx_driver_guard.driver, lease)) return 0;
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(rdm_format_is_valid(format), 0, "format is invalid");
   DMX_CHECK(format != NULL || destination == NULL, 0, "format is null");
@@ -234,6 +266,7 @@ size_t rdm_read_pd(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
 
 size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
                  const char *format, const void *pd) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(header != NULL, 0, "header is null");
   DMX_CHECK(

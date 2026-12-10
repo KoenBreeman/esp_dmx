@@ -10,6 +10,7 @@
 #include "rdm/include/driver.h"
 
 int dmx_sub_device_get_count(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   assert(dmx_num < DMX_NUM_MAX);
   assert(dmx_driver_is_installed(dmx_num));
 
@@ -28,6 +29,7 @@ int dmx_sub_device_get_count(dmx_port_t dmx_num) {
 }
 
 bool dmx_sub_device_exists(dmx_port_t dmx_num, dmx_device_num_t device_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   assert(dmx_num < DMX_NUM_MAX);
   assert(device_num < RDM_SUB_DEVICE_MAX);
   assert(dmx_driver_is_installed(dmx_num));
@@ -43,6 +45,7 @@ bool dmx_sub_device_exists(dmx_port_t dmx_num, dmx_device_num_t device_num) {
 
 bool dmx_parameter_exists(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                           rdm_pid_t pid) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   assert(dmx_num < DMX_NUM_MAX);
   assert(sub_device < RDM_SUB_DEVICE_MAX);
   assert(pid > 0);
@@ -53,6 +56,7 @@ bool dmx_parameter_exists(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
 rdm_pid_t dmx_parameter_at(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                            uint32_t index) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   assert(dmx_num < DMX_NUM_MAX);
   assert(sub_device < RDM_SUB_DEVICE_MAX);
   assert(dmx_driver_is_installed(dmx_num));
@@ -75,6 +79,7 @@ rdm_pid_t dmx_parameter_at(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
 size_t dmx_parameter_size(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                           rdm_pid_t pid) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   assert(dmx_num < DMX_NUM_MAX);
   assert(sub_device < RDM_SUB_DEVICE_MAX);
   assert(pid > 0);
@@ -93,6 +98,7 @@ size_t dmx_parameter_size(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
 void *dmx_parameter_get_data(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                              rdm_pid_t pid) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, NULL);
   assert(dmx_num < DMX_NUM_MAX);
   assert(sub_device < RDM_SUB_DEVICE_MAX);
   assert(pid > 0);
@@ -111,6 +117,7 @@ void *dmx_parameter_get_data(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
 size_t dmx_parameter_copy(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                           rdm_pid_t pid, void *destination, size_t size) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   assert(dmx_num < DMX_NUM_MAX);
   assert(sub_device < RDM_SUB_DEVICE_MAX);
   assert(pid > 0);
@@ -144,6 +151,7 @@ size_t dmx_parameter_copy(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
 size_t dmx_parameter_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                          rdm_pid_t pid, const void *source, size_t size) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   assert(dmx_num < DMX_NUM_MAX);
   assert(sub_device < RDM_SUB_DEVICE_MAX);
   assert(pid > 0);
@@ -182,6 +190,7 @@ size_t dmx_parameter_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 }
 
 rdm_pid_t dmx_parameter_commit(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   assert(dmx_num < DMX_NUM_MAX);
   assert(dmx_driver_is_installed(dmx_num));
 

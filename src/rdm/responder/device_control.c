@@ -31,6 +31,7 @@ static size_t rdm_rhd_set_reset_device(
 
 bool rdm_register_identify_device(dmx_port_t dmx_num, rdm_callback_t cb,
                                   void *context) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(cb != NULL, false, "cb is null");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
@@ -67,6 +68,7 @@ bool rdm_register_identify_device(dmx_port_t dmx_num, rdm_callback_t cb,
 }
 
 size_t rdm_get_identify_device(dmx_port_t dmx_num, bool *identify) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(identify != NULL, 0, "identify is null");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
@@ -76,6 +78,7 @@ size_t rdm_get_identify_device(dmx_port_t dmx_num, bool *identify) {
 }
 
 bool rdm_set_identify_device(dmx_port_t dmx_num, const bool identify) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(identify == 0 || identify == 1, 0, "identify error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
@@ -92,6 +95,7 @@ bool rdm_set_identify_device(dmx_port_t dmx_num, const bool identify) {
 
 bool rdm_register_reset_device(dmx_port_t dmx_num, rdm_callback_t cb,
                                void *context) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(cb != NULL, false, "cb is null");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
@@ -126,6 +130,7 @@ bool rdm_register_reset_device(dmx_port_t dmx_num, rdm_callback_t cb,
 }
 
 size_t rdm_get_reset_device(dmx_port_t dmx_num, uint8_t *reset) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(reset != NULL, 0, "reset is null");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");

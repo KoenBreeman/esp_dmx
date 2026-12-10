@@ -5,6 +5,7 @@
 #include "dmx/include/service.h"
 
 bool dmx_sniffer_enable(dmx_port_t dmx_num, int intr_pin) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_sniffer_pin_is_valid(intr_pin), false, "intr_pin error");
   DMX_CHECK(!dmx_sniffer_is_enabled(dmx_num), false,
@@ -22,6 +23,7 @@ bool dmx_sniffer_enable(dmx_port_t dmx_num, int intr_pin) {
 }
 
 bool dmx_sniffer_disable(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_sniffer_is_enabled(dmx_num), false, "sniffer is not enabled");
 
@@ -36,11 +38,13 @@ bool dmx_sniffer_disable(dmx_port_t dmx_num) {
 }
 
 bool dmx_sniffer_is_enabled(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   return dmx_driver_is_installed(dmx_num) &&
          dmx_driver[dmx_num]->sniffer.is_enabled;
 }
 
 bool dmx_sniffer_get_data(dmx_port_t dmx_num, dmx_metadata_t *metadata) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(metadata, false, "metadata is null");
   DMX_CHECK(dmx_sniffer_is_enabled(dmx_num), false, "sniffer is not enabled");

@@ -96,6 +96,7 @@ static dmx_device_t *dmx_device_find(dmx_driver_t *driver,
 
 dmx_device_t *dmx_device_get(dmx_port_t dmx_num,
                              dmx_device_num_t device_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, NULL);
   assert(dmx_num < DMX_NUM_MAX);
   assert(device_num < RDM_SUB_DEVICE_MAX);
   assert(dmx_driver_is_installed(dmx_num));
@@ -140,6 +141,7 @@ static dmx_device_t *dmx_device_create(dmx_port_t dmx_num,
 }
 
 bool dmx_device_add(dmx_port_t dmx_num, dmx_device_num_t device_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   assert(dmx_num < DMX_NUM_MAX);
   assert(device_num > RDM_SUB_DEVICE_ROOT);
   assert(device_num < RDM_SUB_DEVICE_MAX);
@@ -162,6 +164,7 @@ bool dmx_device_add(dmx_port_t dmx_num, dmx_device_num_t device_num) {
 }
 
 bool dmx_device_remove(dmx_port_t dmx_num, dmx_device_num_t device_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   assert(dmx_num < DMX_NUM_MAX);
   assert(device_num > RDM_SUB_DEVICE_ROOT);
   assert(device_num < RDM_SUB_DEVICE_MAX);
@@ -204,6 +207,7 @@ bool dmx_device_remove(dmx_port_t dmx_num, dmx_device_num_t device_num) {
 
 bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
                        rdm_pid_t pid, int type, void *data, size_t size) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   assert(dmx_num < DMX_NUM_MAX);
   assert(device_num < RDM_SUB_DEVICE_MAX);
   assert(pid > 0);
@@ -311,6 +315,7 @@ cleanup:
 dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t dmx_num,
                                          dmx_device_num_t device_num,
                                          rdm_pid_t pid) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, NULL);
   assert(dmx_num < DMX_NUM_MAX);
   assert(device_num < RDM_SUB_DEVICE_MAX);
   assert(pid > 0);

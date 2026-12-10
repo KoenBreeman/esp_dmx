@@ -43,6 +43,8 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
 
 /**
  * @brief Uninstalls the DMX driver.
+ * @note Returns false immediately while an API guard or external RX lease is
+ * active, or while the driver mutex cannot be acquired.
  *
  * @param dmx_num The DMX port number
  * @return true on success.
@@ -109,6 +111,7 @@ bool dmx_driver_is_installed(dmx_port_t dmx_num);
  * @return false if the driver is disabled.
  */
 bool dmx_driver_is_enabled(dmx_port_t dmx_num);
+
 
 /**
  * @brief Sets DMX pin number.

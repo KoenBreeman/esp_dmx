@@ -81,6 +81,7 @@ static size_t rdm_rhd_get_dmx_personality_description(
 size_t rdm_get_dmx_personality_description(
     dmx_port_t dmx_num, uint8_t personality_num,
     rdm_dmx_personality_description_t *personality_description) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
 
@@ -111,6 +112,7 @@ size_t rdm_get_dmx_personality_description(
 
 bool rdm_register_dmx_personality(dmx_port_t dmx_num, uint8_t personality_count,
                                   rdm_callback_t cb, void *context) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
 
@@ -155,6 +157,7 @@ bool rdm_register_dmx_personality(dmx_port_t dmx_num, uint8_t personality_count,
 
 size_t rdm_get_dmx_personality(dmx_port_t dmx_num,
                                rdm_dmx_personality_t *personality) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(personality != NULL, 0, "personality is null");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
@@ -165,6 +168,7 @@ size_t rdm_get_dmx_personality(dmx_port_t dmx_num,
 }
 
 bool rdm_set_dmx_personality(dmx_port_t dmx_num, uint8_t personality_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
   DMX_CHECK((personality_num > 0 &&
@@ -192,6 +196,7 @@ bool rdm_set_dmx_personality(dmx_port_t dmx_num, uint8_t personality_num) {
 bool rdm_register_dmx_personality_description(
     dmx_port_t dmx_num, rdm_dmx_personality_description_t *personalities,
     uint32_t count, rdm_callback_t cb, void *context) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
 
@@ -237,6 +242,7 @@ bool rdm_register_dmx_personality_description(
 
 bool rdm_register_dmx_start_address(dmx_port_t dmx_num, rdm_callback_t cb,
                                     void *context) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
 
@@ -288,6 +294,7 @@ bool rdm_register_dmx_start_address(dmx_port_t dmx_num, rdm_callback_t cb,
 
 size_t rdm_get_dmx_start_address(dmx_port_t dmx_num,
                                  uint16_t *dmx_start_address) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_start_address != NULL, 0, "dmx_start_address is null");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
@@ -298,6 +305,7 @@ size_t rdm_get_dmx_start_address(dmx_port_t dmx_num,
 }
 
 bool rdm_set_dmx_start_address(dmx_port_t dmx_num, uint16_t dmx_start_address) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_start_address > 0 && dmx_start_address < DMX_PACKET_SIZE_MAX, 0,
             "dmx_start_address error");

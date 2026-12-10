@@ -330,7 +330,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
             break;  // Haven't received full RDM_PID_DISC_UNIQUE_BRANCH response
           } else {
             rdm_header_t temp_header;
-            if (!rdm_read_header(dmx_num, NULL, &temp_header)) {
+            if (!rdm_read_header_isr(dmx_num, &temp_header)) {
             rdm_type = RDM_TYPE_IS_NOT_RDM;
             // Abort active pool buffer if one is reserved
             taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
@@ -372,7 +372,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
             break;  // Haven't received full RDM packet and checksum yet
           } else {
             rdm_header_t temp_header;
-            if (!rdm_read_header(dmx_num, NULL, &temp_header)) {
+            if (!rdm_read_header_isr(dmx_num, &temp_header)) {
             rdm_type = RDM_TYPE_IS_NOT_RDM;
             // Abort active pool buffer if one is reserved
             taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));

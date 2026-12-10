@@ -13,6 +13,7 @@
 
 bool rdm_register_sub_device(dmx_port_t dmx_num,
                              rdm_sub_device_t sub_device) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false,
             "driver is not installed");
@@ -25,6 +26,7 @@ bool rdm_register_sub_device(dmx_port_t dmx_num,
 
 bool rdm_unregister_sub_device(dmx_port_t dmx_num,
                                rdm_sub_device_t sub_device) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false,
             "driver is not installed");
@@ -36,6 +38,7 @@ bool rdm_unregister_sub_device(dmx_port_t dmx_num,
 }
 
 int rdm_get_sub_device_count(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
@@ -43,6 +46,7 @@ int rdm_get_sub_device_count(dmx_port_t dmx_num) {
 }
 
 bool rdm_is_sub_device_valid(dmx_port_t dmx_num, rdm_sub_device_t sub_device) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
 

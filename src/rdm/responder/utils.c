@@ -8,6 +8,7 @@
 
 size_t rdm_write_ack(dmx_port_t dmx_num, const rdm_header_t *header,
                      const char *format, const void *pd, size_t pdl) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   assert(dmx_num < DMX_NUM_MAX);
   assert(header != NULL);
   assert(rdm_cc_is_request(header->cc));
@@ -35,6 +36,7 @@ size_t rdm_write_ack(dmx_port_t dmx_num, const rdm_header_t *header,
 
 size_t rdm_write_nack_reason(dmx_port_t dmx_num, const rdm_header_t *header,
                              rdm_nr_t nack_reason) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   assert(dmx_num < DMX_NUM_MAX);
   assert(header != NULL);
   assert(rdm_cc_is_request(header->cc));
@@ -61,16 +63,19 @@ size_t rdm_write_nack_reason(dmx_port_t dmx_num, const rdm_header_t *header,
 
 size_t rdm_write_ack_timer(dmx_port_t dmx_num, const rdm_header_t *header,
                            TickType_t ready_ticks) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   return 0;  // TODO: implement write_ack_timer()
 }
 
 size_t rdm_write_ack_overflow(dmx_port_t dmx_num, const rdm_header_t *header,
                               const char *format, const void *pd, size_t pdl,
                               int page) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   return 0;  // TODO: implement write_ack_overflow()
 }
 
 bool rdm_get_boot_loader(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   assert(dmx_num < DMX_NUM_MAX);
   assert(dmx_driver_is_installed(dmx_num));
 
@@ -83,6 +88,7 @@ bool rdm_get_boot_loader(dmx_port_t dmx_num) {
 }
 
 void rdm_set_boot_loader(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN_VOID(dmx_num);
   assert(dmx_num < DMX_NUM_MAX);
   assert(dmx_driver_is_installed(dmx_num));
 
@@ -95,6 +101,7 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
                                    const rdm_parameter_definition_t *definition,
                                    const rdm_header_t *header,
                                    const dmx_rx_lease_t *lease) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   const char *format;
   if (header->sub_device != RDM_SUB_DEVICE_ALL) {
     // Ensure the sub-device exists
@@ -167,6 +174,7 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
 bool rdm_definition_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                         rdm_pid_t pid,
                         const rdm_parameter_definition_t *definition) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   assert(definition != NULL);
   assert(definition->pid_cc >= RDM_CC_DISC &&
          definition->pid_cc <= RDM_CC_GET_SET);
@@ -214,6 +222,7 @@ const rdm_parameter_definition_t *rdm_definition_get(
 
 bool rdm_callback_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                       rdm_pid_t pid, rdm_callback_t callback, void *context) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   assert(pid > 0);
 
   dmx_parameter_t *entry = dmx_parameter_get_entry(dmx_num, sub_device, pid);
@@ -229,6 +238,7 @@ bool rdm_callback_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
 bool rdm_subdevice_parameter_clone(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                                    rdm_pid_t pid) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   assert(dmx_num < DMX_NUM_MAX);
   assert(sub_device > RDM_SUB_DEVICE_ROOT && sub_device < RDM_SUB_DEVICE_MAX);
   assert(pid > 0);

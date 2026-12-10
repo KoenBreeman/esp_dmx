@@ -15,6 +15,7 @@
 
 size_t dmx_read_offset(dmx_port_t dmx_num, size_t offset, void *destination,
                        size_t size) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(offset < DMX_PACKET_SIZE_MAX, 0, "offset error");
   DMX_CHECK(destination, 0, "destination is null");
@@ -39,6 +40,7 @@ size_t dmx_read_offset(dmx_port_t dmx_num, size_t offset, void *destination,
 }
 
 size_t dmx_read(dmx_port_t dmx_num, void *destination, size_t size) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(destination, 0, "destination is null");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
@@ -47,6 +49,7 @@ size_t dmx_read(dmx_port_t dmx_num, void *destination, size_t size) {
 }
 
 int dmx_read_slot(dmx_port_t dmx_num, size_t slot_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, -1);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, -1, "dmx_num error");
   DMX_CHECK(slot_num < DMX_PACKET_SIZE_MAX, -1, "slot_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), -1, "driver is not installed");
@@ -59,6 +62,7 @@ int dmx_read_slot(dmx_port_t dmx_num, size_t slot_num) {
 
 size_t dmx_write_offset(dmx_port_t dmx_num, size_t offset, const void *source,
                         size_t size) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(offset < DMX_PACKET_SIZE_MAX, 0, "offset error");
   DMX_CHECK(source, 0, "source is null");
@@ -102,6 +106,7 @@ size_t dmx_write_offset(dmx_port_t dmx_num, size_t offset, const void *source,
 }
 
 size_t dmx_write(dmx_port_t dmx_num, const void *source, size_t size) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(source, 0, "source is null");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
@@ -110,6 +115,7 @@ size_t dmx_write(dmx_port_t dmx_num, const void *source, size_t size) {
 }
 
 int dmx_write_slot(dmx_port_t dmx_num, size_t slot_num, uint8_t value) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, -1);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, -1, "dmx_num error");
   DMX_CHECK(slot_num < DMX_PACKET_SIZE_MAX, -1, "slot_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), -1, "driver is not installed");
@@ -121,6 +127,7 @@ int dmx_write_slot(dmx_port_t dmx_num, size_t slot_num, uint8_t value) {
 
 size_t dmx_receive_num(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
                        TickType_t wait_ticks) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
   DMX_CHECK(dmx_driver_is_enabled(dmx_num), 0, "driver is not enabled");
@@ -289,6 +296,7 @@ size_t dmx_receive_num(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
 
 size_t dmx_receive(dmx_port_t dmx_num, dmx_packet_t *packet,
                    TickType_t wait_ticks) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
   DMX_CHECK(dmx_driver_is_enabled(dmx_num), 0, "driver is not enabled");
@@ -303,6 +311,7 @@ size_t dmx_receive(dmx_port_t dmx_num, dmx_packet_t *packet,
 
 bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
                            TickType_t wait_ticks) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
   DMX_CHECK(dmx_driver_is_enabled(dmx_num), false, "driver is not enabled");
@@ -361,6 +370,13 @@ bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
       bool acquired = dmx_rx_pool_acquire_next(&driver->rx_pool, lease);
       taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
+      if (acquired && !dmx_driver_lease_acquired(dmx_num)) {
+        taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+        dmx_rx_pool_release(&driver->rx_pool, lease);
+        taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+        acquired = false;
+      }
+
       xSemaphoreGiveRecursive(driver->mux);
       return acquired;
     }
@@ -391,6 +407,13 @@ bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
       bool acquired = dmx_rx_pool_acquire_next(&driver->rx_pool, lease);
       taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
+      if (acquired && !dmx_driver_lease_acquired(dmx_num)) {
+        taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+        dmx_rx_pool_release(&driver->rx_pool, lease);
+        taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+        acquired = false;
+      }
+
       xSemaphoreGiveRecursive(driver->mux);
       return acquired;
     }
@@ -412,11 +435,17 @@ bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
 }
 
 bool dmx_pool_release_lease(dmx_port_t dmx_num, dmx_rx_lease_t *lease) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
   DMX_CHECK(lease != NULL, false, "lease is null");
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
+
+  /* The owner value is compared only after the current registry entry has
+   * been obtained. It is never dereferenced; stale leases cannot touch freed
+   * pool memory. */
+  if (!lease->valid || lease->owner != &driver->rx_pool) return false;
 
   /* Release is task-context only; use mutex */
   if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
@@ -427,11 +456,14 @@ bool dmx_pool_release_lease(dmx_port_t dmx_num, dmx_rx_lease_t *lease) {
   bool released = dmx_rx_pool_release(&driver->rx_pool, lease);
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
+  if (released) dmx_driver_lease_released(dmx_num);
+
   xSemaphoreGiveRecursive(driver->mux);
   return released;
 }
 
 size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
   DMX_CHECK(dmx_driver_is_enabled(dmx_num), 0, "driver is not enabled");
@@ -599,6 +631,7 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
 }
 
 size_t dmx_send(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
   DMX_CHECK(dmx_driver_is_enabled(dmx_num), 0, "driver is not enabled");
@@ -607,6 +640,7 @@ size_t dmx_send(dmx_port_t dmx_num) {
 }
 
 bool dmx_wait_sent(dmx_port_t dmx_num, TickType_t wait_ticks) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
 

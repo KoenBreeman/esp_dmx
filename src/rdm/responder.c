@@ -17,6 +17,7 @@
  * (via explicit lease or NULL).
  */
 bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
@@ -246,5 +247,6 @@ bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *leas
  * function to acquire and manage its own lease from the pool.
  */
 bool rdm_send_response(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   return rdm_send_response_with_lease(dmx_num, NULL);
 }
