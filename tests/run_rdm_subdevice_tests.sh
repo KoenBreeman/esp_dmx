@@ -40,6 +40,18 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic \
 /tmp/esp_dmx_rdm_responder_subdevice_dispatch_test
 echo ""
 
+# Test 4: Production ALL-SET handler and explicit parameter-copy behavior
+echo "Building and running: Production RDM ALL-SET Storage Test..."
+cc -std=c11 -Wall -Wextra -Werror -pedantic \
+  -DDMX_HOST_TEST=1 \
+  -Itests \
+  -Isrc \
+  tests/rdm_responder_all_set_test.c \
+  -o /tmp/esp_dmx_rdm_responder_all_set_test
+
+/tmp/esp_dmx_rdm_responder_all_set_test
+echo ""
+
 echo "======================================"
 echo "All RDM Sub-device tests passed!"
 echo "======================================"

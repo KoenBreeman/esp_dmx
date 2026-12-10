@@ -154,16 +154,66 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
     uint8_t pd[231];
     format = definition->set.request.format;
     size_t size = rdm_read_pd(dmx_num, lease, format, pd, header->pdl);
-    
-    // Always update root device
-    dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, header->pid, pd, size);
-    
-    // Clone and update all existing sub-devices
+    if (size == 0) {
+      return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
+    }
+
+    // Preflight every target before changing any parameter.
+    dmx_parameter_t *root_entry =
+        dmx_parameter_get_entry(dmx_num, RDM_SUB_DEVICE_ROOT, header->pid);
+
+    if (root_entry == NULL) {
+      return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
+    }
+
     for (int i = RDM_SUB_DEVICE_ROOT + 1; i < RDM_SUB_DEVICE_MAX; ++i) {
-      if (dmx_sub_device_exists(dmx_num, i)) {
-        // Clone the parameter if not already present
-        rdm_subdevice_parameter_clone(dmx_num, i, header->pid);
-        dmx_parameter_set(dmx_num, i, header->pid, pd, size);
+      if (!dmx_sub_device_exists(dmx_num, i)) {
+        continue;
+      }
+
+      dmx_parameter_t *entry =
+          dmx_parameter_get_entry(dmx_num, i, header->pid);
+
+      if (entry == NULL || entry->definition != definition) {
+        continue;
+      }
+
+      if (entry->data == NULL || size > entry->size ||
+          entry->data == root_entry->data) {
+        return rdm_write_nack_reason(dmx_num, header,
+                                    RDM_NR_HARDWARE_FAULT);
+      }
+    }
+
+    // Always update root device.
+    if (dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, header->pid, pd, size) !=
+        size) {
+      return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
+    }
+    // Clone missing parameters and update all existing sub-devices.
+    for (int i = RDM_SUB_DEVICE_ROOT + 1; i < RDM_SUB_DEVICE_MAX; ++i) {
+      if (!dmx_sub_device_exists(dmx_num, i)) {
+        continue;
+      }
+
+      dmx_parameter_t *entry =
+          dmx_parameter_get_entry(dmx_num, i, header->pid);
+
+      if (entry == NULL) {
+        if (!rdm_subdevice_parameter_clone(dmx_num, i, header->pid)) {
+          return rdm_write_nack_reason(dmx_num, header,
+                                      RDM_NR_HARDWARE_FAULT);
+        }
+
+        entry = dmx_parameter_get_entry(dmx_num, i, header->pid);
+      }
+
+      if (entry == NULL || entry->definition != definition) {
+        continue;
+      }
+
+      if (dmx_parameter_set(dmx_num, i, header->pid, pd, size) != size) {
+        return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
       }
     }
     return rdm_write_ack(dmx_num, header, NULL, NULL, 0);
@@ -256,18 +306,48 @@ bool rdm_subdevice_parameter_clone(dmx_port_t dmx_num, rdm_sub_device_t sub_devi
     return true;  // Already exists, nothing to do
   }
 
-  // Create the subdevice parameter with the same size and type
-  if (!dmx_parameter_add(dmx_num, sub_device, pid, root_entry->type,
+  // dmx_parameter_add owns copies for dynamic and non-volatile values, while
+  // STATIC data is borrowed. Convert STATIC to DYNAMIC so the clone is mutable
+  // without aliasing the root. NULL has no data to copy. A staged NV source is
+  // first copied as NV and restored to staged state below.
+  int clone_type = root_entry->type;
+  if (clone_type == DMX_PARAMETER_TYPE_STATIC) {
+    clone_type = DMX_PARAMETER_TYPE_DYNAMIC;
+  } else if (clone_type == DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED) {
+    clone_type = DMX_PARAMETER_TYPE_NON_VOLATILE;
+  } else if (clone_type != DMX_PARAMETER_TYPE_NULL &&
+             clone_type != DMX_PARAMETER_TYPE_DYNAMIC &&
+             clone_type != DMX_PARAMETER_TYPE_NON_VOLATILE) {
+    return false;
+  }
+
+  if (!dmx_parameter_add(dmx_num, sub_device, pid, clone_type,
                          root_entry->data, root_entry->size)) {
     return false;  // Failed to add parameter to subdevice
   }
 
+  // Preserve staged NV state after creating the independent NV copy.
+  dmx_parameter_t *created_entry =
+      dmx_parameter_get_entry(dmx_num, sub_device, pid);
+  if (created_entry == NULL) {
+    return false;
+  }
+  if (root_entry->type == DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED) {
+    created_entry->type = DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED;
+    ++dmx_driver[dmx_num]->device.parameter_count.staged;
+  }
+
   // Clone the definition and callback
   if (root_entry->definition != NULL) {
-    rdm_definition_set(dmx_num, sub_device, pid, root_entry->definition);
+    if (!rdm_definition_set(dmx_num, sub_device, pid, root_entry->definition)) {
+      return false;
+    }
   }
   if (root_entry->callback != NULL) {
-    rdm_callback_set(dmx_num, sub_device, pid, root_entry->callback, root_entry->context);
+    if (!rdm_callback_set(dmx_num, sub_device, pid, root_entry->callback,
+                          root_entry->context)) {
+      return false;
+    }
   }
 
   return true;
