@@ -39,27 +39,47 @@ bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *leas
   bool should_release = false;
   
   if (lease == NULL) {
-    /* No lease passed in; try to acquire from pool */
+    /*
+     * No lease was passed in. Only attempt to acquire an RDM frame
+     * when the RX semaphore indicates that a frame is available.
+     */
+    if (!xSemaphoreTake(driver->rx_ready, 0)) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return false;
+    }
+
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-    bool has_rdm_in_pool = dmx_rx_pool_acquire(&driver->rx_pool, DMX_RX_FRAME_KIND_RDM, &local_lease);
+    bool has_rdm_in_pool =
+        dmx_rx_pool_acquire(&driver->rx_pool, DMX_RX_FRAME_KIND_RDM,
+                            &local_lease);
     if (has_rdm_in_pool) {
       current_lease = &local_lease;
       driver->rx_current_rdm_lease = local_lease;
       should_release = true;
     }
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+    if (!has_rdm_in_pool) {
+      /*
+       * The available frame was not an RDM frame.
+       * Return the token so another receiver can consume it.
+       */
+      xSemaphoreGive(driver->rx_ready);
+      xSemaphoreGiveRecursive(driver->mux);
+      return false;
+    }
   } else {
-    /* Lease was explicitly passed in; use it directly */
+    /* Explicit lease: caller owns the lease lifecycle. */
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     driver->rx_current_rdm_lease = *lease;
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
     current_lease = (dmx_rx_lease_t *)lease;
-    should_release = false;  /* Caller owns the lease lifecycle */
+    should_release = false;
   }
-
+  
   // Get the RDM header information and update miscellaneous RDM driver fields
   bool is_rdm;
-  rdm_header_t header;
+  rdm_header_t header = {0};
   is_rdm = rdm_read_header(dmx_num, current_lease, &header);
   
   if (!rdm_cc_is_valid(header.cc)) {

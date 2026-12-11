@@ -216,7 +216,12 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   // Allocate mutex
   driver->mux = xSemaphoreCreateRecursiveMutex();
   const bool mux_allocated = driver->mux != NULL;
-  if (!mux_allocated) {
+
+  // Allocate RX ready semaphore
+  driver->rx_ready = xSemaphoreCreateCounting(DMX_RX_POOL_BUFFER_COUNT, 0);
+  const bool rx_ready_allocated = driver->rx_ready != NULL;
+
+  if (!mux_allocated || !rx_ready_allocated) {
     // Cleanup on mutex allocation failure
     taskENTER_CRITICAL(&registry_mux);
     dmx_driver[dmx_num] = NULL;
@@ -225,8 +230,14 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
     taskEXIT_CRITICAL(&registry_mux);
     dmx_driver_guard_t failed_install = {driver, dmx_num};
     dmx_driver_guard_release(&failed_install);
+    if (driver->rx_ready != NULL) {
+      vSemaphoreDelete(driver->rx_ready);
+    }
+    if (driver->mux != NULL) {
+      vSemaphoreDelete(driver->mux);
+    }
     heap_caps_free(driver);
-    DMX_CHECK(mux_allocated, false, "DMX driver mutex malloc error");
+    DMX_CHECK(false, false, "DMX driver mutex/RX semaphore malloc error");
   }
 
   // Driver configuration
@@ -264,6 +275,7 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
         calloc(root_param_count, sizeof(*driver->device.root.parameters));
 
     if (driver->device.root.parameters == NULL) {
+      vSemaphoreDelete(driver->rx_ready);
       vSemaphoreDelete(driver->mux);
       taskENTER_CRITICAL(&registry_mux);
       dmx_driver[dmx_num] = NULL;
@@ -367,8 +379,7 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   dmx_uart_set_rts(dmx_num, 1);
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
-  // Give the mutex and return
-  xSemaphoreGiveRecursive(driver->mux);
+  // The mutex is already available.
   taskENTER_CRITICAL(&registry_mux);
   registry_installing[dmx_num] = false;
   registry_installer[dmx_num] = NULL;
@@ -484,6 +495,9 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
 
     device = next_device;
   }
+
+  // Free RX ready semaphore
+  vSemaphoreDelete(driver->rx_ready);
 
   // Free driver
   heap_caps_free(driver);

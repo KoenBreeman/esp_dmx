@@ -124,6 +124,7 @@ typedef struct dmx_driver_t {
 
   // Synchronization state
   SemaphoreHandle_t mux;      // The handle to the driver mutex which allows multi-threaded driver function calls.
+  SemaphoreHandle_t rx_ready;  // Counting semaphore: one token per READY RX frame.
   TaskHandle_t task_waiting;  // The handle to a task that is waiting for data to be sent or received.
 #ifdef DMX_USE_SPINLOCK
   dmx_spinlock_t spinlock;  // The spinlock used for critical sections.
