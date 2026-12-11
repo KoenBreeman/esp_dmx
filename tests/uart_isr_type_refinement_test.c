@@ -79,40 +79,53 @@ static void simulate_data_received(mock_isr_context_t *ctx, const uint8_t *data,
 
 static void simulate_type_refinement_dmx_to_rdm(mock_isr_context_t *ctx) {
   printf("  Type refinement: DMX -> RDM (startcode 0x%02x indicates RDM)\n", RDM_SC);
-  
+
   if (ctx->active_index == DMX_RX_POOL_INVALID_INDEX) {
     printf("  ERROR: No active buffer for type refinement\n");
     return;
   }
-  
-  /* FIX: Before aborting the old buffer, copy already-received bytes */
-  uint8_t *old_pool_buffer = ctx->pool.buffers[ctx->active_index].data;
-  int bytes_received = ctx->fallback_head;
-  
-  printf("    Bytes already received: %d (including 0xCC startcode)\n", bytes_received);
-  
-  /* Simulate abort of wrong-type (DMX) buffer */
-  dmx_rx_pool_abort_active_isr(&ctx->pool, ctx->active_index);
-  printf("    ✓ Aborted wrong-type DMX buffer\n");
-  
-  /* Simulate reserve of correct-type (RDM) buffer */
-  uint8_t new_index = dmx_rx_pool_reserve_isr(&ctx->pool, DMX_RX_FRAME_KIND_RDM);
+
+  /* Save the number of bytes already received */
+  size_t bytes_received = (size_t)ctx->fallback_head;
+
+  printf("    Bytes already received: %zu (including 0xCC startcode)\n",
+         bytes_received);
+
+  uint32_t drops_before = ctx->pool.dropped_total;
+
+  /* Abort wrong-type DMX buffer without counting a dropped frame */
+  assert(dmx_rx_pool_abort_active_refinement_isr(
+      &ctx->pool, ctx->active_index));
+  printf("    ✓ Aborted wrong-type DMX buffer without counting a drop\n");
+
+  /* Reserve the correct-type RDM buffer */
+  uint8_t new_index = dmx_rx_pool_reserve_isr(
+      &ctx->pool, DMX_RX_FRAME_KIND_RDM);
+
   if (new_index == DMX_RX_POOL_INVALID_INDEX) {
     printf("  ERROR: Failed to reserve RDM buffer after type refinement\n");
     ctx->active_index = DMX_RX_POOL_INVALID_INDEX;
     return;
   }
-  
-  printf("    ✓ Reserved RDM buffer index %d\n", new_index);
+
+  /* Copy already-received bytes from the fallback buffer.
+   * This preserves the startcode and any early RDM data.
+   */
+  assert(bytes_received <= DMX_RX_POOL_BUFFER_SIZE);
+
+  memcpy(ctx->pool.buffers[new_index].data,
+         ctx->fallback_buffer,
+         bytes_received);
+
+  /* Successful type refinement must not count as a dropped frame */
+  assert(ctx->pool.dropped_total == drops_before);
+
   ctx->active_index = new_index;
   ctx->frame_kind = 2;  // RDM
-  
-  /* FIX: Copy already-received bytes to the new buffer */
-  if (bytes_received > 0) {
-    uint8_t *new_pool_buffer = ctx->pool.buffers[new_index].data;
-    memcpy(new_pool_buffer, old_pool_buffer, bytes_received);
-    printf("    ✓ Copied %d already-received bytes to new RDM buffer\n", bytes_received);
-  }
+
+  printf("    ✓ Reserved RDM buffer index %d\n", new_index);
+  printf("    ✓ Copied %zu already-received bytes from fallback buffer\n",
+         bytes_received);
 }
 
 static bool simulate_completion_and_publish(mock_isr_context_t *ctx,

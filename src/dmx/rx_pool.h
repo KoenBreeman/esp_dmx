@@ -136,6 +136,12 @@ bool dmx_rx_pool_publish_isr(
     dmx_rx_pool_t *pool, uint8_t index,
     const dmx_rx_frame_metadata_t *metadata);
 
+bool dmx_rx_pool_abort_active_refinement(
+    dmx_rx_pool_t *pool, uint8_t index);
+
+bool dmx_rx_pool_abort_active_refinement_isr(
+    dmx_rx_pool_t *pool, uint8_t index);
+
 bool dmx_rx_pool_abort_active_isr(dmx_rx_pool_t *pool,
                                   uint8_t index);
 

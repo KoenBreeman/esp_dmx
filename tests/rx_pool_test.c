@@ -1,4 +1,3 @@
-
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -48,7 +47,7 @@ static dmx_rx_lease_t set_buffer_state(dmx_rx_pool_t *pool, uint8_t index,
 
 static void test_reserved_policy_and_rdm_fallback(void) {
   dmx_rx_pool_t pool;
-  dmx_rx_pool_init(&pool, 1);
+  assert(dmx_rx_pool_init(&pool, 1));
 
   assert(dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_DMX) == 1);
   assert(dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_DMX) == 2);
@@ -73,7 +72,7 @@ static void test_reserved_policy_and_rdm_fallback(void) {
 
 static void test_dmx_ring_fifo_and_independent_leases(void) {
   dmx_rx_pool_t pool;
-  dmx_rx_pool_init(&pool, 2);
+  assert(dmx_rx_pool_init(&pool, 2));
 
   uint8_t indices[2];
   uint64_t sequences[2];
@@ -104,7 +103,7 @@ static void test_dmx_ring_fifo_and_independent_leases(void) {
 
 static void test_ring_wraparound_fifo(void) {
   dmx_rx_pool_t pool;
-  dmx_rx_pool_init(&pool, 22);
+  assert(dmx_rx_pool_init(&pool, 22));
   dmx_rx_frame_metadata_t info = metadata_for_kind(DMX_RX_FRAME_KIND_RDM);
 
   for (size_t i = 0; i < DMX_RX_POOL_BUFFER_COUNT; ++i) {
@@ -142,7 +141,7 @@ static void test_ring_wraparound_fifo(void) {
 
 static void test_rdm_ring_fifo_and_kind_isolation(void) {
   dmx_rx_pool_t pool;
-  dmx_rx_pool_init(&pool, 3);
+  assert(dmx_rx_pool_init(&pool, 3));
 
   uint8_t indices[3];
   uint64_t sequences[3];
@@ -173,7 +172,7 @@ static void test_rdm_ring_fifo_and_kind_isolation(void) {
 
 static void test_generation_double_release_and_stale_handle(void) {
   dmx_rx_pool_t pool;
-  dmx_rx_pool_init(&pool, 4);
+  assert(dmx_rx_pool_init(&pool, 4));
 
   uint8_t index = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_DMX);
   dmx_rx_frame_metadata_t info = metadata(65, 0x00);
@@ -206,8 +205,8 @@ static void test_generation_double_release_and_stale_handle(void) {
 static void test_owner_epoch_and_reinitialization(void) {
   dmx_rx_pool_t first;
   dmx_rx_pool_t second;
-  dmx_rx_pool_init(&first, 11);
-  dmx_rx_pool_init(&second, 12);
+  assert(dmx_rx_pool_init(&first, 11));
+  assert(dmx_rx_pool_init(&second, 12));
 
   uint8_t index = dmx_rx_pool_reserve(&first, DMX_RX_FRAME_KIND_RDM);
   dmx_rx_frame_metadata_t info = metadata(24, 0xcc);
@@ -220,13 +219,13 @@ static void test_owner_epoch_and_reinitialization(void) {
 
   dmx_rx_lease_t stale_epoch = lease;
 
-  dmx_rx_pool_init(&first, 13);
+  assert(dmx_rx_pool_init(&first, 13));
   assert(!dmx_rx_pool_release(&first, &stale_epoch));
 }
 
 static void test_same_epoch_reinitialization_and_zero_epoch(void) {
   dmx_rx_pool_t pool;
-  dmx_rx_pool_init(&pool, 0);
+  assert(dmx_rx_pool_init(&pool, 0));
   assert(pool.epoch == 0);
 
   uint8_t index = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_RDM);
@@ -238,7 +237,7 @@ static void test_same_epoch_reinitialization_and_zero_epoch(void) {
   dmx_rx_lease_t stale_copy = old_lease;
   uint64_t old_incarnation = old_lease.incarnation;
 
-  dmx_rx_pool_init(&pool, 0);
+  assert(dmx_rx_pool_init(&pool, 0));
   assert(pool.incarnation != old_incarnation);
   index = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_RDM);
   assert(dmx_rx_pool_publish(&pool, index, &info));
@@ -249,13 +248,13 @@ static void test_same_epoch_reinitialization_and_zero_epoch(void) {
   assert(pool.buffers[index].state == DMX_RX_BUFFER_LEASED);
   assert(dmx_rx_pool_release(&pool, &new_lease));
 
-  dmx_rx_pool_init(&pool, 7);
+  assert(dmx_rx_pool_init(&pool, 7));
   index = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_RDM);
   assert(dmx_rx_pool_publish(&pool, index, &info));
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_RDM, &old_lease));
   stale_copy = old_lease;
 
-  dmx_rx_pool_init(&pool, 7);
+  assert(dmx_rx_pool_init(&pool, 7));
   index = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_RDM);
   assert(dmx_rx_pool_publish(&pool, index, &info));
   assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_RDM, &new_lease));
@@ -268,16 +267,16 @@ static void test_incarnation_uniqueness_across_pools(void) {
   dmx_rx_pool_t first;
   dmx_rx_pool_t second;
   dmx_rx_pool_t third;
-  dmx_rx_pool_init(&first, 0);
-  dmx_rx_pool_init(&second, 0);
-  dmx_rx_pool_init(&third, 7);
+  assert(dmx_rx_pool_init(&first, 0));
+  assert(dmx_rx_pool_init(&second, 0));
+  assert(dmx_rx_pool_init(&third, 7));
 
   assert(first.incarnation != second.incarnation);
   assert(first.incarnation != third.incarnation);
   assert(second.incarnation != third.incarnation);
 
   uint64_t first_incarnation = first.incarnation;
-  dmx_rx_pool_init(&first, 0);
+  assert(dmx_rx_pool_init(&first, 0));
   assert(first.incarnation != first_incarnation);
   assert(first.incarnation != second.incarnation);
   assert(first.incarnation != third.incarnation);
@@ -285,7 +284,7 @@ static void test_incarnation_uniqueness_across_pools(void) {
 
 static void test_invalid_kinds_and_indices(void) {
   dmx_rx_pool_t pool;
-  dmx_rx_pool_init(&pool, 21);
+  assert(dmx_rx_pool_init(&pool, 21));
 
   dmx_rx_frame_metadata_t info = metadata(1, 0);
   dmx_rx_lease_t lease = {0};
@@ -329,7 +328,7 @@ static void test_invalid_kinds_and_indices(void) {
 
 static void test_invalid_metadata_abort_and_drop_counts(void) {
   dmx_rx_pool_t pool;
-  dmx_rx_pool_init(&pool, 31);
+  assert(dmx_rx_pool_init(&pool, 31));
 
   dmx_rx_frame_metadata_t invalid_metadata[] = {
       metadata(0, 0x00),
@@ -364,7 +363,7 @@ static void test_invalid_metadata_abort_and_drop_counts(void) {
 
 static void test_maximum_frame_size(void) {
   dmx_rx_pool_t pool;
-  dmx_rx_pool_init(&pool, 33);
+  assert(dmx_rx_pool_init(&pool, 33));
   uint8_t index = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_DMX);
   dmx_rx_frame_metadata_t info =
       metadata(DMX_RX_POOL_BUFFER_SIZE, 0x00);
@@ -398,7 +397,7 @@ static void test_dropped_before_metadata_is_preserved(void) {
 
 static void test_frame_kind_start_code_consistency(void) {
   dmx_rx_pool_t pool;
-  dmx_rx_pool_init(&pool, 32);
+  assert(dmx_rx_pool_init(&pool, 32));
 
   const uint8_t rdm_start_codes[] = {0xcc, 0xfe, 0xaa};
   for (size_t i = 0; i < sizeof(rdm_start_codes); ++i) {
@@ -440,7 +439,7 @@ static void test_rdm_fallback_for_buffer_states(void) {
 
   for (size_t i = 0; i < sizeof(states) / sizeof(states[0]); ++i) {
     dmx_rx_pool_t pool;
-    dmx_rx_pool_init(&pool, 50 + i);
+    assert(dmx_rx_pool_init(&pool, 50 + i));
     uint8_t reserved = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_RDM);
     dmx_rx_lease_t held =
         set_buffer_state(&pool, reserved, DMX_RX_FRAME_KIND_RDM, states[i]);
@@ -451,7 +450,7 @@ static void test_rdm_fallback_for_buffer_states(void) {
   for (size_t state0 = 0; state0 < 3; ++state0) {
     for (size_t state1 = 0; state1 < 3; ++state1) {
       dmx_rx_pool_t pool;
-      dmx_rx_pool_init(&pool, 60 + state0 * 3 + state1);
+      assert(dmx_rx_pool_init(&pool, 60 + state0 * 3 + state1));
       uint8_t reserved = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_RDM);
       uint8_t general = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_DMX);
       assert(reserved == 0 && general == 1);
@@ -475,7 +474,7 @@ static void test_rdm_fallback_for_buffer_states(void) {
 
 static void test_invalid_state_transitions_and_repeated_operations(void) {
   dmx_rx_pool_t pool;
-  dmx_rx_pool_init(&pool, 70);
+  assert(dmx_rx_pool_init(&pool, 70));
   uint8_t index = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_DMX);
   dmx_rx_frame_metadata_t info = metadata_for_kind(DMX_RX_FRAME_KIND_DMX);
 
@@ -505,7 +504,7 @@ static void test_invalid_state_transitions_and_repeated_operations(void) {
 static void test_active_and_ready_exhaustion_recovery(void) {
   for (size_t ready = 0; ready < 2; ++ready) {
     dmx_rx_pool_t pool;
-    dmx_rx_pool_init(&pool, 80 + ready);
+    assert(dmx_rx_pool_init(&pool, 80 + ready));
     uint8_t indices[DMX_RX_POOL_BUFFER_COUNT];
     dmx_rx_frame_metadata_t info = metadata_for_kind(DMX_RX_FRAME_KIND_RDM);
 
@@ -542,7 +541,7 @@ static void test_active_and_ready_exhaustion_recovery(void) {
 
 static void test_all_buffers_unavailable_drops_rdm(void) {
   dmx_rx_pool_t pool;
-  dmx_rx_pool_init(&pool, 41);
+  assert(dmx_rx_pool_init(&pool, 41));
 
   uint8_t reserved = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_RDM);
   uint8_t general_a = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_DMX);
@@ -672,9 +671,50 @@ static void test_isr_abort_and_invalid_publish(void) {
   assert(!dmx_rx_pool_abort_active_isr(&pool, index));
 }
 
+static void test_refinement_abort_does_not_count_drop(void) {
+  dmx_rx_pool_t pool;
+  assert(dmx_rx_pool_init(&pool, 93));
+
+  uint32_t drops_before = pool.dropped_total;
+
+  uint8_t index = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_DMX);
+  assert(index != DMX_RX_POOL_INVALID_INDEX);
+
+  assert(dmx_rx_pool_abort_active_refinement(&pool, index));
+
+  assert(pool.buffers[index].state == DMX_RX_BUFFER_FREE);
+  assert(pool.dropped_total == drops_before);
+  assert(pool.dropped_dmx == 0);
+
+  /* A second abort of the same buffer must fail. */
+  assert(!dmx_rx_pool_abort_active_refinement(&pool, index));
+  assert(pool.dropped_total == drops_before);
+}
+
+static void test_isr_refinement_abort_does_not_count_drop(void) {
+  dmx_rx_pool_t pool;
+  assert(dmx_rx_pool_init(&pool, 94));
+
+  uint32_t drops_before = pool.dropped_total;
+
+  uint8_t index =
+      dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+  assert(index != DMX_RX_POOL_INVALID_INDEX);
+
+  assert(dmx_rx_pool_abort_active_refinement_isr(&pool, index));
+
+  assert(pool.buffers[index].state == DMX_RX_BUFFER_FREE);
+  assert(pool.dropped_total == drops_before);
+  assert(pool.dropped_dmx == 0);
+
+  /* A second abort of the same buffer must fail. */
+  assert(!dmx_rx_pool_abort_active_refinement_isr(&pool, index));
+  assert(pool.dropped_total == drops_before);
+}
+
 static void test_sequence_counter_exhaustion(void) {
   dmx_rx_pool_t pool;
-  dmx_rx_pool_init(&pool, 100);
+  assert(dmx_rx_pool_init(&pool, 100));
 
   dmx_rx_frame_metadata_t info = metadata_for_kind(DMX_RX_FRAME_KIND_DMX);
 
@@ -755,6 +795,10 @@ int main(void) {
   test_invalid_state_transitions_and_repeated_operations();
   test_active_and_ready_exhaustion_recovery();
   test_all_buffers_unavailable_drops_rdm();
+
+  test_refinement_abort_does_not_count_drop();
+  test_isr_refinement_abort_does_not_count_drop();
+
   test_sequence_counter_exhaustion();
 
   test_isr_reserve_publish_and_acquire();

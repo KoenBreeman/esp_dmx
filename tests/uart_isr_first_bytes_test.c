@@ -209,8 +209,17 @@ static void test_buffer_reuse_across_frames(void) {
     dmx_rx_lease_t lease;
     assert(dmx_rx_pool_acquire(&ctx.pool, DMX_RX_FRAME_KIND_DMX, &lease));
     assert(lease.metadata.size == frame_sizes[frame_num]);
-    printf("  ✓ Frame %zu acquired with size %zu\n", frame_num + 1,
-           lease.metadata.size);
+
+    for (size_t i = 0; i < frame_sizes[frame_num]; i++) {
+      assert(lease.data[i] == (uint8_t)(start_code + i));
+    }
+
+    assert(lease.data[0] == start_code);
+    assert(lease.data[frame_sizes[frame_num] - 1] ==
+           (uint8_t)(start_code + frame_sizes[frame_num] - 1));
+
+    printf("  ✓ Frame %zu acquired with size %zu and intact data\n",
+           frame_num + 1, lease.metadata.size);
     assert(dmx_rx_pool_release(&ctx.pool, &lease));
   }
   

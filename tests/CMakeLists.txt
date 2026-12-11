@@ -1,67 +1,146 @@
+
 cmake_minimum_required(VERSION 3.5)
 project(esp_dmx_host_tests C)
+
 find_package(Threads REQUIRED)
 
 # Compiler and flags
-set(CMAKE_C_STANDARD 99)
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wextra -pedantic")
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+
+add_compile_options(-Wall -Wextra -Werror -pedantic)
 
 # Include directories
-include_directories(${CMAKE_SOURCE_DIR}/..)
-include_directories(${CMAKE_SOURCE_DIR})
-include_directories(${CMAKE_SOURCE_DIR}/../src)
-include_directories(${CMAKE_SOURCE_DIR}/../src/dmx/include)
-include_directories(${CMAKE_SOURCE_DIR}/../src/rdm/include)
-
-# Source files for RX pool tests
-set(RX_POOL_SOURCES
-    ../src/dmx/rx_pool.c
+include_directories(
+    ${CMAKE_SOURCE_DIR}/..
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/../src
+    ${CMAKE_SOURCE_DIR}/../src/dmx/include
+    ${CMAKE_SOURCE_DIR}/../src/rdm/include
 )
 
-# Test executables
-add_executable(rx_pool_test 
-    rx_pool_test.c 
-    ${RX_POOL_SOURCES})
+set(RX_POOL_SOURCES ../src/dmx/rx_pool.c)
 
-add_executable(driver_lease_concurrency_test
-    driver_lease_concurrency_test.c
-    ${RX_POOL_SOURCES})
+# Helper for tests that use the RX pool
+function(add_rx_pool_test target source)
+    add_executable(${target} ${source} ${RX_POOL_SOURCES})
+    target_compile_definitions(${target} PRIVATE DMX_RX_POOL_HOST_TEST=1)
+endfunction()
+
+# RX pool tests
+add_rx_pool_test(rx_pool_test rx_pool_test.c)
+
+add_rx_pool_test(driver_lease_concurrency_test
+    driver_lease_concurrency_test.c)
 target_link_libraries(driver_lease_concurrency_test PRIVATE Threads::Threads)
-target_compile_definitions(driver_lease_concurrency_test PRIVATE
-    DMX_RX_POOL_HOST_TEST=1)
 
 add_executable(driver_delete_gate_test driver_delete_gate_test.c)
 target_link_libraries(driver_delete_gate_test PRIVATE Threads::Threads)
 
-add_executable(uart_break_dmx_variable_length_test 
-    uart_break_dmx_variable_length_test.c 
+# RX pool overflow tests
+add_executable(rx_pool_incarnation_overflow_test
+    rx_pool_incarnation_overflow_test.c
     ${RX_POOL_SOURCES})
+target_compile_definitions(rx_pool_incarnation_overflow_test PRIVATE
+    DMX_RX_POOL_HOST_TEST=1
+    DMX_RX_POOL_TEST_FIRST_INCARNATION=18446744073709551614ULL)
 
-add_executable(uart_isr_first_bytes_test 
-    uart_isr_first_bytes_test.c 
+add_executable(rx_pool_generation_overflow_test
+    rx_pool_generation_overflow_test.c
     ${RX_POOL_SOURCES})
+target_compile_definitions(rx_pool_generation_overflow_test PRIVATE
+    DMX_RX_POOL_HOST_TEST=1
+    DMX_RX_POOL_TEST_FIRST_GENERATION=18446744073709551613ULL)
 
-add_executable(rdm_lease_safety_test 
-    rdm_lease_safety_test.c 
-    ${RX_POOL_SOURCES})
+# UART tests
+add_rx_pool_test(uart_break_dmx_variable_length_test
+    uart_break_dmx_variable_length_test.c)
 
-add_executable(rdm_driver_read_functions_test 
+add_rx_pool_test(uart_isr_first_bytes_test
+    uart_isr_first_bytes_test.c)
+
+add_rx_pool_test(uart_isr_type_refinement_test
+    uart_isr_type_refinement_test.c)
+
+# RDM tests using RX pool
+add_rx_pool_test(rdm_lease_safety_test
+    rdm_lease_safety_test.c)
+
+# RDM driver and responder tests
+add_executable(rdm_driver_read_functions_test
     rdm_driver_read_functions_test.c)
 
-add_executable(rdm_driver_read_real_functions_test 
+add_executable(rdm_driver_read_real_functions_test
     rdm_driver_read_real_functions_test.c)
 
-add_executable(rdm_responder_explicit_lease_test 
+add_executable(rdm_responder_explicit_lease_test
     rdm_responder_explicit_lease_test.c)
 
-# Add all tests
+add_executable(rdm_personality_description_response_test
+    rdm_personality_description_response_test.c
+    ../src/rdm/responder/dmx_setup.c)
+
+# RDM sub-device tests
+add_executable(rdm_subdevice_test
+    rdm_subdevice_test.c)
+target_compile_definitions(rdm_subdevice_test PRIVATE DMX_HOST_TEST=1)
+
+add_executable(rdm_subdevice_integration_test
+    rdm_subdevice_integration_test.c)
+target_compile_definitions(rdm_subdevice_integration_test PRIVATE
+    DMX_HOST_TEST=1)
+
+# DMX I/O offset tests use the production implementation.
+add_executable(dmx_io_offset_test
+    dmx_io_offset_test.c
+    ../src/dmx/io.c
+)
+
+target_compile_options(dmx_io_offset_test PRIVATE
+    -ffunction-sections
+    -fdata-sections
+)
+
+set_property(TARGET dmx_io_offset_test APPEND_STRING
+    PROPERTY LINK_FLAGS " -Wl,--gc-sections"
+)
+
+# Register all tests
 enable_testing()
-add_test(NAME rx_pool_test COMMAND rx_pool_test)
-add_test(NAME driver_lease_concurrency_test COMMAND driver_lease_concurrency_test)
-add_test(NAME driver_delete_gate_test COMMAND driver_delete_gate_test)
-add_test(NAME uart_break_dmx_variable_length_test COMMAND uart_break_dmx_variable_length_test)
-add_test(NAME uart_isr_first_bytes_test COMMAND uart_isr_first_bytes_test)
-add_test(NAME rdm_lease_safety_test COMMAND rdm_lease_safety_test)
-add_test(NAME rdm_driver_read_functions_test COMMAND rdm_driver_read_functions_test)
-add_test(NAME rdm_driver_read_real_functions_test COMMAND rdm_driver_read_real_functions_test)
-add_test(NAME rdm_responder_explicit_lease_test COMMAND rdm_responder_explicit_lease_test)
+
+add_test(NAME rx_pool_test
+    COMMAND rx_pool_test)
+add_test(NAME driver_lease_concurrency_test
+    COMMAND driver_lease_concurrency_test)
+add_test(NAME driver_delete_gate_test
+    COMMAND driver_delete_gate_test)
+
+add_test(NAME rx_pool_incarnation_overflow_test
+    COMMAND rx_pool_incarnation_overflow_test)
+add_test(NAME rx_pool_generation_overflow_test
+    COMMAND rx_pool_generation_overflow_test)
+
+add_test(NAME uart_break_dmx_variable_length_test
+    COMMAND uart_break_dmx_variable_length_test)
+add_test(NAME uart_isr_first_bytes_test
+    COMMAND uart_isr_first_bytes_test)
+add_test(NAME uart_isr_type_refinement_test
+    COMMAND uart_isr_type_refinement_test)
+
+add_test(NAME rdm_lease_safety_test
+    COMMAND rdm_lease_safety_test)
+add_test(NAME rdm_driver_read_functions_test
+    COMMAND rdm_driver_read_functions_test)
+add_test(NAME rdm_driver_read_real_functions_test
+    COMMAND rdm_driver_read_real_functions_test)
+add_test(NAME rdm_responder_explicit_lease_test
+    COMMAND rdm_responder_explicit_lease_test)
+add_test(NAME rdm_personality_description_response_test
+    COMMAND rdm_personality_description_response_test)
+add_test(NAME rdm_subdevice_test
+    COMMAND rdm_subdevice_test)
+add_test(NAME rdm_subdevice_integration_test
+    COMMAND rdm_subdevice_integration_test)
+add_test(NAME dmx_io_offset_test
+    COMMAND dmx_io_offset_test)

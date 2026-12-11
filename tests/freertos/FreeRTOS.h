@@ -53,6 +53,10 @@ typedef enum {
 #define portENTER_CRITICAL_ISR(lock)
 #define portEXIT_CRITICAL_ISR(lock)
 
+/** Mock task critical section aliases (no-op for host tests) */
+#define taskENTER_CRITICAL(lock) portENTER_CRITICAL(lock)
+#define taskEXIT_CRITICAL(lock)  portEXIT_CRITICAL(lock)
+
 /** Mock tick rate configuration (1000 Hz for host tests) */
 #define configTICK_RATE_HZ 1000
 

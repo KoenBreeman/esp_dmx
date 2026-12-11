@@ -357,6 +357,22 @@ bool dmx_rx_pool_abort_active(
   return true;
 }
 
+bool dmx_rx_pool_abort_active_refinement(dmx_rx_pool_t *pool, uint8_t index)
+{
+    if (!pool_is_initialized(pool) || index >= DMX_RX_POOL_BUFFER_COUNT) {
+        return false;
+    }
+
+    dmx_rx_buffer_t *buffer = &pool->buffers[index];
+
+    if (buffer->state != DMX_RX_BUFFER_ACTIVE) {
+        return false;
+    }
+
+    free_buffer(buffer);
+    return true;
+}
+
 /* ISR-context variant.
  * Caller must hold the owning driver's portMUX.
  */
@@ -378,6 +394,23 @@ DMX_RX_ISR_ATTR bool dmx_rx_pool_abort_active_isr(
   free_buffer_isr(buffer);
 
   return true;
+}
+
+DMX_RX_ISR_ATTR bool dmx_rx_pool_abort_active_refinement_isr(
+    dmx_rx_pool_t *pool, uint8_t index)
+{
+    if (!pool_is_initialized(pool) || index >= DMX_RX_POOL_BUFFER_COUNT) {
+        return false;
+    }
+
+    dmx_rx_buffer_t *buffer = &pool->buffers[index];
+
+    if (buffer->state != DMX_RX_BUFFER_ACTIVE) {
+        return false;
+    }
+
+    free_buffer_isr(buffer);
+    return true;
 }
 
 bool dmx_rx_pool_acquire(
