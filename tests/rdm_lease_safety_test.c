@@ -36,6 +36,9 @@ static void simulate_rdm_packet_in_pool(mock_rdm_context_t *ctx,
   printf("    Reserved buffer index %d (preferentially buffer 0 for RDM)\n",
          ctx->active_index);
   
+  assert(dmx_idx != DMX_RX_POOL_INVALID_INDEX);
+  assert(rdm_idx != DMX_RX_POOL_INVALID_INDEX);
+
   /* Copy to both fallback and pool buffer (ISR simulation) */
   memcpy(ctx->fallback_buffer, rdm_data, rdm_len);
   uint8_t *pool_buf = ctx->pool.buffers[ctx->active_index].data;
@@ -242,6 +245,8 @@ static void test_rdm_data_isolation_from_dmx(void) {
   /* Reserve DMX and RDM buffers */
   uint8_t dmx_idx = dmx_rx_pool_reserve_isr(&ctx.pool, DMX_RX_FRAME_KIND_DMX);
   uint8_t rdm_idx = dmx_rx_pool_reserve_isr(&ctx.pool, DMX_RX_FRAME_KIND_RDM);
+  memcpy(ctx.pool.buffers[dmx_idx].data, dmx_packet, sizeof(dmx_packet));
+  memcpy(ctx.pool.buffers[rdm_idx].data, rdm_packet, sizeof(rdm_packet));
   
   printf("  DMX buffer index: %d, RDM buffer index: %d\n", dmx_idx, rdm_idx);
   assert(dmx_idx != rdm_idx);

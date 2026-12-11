@@ -56,15 +56,14 @@ static inline int xSemaphoreTakeRecursive(
   return 0;
 }
 
-static inline int xSemaphoreGiveRecursive(
-#endif
-    SemaphoreHandle_t semaphore) {
+static inline int xSemaphoreGiveRecursive(SemaphoreHandle_t semaphore) {
   (void)semaphore;
   return 0;
 }
+#endif
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif  // TESTS_FREERTOS_SEMPHR_H_
+#endif /* TESTS_FREERTOS_SEMPHR_H_ */
