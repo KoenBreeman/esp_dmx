@@ -187,13 +187,6 @@ bool rdm_callback_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
  * @return true on success.
  * @return false on failure (parameter doesn't exist on root, or already exists on subdevice).
  */
- *
- * @param dmx_num The DMX port number.
- * @param sub_device The sub-device number (must be > 0).
- * @param pid The parameter ID to clone.
- * @return true on success.
- * @return false on failure (parameter doesn't exist on root, or already exists on subdevice).
- */
 bool rdm_subdevice_parameter_clone(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                                    rdm_pid_t pid);
 
