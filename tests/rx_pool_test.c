@@ -669,6 +669,28 @@ static void test_isr_abort_and_invalid_publish(void) {
   assert(pool.dropped_total == 2);
 
   assert(!dmx_rx_pool_abort_active_isr(&pool, index));
+
+  /* Invalid metadata must free the active ISR buffer and count a drop. */
+  dmx_rx_frame_metadata_t zero_size = metadata(0, 0x00);
+  dmx_rx_frame_metadata_t oversized =
+      metadata(DMX_RX_POOL_BUFFER_SIZE + 1u, 0x00);
+
+  const dmx_rx_frame_metadata_t *invalid_metadata[] = {
+      NULL,
+      &zero_size,
+      &oversized,
+  };
+
+  for (size_t i = 0;
+       i < sizeof(invalid_metadata) / sizeof(invalid_metadata[0]); ++i) {
+    index = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_DMX);
+    assert(index == 1);
+    assert(!dmx_rx_pool_publish_isr(&pool, index, invalid_metadata[i]));
+    assert(pool.buffers[index].state == DMX_RX_BUFFER_FREE);
+  }
+
+  assert(pool.dropped_dmx == 5);
+  assert(pool.dropped_total == 5);
 }
 
 static void test_refinement_abort_does_not_count_drop(void) {
