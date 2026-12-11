@@ -115,12 +115,42 @@ class DriverLifetimeSourceTests(unittest.TestCase):
         self.assertNotIn("rdm_read_header_isr", public_header)
         self.assertIn("extern bool rdm_read_header_isr", uart_source)
 
-    def test_mutex_allocation_failure_does_not_read_freed_driver(self):
+    def test_semaphore_allocation_failures_clean_up_partial_state(self):
         source = (ROOT / "src/dmx/driver.c").read_text(encoding="utf-8")
-        body = source.split("const bool mux_allocated", 1)[1]
+        body = source.split("// Allocate mutex", 1)[1]
         body = body.split("// Driver configuration", 1)[0]
-        self.assertIn("DMX_CHECK(mux_allocated", body)
-        self.assertNotIn("DMX_CHECK(driver->mux", body)
+
+        self.assertIn("xSemaphoreCreateRecursiveMutex()", body)
+        self.assertIn(
+            "xSemaphoreCreateCounting(DMX_RX_POOL_BUFFER_COUNT, 0)", body
+        )
+        self.assertIn("if (!mux_allocated || !rx_ready_allocated)", body)
+
+        # Either semaphore may have been created successfully.
+        self.assertIn("if (driver->rx_ready != NULL)", body)
+        self.assertIn("vSemaphoreDelete(driver->rx_ready)", body)
+        self.assertIn("if (driver->mux != NULL)", body)
+        self.assertIn("vSemaphoreDelete(driver->mux)", body)
+
+        # Remove registry visibility and release the guard before freeing.
+        self.assertLess(
+            body.index("dmx_driver[dmx_num] = NULL"),
+            body.index("heap_caps_free(driver)")
+        )
+        self.assertLess(
+            body.index("dmx_driver_guard_release(&failed_install)"),
+            body.index("heap_caps_free(driver)")
+        )
+
+        # Both partial allocations are cleaned before the driver is freed.
+        self.assertLess(
+            body.index("vSemaphoreDelete(driver->rx_ready)"),
+            body.index("heap_caps_free(driver)")
+        )
+        self.assertLess(
+            body.index("vSemaphoreDelete(driver->mux)"),
+            body.index("heap_caps_free(driver)")
+        )
 
     def test_external_leases_are_counted_on_acquire(self):
         source = (ROOT / "src/dmx/io.c").read_text(encoding="utf-8")

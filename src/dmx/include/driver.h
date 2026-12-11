@@ -358,26 +358,24 @@ size_t dmx_send(dmx_port_t dmx_num);
 bool dmx_wait_sent(dmx_port_t dmx_num, TickType_t wait_ticks);
 
 /**
- * @brief Receives the next available DMX or RDM frame from the RX pool in
- * global order (oldest first). This is a blocking function that uses the same
- * notification mechanism as dmx_receive_num().
+ * @brief Receives the oldest available DMX or RDM frame from the RX pool.
  *
- * @note This function uses FreeRTOS direct-to-task notifications to block and
- * unblock. Using task notifications on the same task that calls this function
- * can lead to undesired behavior and program instability.
+ * @note This function uses a dedicated counting semaphore, not task
+ * notifications. It can therefore be polled with wait_ticks set to zero
+ * without missing frames that are already queued.
  *
- * @note The caller owns the returned lease and must call
- * dmx_pool_release_lease() exactly once when done. Do not copy a lease for
- * independent ownership. A copied lease becomes stale when the original is
- * released; use dmx_rx_lease_copy() to validate and copy data. The legacy
- * lease.data pointer is borrowed and must not be accessed after release.
+ * @note The returned frame remains valid until its lease is released.
+ * Always inspect lease.metadata.error before processing the frame.
+ * The frame data includes the start code at index zero.
+ *
+ * @note The caller must release every successfully acquired lease exactly
+ * once using dmx_pool_release_lease().
  *
  * @param dmx_num The DMX port number.
- * @param[out] lease A pointer to a dmx_rx_lease_t structure to receive the
- * frame ownership. The lease contains a pointer to the buffer data and metadata.
- * @param wait_ticks The number of ticks to wait before this function times out.
- * @retval true if a frame was successfully leased.
- * @retval false if no frame was available or the function timed out.
+ * @param[out] lease Receives ownership of the frame buffer.
+ * @param wait_ticks Maximum time to wait. Zero means non-blocking.
+ * @retval true if a frame was acquired.
+ * @retval false if no frame was available or the timeout expired.
  */
 bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
                            TickType_t wait_ticks);

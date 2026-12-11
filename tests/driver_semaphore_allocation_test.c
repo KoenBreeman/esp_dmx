@@ -5,7 +5,7 @@
 
 #include "dmx/include/driver.h"
 #include "dmx/include/service.h"
-#include "freertos/semphr.h"
+#include <freertos/semphr.h>
 
 static int recursive_fails;
 static int counting_fails;

@@ -103,7 +103,6 @@ typedef struct dmx_parameter_t {
 typedef struct dmx_device_t {
   dmx_device_num_t num;  // The device number.
   struct dmx_device_t *next;  // A pointer to the next device.
-
   size_t parameter_count;  // Number of registered parameters.
   size_t parameter_capacity;  // Allocated capacity of the parameter pointer array.
   dmx_parameter_t **parameters;  // Dynamically allocated array of parameter pointers.
@@ -141,6 +140,7 @@ typedef struct dmx_driver_t {
     int size;  // The expected size of the incoming/outgoing packet.
     int status;  // The status of the DMX port.
     int progress;  // The progress of the current packet.
+    dmx_err_t err;  // Error associated with the most recently received frame.
     rdm_pid_t last_controller_pid;  // The PID of the last controller-generated packet.
     int64_t controller_eop_timestamp;  // The timestamp (in microseconds since boot) of the end-of-packet of the last controller-generated packet.
     rdm_pid_t last_responder_pid;  // The PID of the last responder-generated packet.

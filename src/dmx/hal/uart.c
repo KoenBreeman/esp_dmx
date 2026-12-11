@@ -137,6 +137,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           }
 
           // Set progress to complete and notify task
+          driver->dmx.err = DMX_OK;
           driver->dmx.progress = DMX_PROGRESS_COMPLETE;
           if (driver->task_waiting) {
             xTaskNotifyFromISR(driver->task_waiting, DMX_OK,
@@ -491,6 +492,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
       }
 
       // Set driver flags and notify task
+      driver->dmx.err = err;
       driver->dmx.progress = DMX_PROGRESS_COMPLETE;
       driver->dmx.status = DMX_STATUS_IDLE;
       driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;

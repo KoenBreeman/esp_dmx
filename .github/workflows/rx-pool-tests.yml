@@ -29,3 +29,5 @@ jobs:
 
       - name: Run RX pool tests
         run: sh tests/run_rx_pool_tests.sh
+      - name: Run driver lifetime regression tests
+        run: python3 tests/driver_lifetime_source_test.py
