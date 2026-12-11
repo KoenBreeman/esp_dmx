@@ -3,6 +3,7 @@
 #undef NDEBUG
 #endif
 #include <assert.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -47,6 +48,23 @@ BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t mux);
 
 static dmx_driver_t driver;
 dmx_driver_t *dmx_driver[DMX_NUM_MAX] = {&driver};
+bool dmx_driver_guard_acquire(dmx_port_t port,
+                              dmx_driver_guard_t *guard) {
+  if (port >= DMX_NUM_MAX || guard == NULL ||
+      dmx_driver[port] == NULL) {
+    return false;
+  }
+
+  guard->driver = dmx_driver[port];
+  guard->port = port;
+  return true;
+}
+
+void dmx_driver_guard_release(dmx_driver_guard_t *guard) {
+  if (guard != NULL) {
+    guard->driver = NULL;
+  }
+}
 const char *TAG = "rdm-test";
 
 static rdm_header_t request;
