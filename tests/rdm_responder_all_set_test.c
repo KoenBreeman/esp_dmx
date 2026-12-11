@@ -253,10 +253,13 @@ int main(void) {
   add_parameter(1, first, sizeof(first), DMX_PARAMETER_TYPE_STATIC);
   add_parameter(3, third, sizeof(third), DMX_PARAMETER_TYPE_STATIC);
   devices[2] = true; /* Does not implement this PID and has no storage. */
+  assert(dmx_parameter_add(TEST_PORT, 2, TEST_PID,
+                         DMX_PARAMETER_TYPE_NULL, NULL, 0));
   assert(all_set() == 24);
   assert(first[0] == request_data[0] && third[0] == request_data[0]);
-  assert(root_static[0] == 8 && root_static[1] == 9);
-  assert(mutation_count == 2);
+  assert(root_static[0] == request_data[0]);
+  assert(root_static[1] == request_data[1]);
+  assert(mutation_count == 3);
 
   /* Even an externally aliased STATIC subdevice is rejected before root changes. */
   reset();
@@ -290,9 +293,9 @@ int main(void) {
                 DMX_PARAMETER_TYPE_STATIC);
   add_parameter(1, earlier, sizeof(earlier), DMX_PARAMETER_TYPE_DYNAMIC);
   add_parameter(3, later, sizeof(later), DMX_PARAMETER_TYPE_DYNAMIC);
-  fail_on_set_call = 2;
+  fail_on_set_call = 3;
   assert(all_set() == 26 && written_nack == RDM_NR_HARDWARE_FAULT);
   assert(earlier[0] == request_data[0] && later[0] == 0);
-  assert(root_late[0] == 6 && mutation_count == 1);
+  assert(root_late[0] == request_data[0] && mutation_count == 2);
   return 0;
 }
