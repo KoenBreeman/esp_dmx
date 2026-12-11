@@ -302,6 +302,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
                 }
               }
             }
+          }
         }
         taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
 

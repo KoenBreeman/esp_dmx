@@ -23,8 +23,13 @@ static void test_log(const char *tag, const char *format, ...) {
 #include "rdm/include/driver.h"
 #include "rdm/include/uid.h"
 
+#ifndef taskENTER_CRITICAL
 #define taskENTER_CRITICAL(lock) ((void)(lock))
+#endif
+
+#ifndef taskEXIT_CRITICAL
 #define taskEXIT_CRITICAL(lock) ((void)(lock))
+#endif
 
 /* responder.c only uses this macro with its three required arguments. */
 #undef DMX_CHECK

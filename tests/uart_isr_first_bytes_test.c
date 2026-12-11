@@ -194,7 +194,6 @@ static void test_buffer_reuse_across_frames(void) {
     
     /* BREAK detected - reserve buffer */
     simulate_break_detection(&ctx);
-    uint8_t frame_index = ctx.active_index;
     
     /* Send frame data (startcode + slots) */
     for (size_t slot = 0; slot < frame_sizes[frame_num]; slot++) {
