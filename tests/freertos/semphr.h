@@ -48,6 +48,19 @@ static inline void vSemaphoreDelete(SemaphoreHandle_t xSemaphore) {
   (void)xSemaphore;
 }
 
+static inline int xSemaphoreTakeRecursive(
+    SemaphoreHandle_t semaphore, int ticks) {
+  (void)semaphore;
+  (void)ticks;
+  return 0;
+}
+
+static inline int xSemaphoreGiveRecursive(
+    SemaphoreHandle_t semaphore) {
+  (void)semaphore;
+  return 0;
+}
+
 #ifdef __cplusplus
 }
 #endif

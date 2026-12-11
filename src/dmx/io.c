@@ -12,6 +12,7 @@
 #include "rdm/responder/include/utils.h"
 #include "esp_idf_version.h"
 #include <stdlib.h>
+#include <limits.h>
 
 size_t dmx_read_offset(dmx_port_t dmx_num, size_t offset, void *destination,
                        size_t size) {
@@ -179,11 +180,12 @@ size_t dmx_receive_num(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
   old_size = driver->dmx.size;
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-  if (size != old_size) {
+  if (size != (size_t)old_size) {
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     driver->dmx.size = size;
     if (driver->dmx.progress != DMX_PROGRESS_STALE &&
-        driver->dmx.head >= size) {
+      driver->dmx.head >= 0 &&
+      (size_t)driver->dmx.head >= size) {
       driver->dmx.progress = DMX_PROGRESS_COMPLETE;
     }
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));

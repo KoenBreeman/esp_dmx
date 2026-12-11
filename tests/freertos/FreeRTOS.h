@@ -28,6 +28,11 @@ typedef void* TaskHandle_t;
 /** Mock tick type */
 typedef uint32_t TickType_t;
 
+typedef struct {
+  TickType_t dummy;
+} TimeOut_t;
+
+
 /** Mock notification value type */
 typedef uint32_t UBaseType_t;
 
@@ -93,6 +98,38 @@ static inline BaseType_t xTaskNotify(TaskHandle_t xTaskToNotify,
 
 /** Mock task handle from ISR (NULL for host tests) */
 #define xTaskGetCurrentTaskHandle() NULL
+
+
+static inline void vTaskSetTimeOutState(TimeOut_t *state) {
+  state->dummy = 0;
+}
+
+static inline BaseType_t xTaskCheckForTimeOut(
+    TimeOut_t *state, TickType_t *ticks) {
+  (void)state;
+  (void)ticks;
+  return pdFALSE;
+}
+
+static inline BaseType_t xTaskNotifyStateClear(TaskHandle_t task) {
+  (void)task;
+  return pdFALSE;
+}
+
+static inline BaseType_t xTaskNotifyWait(
+    uint32_t clear_on_entry, uint32_t clear_on_exit,
+    uint32_t *value, TickType_t ticks) {
+  (void)clear_on_entry;
+  (void)clear_on_exit;
+  (void)value;
+  (void)ticks;
+  return pdFALSE;
+}
+
+#ifndef __unreachable
+#define __unreachable() __builtin_unreachable()
+#endif
+
 
 #ifdef __cplusplus
 }
