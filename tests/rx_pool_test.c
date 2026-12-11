@@ -574,6 +574,37 @@ static void test_all_buffers_unavailable_drops_rdm(void) {
   assert(dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_RDM) == 0);
 }
 
+static void test_isr_invalid_inputs(void) {
+  dmx_rx_pool_t pool;
+  assert(dmx_rx_pool_init(&pool, 95));
+
+  dmx_rx_frame_metadata_t info = metadata_for_kind(DMX_RX_FRAME_KIND_DMX);
+  uint32_t drops_before = pool.dropped_total;
+
+  assert(dmx_rx_pool_reserve_isr(NULL, DMX_RX_FRAME_KIND_DMX) ==
+         DMX_RX_POOL_INVALID_INDEX);
+  assert(dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_NONE) ==
+         DMX_RX_POOL_INVALID_INDEX);
+  assert(dmx_rx_pool_reserve_isr(&pool, (dmx_rx_frame_kind_t)99) ==
+         DMX_RX_POOL_INVALID_INDEX);
+
+  assert(!dmx_rx_pool_publish_isr(NULL, 1, &info));
+  assert(!dmx_rx_pool_publish_isr(&pool, DMX_RX_POOL_INVALID_INDEX, &info));
+  assert(!dmx_rx_pool_publish_isr(&pool, DMX_RX_POOL_BUFFER_COUNT, &info));
+
+  assert(!dmx_rx_pool_abort_active_isr(NULL, 1));
+  assert(!dmx_rx_pool_abort_active_isr(&pool, DMX_RX_POOL_INVALID_INDEX));
+  assert(!dmx_rx_pool_abort_active_isr(&pool, DMX_RX_POOL_BUFFER_COUNT));
+
+  /* Publishing or aborting a non-active buffer must fail. */
+  assert(!dmx_rx_pool_publish_isr(&pool, 1, &info));
+  assert(!dmx_rx_pool_abort_active_isr(&pool, 1));
+
+  assert(pool.dropped_total == drops_before);
+  assert(pool.dropped_dmx == 0);
+  assert(pool.dropped_rdm == 0);
+}
+
 static void test_isr_reserve_publish_and_acquire(void) {
   dmx_rx_pool_t pool;
   assert(dmx_rx_pool_init(&pool, 90));
@@ -823,6 +854,7 @@ int main(void) {
 
   test_sequence_counter_exhaustion();
 
+  test_isr_invalid_inputs();
   test_isr_reserve_publish_and_acquire();
   test_isr_rdm_reservation_and_fallback();
   test_isr_abort_and_invalid_publish();
