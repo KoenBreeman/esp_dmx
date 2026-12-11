@@ -113,6 +113,31 @@ set_property(TARGET dmx_io_offset_test APPEND_STRING
     PROPERTY LINK_FLAGS " -Wl,--gc-sections"
 )
 
+
+# Runtime semaphore-allocation fault injection against the production driver.
+add_executable(driver_semaphore_allocation_test
+    driver_semaphore_allocation_test.c
+    ../src/dmx/driver.c
+    ../src/dmx/rx_pool.c
+)
+
+target_include_directories(driver_semaphore_allocation_test BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/driver_semaphore_test_mocks
+)
+
+target_compile_definitions(driver_semaphore_allocation_test PRIVATE
+    DMX_RX_POOL_HOST_TEST=1
+)
+
+target_compile_options(driver_semaphore_allocation_test PRIVATE
+    -ffunction-sections
+    -fdata-sections
+    -include ${CMAKE_CURRENT_SOURCE_DIR}/driver_semaphore_test_mocks/heap_caps.h
+)
+
+set_property(TARGET driver_semaphore_allocation_test APPEND_STRING
+    PROPERTY LINK_FLAGS " -Wl,--gc-sections"
+)
 # Register all tests
 enable_testing()
 
@@ -163,3 +188,5 @@ add_test(NAME rdm_responder_lease_source_test
 add_test(NAME driver_semaphore_allocation_source_test
     COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/driver_semaphore_allocation_source_test.py)
+add_test(NAME driver_semaphore_allocation_test
+    COMMAND driver_semaphore_allocation_test)
