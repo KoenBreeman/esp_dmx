@@ -293,9 +293,17 @@ int main(void) {
                 DMX_PARAMETER_TYPE_STATIC);
   add_parameter(1, earlier, sizeof(earlier), DMX_PARAMETER_TYPE_DYNAMIC);
   add_parameter(3, later, sizeof(later), DMX_PARAMETER_TYPE_DYNAMIC);
-  fail_on_set_call = 3;
+    fail_on_set_call = 3;
   assert(all_set() == 26 && written_nack == RDM_NR_HARDWARE_FAULT);
-  assert(earlier[0] == request_data[0] && later[0] == 0);
+
+  uint8_t *earlier_data =
+      dmx_parameter_get_data(TEST_PORT, 1, TEST_PID);
+  uint8_t *later_data =
+      dmx_parameter_get_data(TEST_PORT, 3, TEST_PID);
+
+  assert(earlier_data != NULL && later_data != NULL);
+  assert(earlier_data[0] == request_data[0]);
+  assert(later_data[0] == 0);
   assert(root_late[0] == request_data[0] && mutation_count == 2);
   return 0;
 }
