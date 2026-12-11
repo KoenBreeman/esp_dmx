@@ -72,8 +72,9 @@ size_t dmx_parameter_size(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                           rdm_pid_t pid);
 
 /**
- * @brief Get a pointer to the desired parameter. The returned pointer, if it
- * is valid, is not thread-safe.
+ * @brief Get a borrowed pointer to the desired parameter data.
+ * @note The pointer must not be retained across concurrent parameter or driver
+ * deletion. Use dmx_parameter_copy() for caller-owned, synchronized data.
  *
  * @param dmx_num The DMX port number.
  * @param sub_device The sub-device number.

@@ -43,6 +43,8 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
 
 /**
  * @brief Uninstalls the DMX driver.
+ * @note Returns false immediately while an API guard or external RX lease is
+ * active, or while the driver mutex cannot be acquired.
  *
  * @param dmx_num The DMX port number
  * @return true on success.
@@ -109,6 +111,7 @@ bool dmx_driver_is_installed(dmx_port_t dmx_num);
  * @return false if the driver is disabled.
  */
 bool dmx_driver_is_enabled(dmx_port_t dmx_num);
+
 
 /**
  * @brief Sets DMX pin number.
@@ -363,8 +366,11 @@ bool dmx_wait_sent(dmx_port_t dmx_num, TickType_t wait_ticks);
  * unblock. Using task notifications on the same task that calls this function
  * can lead to undesired behavior and program instability.
  *
- * @note The caller owns the returned lease and must call dmx_pool_release_lease()
- * when done reading the frame data.
+ * @note The caller owns the returned lease and must call
+ * dmx_pool_release_lease() exactly once when done. Do not copy a lease for
+ * independent ownership. A copied lease becomes stale when the original is
+ * released; use dmx_rx_lease_copy() to validate and copy data. The legacy
+ * lease.data pointer is borrowed and must not be accessed after release.
  *
  * @param dmx_num The DMX port number.
  * @param[out] lease A pointer to a dmx_rx_lease_t structure to receive the
@@ -387,6 +393,14 @@ bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
  * @retval false if the lease was invalid or already released.
  */
 bool dmx_pool_release_lease(dmx_port_t dmx_num, dmx_rx_lease_t *lease);
+
+/**
+ * @brief Copies bytes from a currently valid RX lease into caller storage.
+ * Returns zero for stale, released, copied-alias, or invalid leases.
+ */
+size_t dmx_rx_lease_copy(dmx_port_t dmx_num,
+                         const dmx_rx_lease_t *lease, size_t offset,
+                         void *destination, size_t size);
 
 #ifdef __cplusplus
 }

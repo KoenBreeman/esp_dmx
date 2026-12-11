@@ -533,27 +533,28 @@ bool dmx_rx_pool_acquire_next(dmx_rx_pool_t *pool,
   return false;
 }
 
-bool dmx_rx_pool_release(
-    dmx_rx_pool_t *pool, dmx_rx_lease_t *lease) {
-  if (!pool_is_initialized(pool) ||
-      lease == NULL ||
-      !lease->valid ||
-      lease->owner != pool ||
-      lease->epoch != pool->epoch ||
+bool dmx_rx_pool_lease_is_valid(const dmx_rx_pool_t *pool,
+                                const dmx_rx_lease_t *lease) {
+  if (!pool_is_initialized(pool) || lease == NULL || !lease->valid ||
+      lease->owner != pool || lease->epoch != pool->epoch ||
       lease->incarnation != pool->incarnation ||
       lease->index >= DMX_RX_POOL_BUFFER_COUNT ||
       !kind_is_valid(lease->kind)) {
     return false;
   }
 
-  dmx_rx_buffer_t *buffer = &pool->buffers[lease->index];
+  const dmx_rx_buffer_t *buffer = &pool->buffers[lease->index];
+  return buffer->state == DMX_RX_BUFFER_LEASED &&
+      buffer->kind == lease->kind &&
+      buffer->generation == lease->generation &&
+      lease->data == buffer->data;
+}
 
-  if (buffer->state != DMX_RX_BUFFER_LEASED ||
-      buffer->kind != lease->kind ||
-      buffer->generation != lease->generation ||
-      lease->data != buffer->data) {
-    return false;
-  }
+bool dmx_rx_pool_release(
+    dmx_rx_pool_t *pool, dmx_rx_lease_t *lease) {
+  if (!dmx_rx_pool_lease_is_valid(pool, lease)) return false;
+
+  dmx_rx_buffer_t *buffer = &pool->buffers[lease->index];
 
   free_buffer(buffer);
 

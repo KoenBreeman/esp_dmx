@@ -10,6 +10,7 @@
 size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
                         const char *format, void *pd, size_t size,
                         rdm_ack_t *ack) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   assert(dmx_num < DMX_NUM_MAX);
   assert(request != NULL);
   assert(request->dest_uid != NULL);
@@ -179,6 +180,7 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
 }
 
 uint32_t rdm_get_transaction_num(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   assert(dmx_num < DMX_NUM_MAX);
   assert(dmx_driver_is_installed(dmx_num));
 

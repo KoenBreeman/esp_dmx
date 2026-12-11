@@ -3,6 +3,7 @@
 #include "dmx/include/types.h"
 #include "dmx/rx_pool.h"
 #include "rdm/include/types.h"
+#include "rdm/include/uid.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -11,15 +12,21 @@ extern "C" {
 /**
  * @brief Returns the 48-bit unique ID of the desired DMX port. The specified
  * DMX driver must be installed before calling this function.
+ * @note This is a borrowed pointer; do not retain it across concurrent driver
+ * deletion. Use rdm_uid_copy() for caller-owned storage.
  *
  * @param dmx_num The DMX port number.
  * @return A pointer to the DMX driver's RDM UID or NULL on failure.
  */
 const rdm_uid_t *rdm_uid_get(dmx_port_t dmx_num);
 
+/** Copies the current driver UID into caller-owned storage. */
+bool rdm_uid_copy(dmx_port_t dmx_num, rdm_uid_t *uid);
+
 /**
  * @brief Reads an RDM packet from the DMX driver buffer. Header information is
  * read into a header pointer so that it may be read by the caller.
+ * This task-context API pins the driver for the duration of the read.
  *
  * @param dmx_num The DMX port number.
  * @param[in] lease Optional RDM lease from pool. If provided, reads from lease data.

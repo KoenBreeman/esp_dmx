@@ -7,6 +7,7 @@
 #include "rdm/responder/include/utils.h"
 
 uint16_t dmx_get_start_address(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
@@ -20,6 +21,7 @@ uint16_t dmx_get_start_address(dmx_port_t dmx_num) {
 }
 
 bool dmx_set_start_address(dmx_port_t dmx_num, uint16_t dmx_start_address) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
   DMX_CHECK(dmx_start_address > 0 && dmx_start_address < DMX_PACKET_SIZE_MAX,
@@ -37,6 +39,7 @@ bool dmx_set_start_address(dmx_port_t dmx_num, uint16_t dmx_start_address) {
 }
 
 uint8_t dmx_get_current_personality(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
@@ -50,6 +53,7 @@ uint8_t dmx_get_current_personality(dmx_port_t dmx_num) {
 }
 
 bool dmx_set_current_personality(dmx_port_t dmx_num, uint8_t personality_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
   DMX_CHECK((personality_num > 0 &&
@@ -66,6 +70,7 @@ bool dmx_set_current_personality(dmx_port_t dmx_num, uint8_t personality_num) {
 }
 
 uint8_t dmx_get_personality_count(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
@@ -79,6 +84,7 @@ uint8_t dmx_get_personality_count(dmx_port_t dmx_num) {
 }
 
 size_t dmx_get_footprint(dmx_port_t dmx_num, uint8_t personality_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
   DMX_CHECK((personality_num > 0 &&

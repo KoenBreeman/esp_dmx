@@ -10,6 +10,7 @@ size_t rdm_send_get_device_info(dmx_port_t dmx_num, const rdm_uid_t *dest_uid,
                                 rdm_sub_device_t sub_device,
                                 rdm_device_info_t *device_info,
                                 rdm_ack_t *ack) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dest_uid != NULL, 0, "dest_uid is null");
   DMX_CHECK(!rdm_uid_is_broadcast(dest_uid), 0, "dest_uid error");
@@ -34,6 +35,7 @@ size_t rdm_send_get_software_version_label(dmx_port_t dmx_num,
                                            rdm_sub_device_t sub_device,
                                            char *software_version_label,
                                            size_t size, rdm_ack_t *ack) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dest_uid != NULL, 0, "dest_uid is null");
   DMX_CHECK(sub_device < RDM_SUB_DEVICE_MAX || sub_device == RDM_SUB_DEVICE_ALL,

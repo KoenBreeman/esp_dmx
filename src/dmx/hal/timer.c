@@ -76,14 +76,10 @@ bool dmx_timer_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
   err = gptimer_register_event_callbacks(timer->gptimer_handle, &gptimer_cb,
                                          isr_context);
   if (err != ESP_OK) {
-    gptimer_del_timer(timer->gptimer_handle);
-    timer->gptimer_handle = NULL;
     return false;
   }
   err = gptimer_enable(timer->gptimer_handle);
   if (err != ESP_OK) {
-    gptimer_del_timer(timer->gptimer_handle);
-    timer->gptimer_handle = NULL;
     return false;
   }
 #else
@@ -112,19 +108,43 @@ bool dmx_timer_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
   return true;
 }
 
-void dmx_timer_deinit(dmx_port_t dmx_num) {
+bool dmx_timer_deinit(dmx_port_t dmx_num) {
   struct dmx_timer_t *timer = &dmx_timer_context[dmx_num];
+
+  // The UART ISR calls timer operations. Quiesce it before timer teardown.
+  // Keep the UART peripheral clocked: the timer ISR may still use UART.
+  if (!dmx_uart_isr_quiesce(dmx_num)) {
+    return false;
+  }
+
 #if ESP_IDF_VERSION_MAJOR >= 5
-  if (timer->gptimer_handle) {
-    gptimer_disable(timer->gptimer_handle);
-    gptimer_del_timer(timer->gptimer_handle);
+  if (timer->gptimer_handle != NULL) {
+    esp_err_t err = gptimer_disable(timer->gptimer_handle);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+      return false;
+    }
+
+    err = gptimer_del_timer(timer->gptimer_handle);
+    if (err != ESP_OK) {
+      return false;
+    }
+
     timer->gptimer_handle = NULL;
   }
 #else
-  timer_isr_callback_remove(timer->group, timer->idx);
-  timer_deinit(timer->group, timer->idx);
+  esp_err_t err = timer_isr_callback_remove(timer->group, timer->idx);
+  if (err != ESP_OK) {
+    return false;
+  }
+
+  err = timer_deinit(timer->group, timer->idx);
+  if (err != ESP_OK) {
+    return false;
+  }
 #endif
+
   timer->is_running = false;
+  return true;
 }
 
 void DMX_ISR_ATTR dmx_timer_stop(dmx_port_t dmx_num) {

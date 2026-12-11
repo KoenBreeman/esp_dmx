@@ -185,9 +185,11 @@ static void test_generation_double_release_and_stale_handle(void) {
 
   dmx_rx_lease_t stale_copy = lease;
   uint64_t old_generation = lease.generation;
+  assert(dmx_rx_pool_lease_is_valid(&pool, &stale_copy));
 
   assert(dmx_rx_pool_release(&pool, &lease));
   assert(!dmx_rx_pool_release(&pool, &lease));
+  assert(!dmx_rx_pool_lease_is_valid(&pool, &stale_copy));
 
   index = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_DMX);
   assert(index == 1);

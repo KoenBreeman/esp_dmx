@@ -183,6 +183,31 @@ typedef struct dmx_driver_t {
 
 extern dmx_driver_t *dmx_driver[DMX_NUM_MAX];
 
+/* Guards pin the allocation while an API operation runs; external leases pin
+ * it across API calls. Registry critical sections are always released before
+ * an API waits for the driver mutex. Deletion rechecks the registry after
+ * acquiring that mutex and never waits while holding the registry lock. */
+typedef struct { dmx_driver_t *driver; dmx_port_t port; } dmx_driver_guard_t;
+bool dmx_driver_guard_acquire(dmx_port_t port, dmx_driver_guard_t *guard);
+void dmx_driver_guard_release(dmx_driver_guard_t *guard);
+bool dmx_driver_lease_acquired(dmx_port_t port);
+void dmx_driver_lease_released(dmx_port_t port);
+bool dmx_sniffer_disable_for_delete(dmx_port_t port, dmx_driver_t *driver);
+
+/* GCC's cleanup attribute is supported by the ESP-IDF toolchains. Keeping the
+ * guard in the function scope makes every early return release its pin. */
+static inline void dmx_driver_guard_cleanup(dmx_driver_guard_t *guard) {
+  dmx_driver_guard_release(guard);
+}
+#define DMX_DRIVER_GUARD_OR_RETURN(port, failure)                         \
+  dmx_driver_guard_t _dmx_driver_guard                               \
+      __attribute__((cleanup(dmx_driver_guard_cleanup))) = {0};       \
+  if (!dmx_driver_guard_acquire((port), &_dmx_driver_guard)) return (failure)
+#define DMX_DRIVER_GUARD_OR_RETURN_VOID(port)                              \
+  dmx_driver_guard_t _dmx_driver_guard                                \
+      __attribute__((cleanup(dmx_driver_guard_cleanup))) = {0};        \
+  if (!dmx_driver_guard_acquire((port), &_dmx_driver_guard)) return
+
 /**
  * @brief Adds an empty sub-device to the DMX driver.
  *
@@ -210,6 +235,7 @@ bool dmx_device_remove(dmx_port_t dmx_num, dmx_device_num_t device_num);
  * @param device_num The sub-device number.
  * @return A pointer to the device, or NULL on failure.
  * The returned pointer remains valid until the device or driver is deleted.
+ * The caller must prevent concurrent removal/deletion while using it.
  * Growing the parameter array does not invalidate this pointer.
  */
 dmx_device_t *dmx_device_get(dmx_port_t dmx_num, dmx_device_num_t device_num);
@@ -238,6 +264,8 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
  * @param pid The parameter ID.
  * @return A pointer to the parameter, or NULL on failure.
  * The returned pointer remains valid until the device or driver is deleted.
+ * The caller must prevent concurrent removal/deletion while using it. Prefer
+ * dmx_parameter_copy() for data that must outlive the call.
  * Growing the parameter pointer array does not invalidate this pointer.
  */
 dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t dmx_num,

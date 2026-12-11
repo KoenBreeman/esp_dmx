@@ -59,11 +59,18 @@ enum {
 bool dmx_timer_init(dmx_port_t dmx_num, void *isr_context, int isr_flags);
 
 /**
- * @brief De-initializes the DMX timer.
+ * @brief Quiesces the UART ISR and de-initializes the DMX timer.
  *
- * @param timer A handle to the DMX timer.
+ * The UART ISR calls timer operations. This function first masks UART sources
+ * and removes the UART ISR using dmx_uart_isr_quiesce(), whose successful
+ * return guarantees no UART callback remains in flight. The UART peripheral
+ * stays clocked until dmx_uart_deinit() is called after this function.
+ * A failed teardown retains resources and can be retried.
+ *
+ * @param dmx_num The DMX port number.
+ * @return true on success; false if quiescence or timer teardown fails.
  */
-void dmx_timer_deinit(dmx_port_t dmx_num);
+bool dmx_timer_deinit(dmx_port_t dmx_num);
 
 /**
  * @brief Pauses the DMX timer.
