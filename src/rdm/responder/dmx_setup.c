@@ -71,7 +71,11 @@ static size_t rdm_rhd_get_dmx_personality_description(
   pd.personality_num = personality_num;
   pd.footprint = dmx_get_footprint(dmx_num, personality_num);
   const char *desc = dmx_get_personality_description(dmx_num, personality_num);
-  memcpy(pd.description, desc, strnlen(desc, RDM_ASCII_SIZE_MAX));
+  size_t desc_len = 0;
+  while (desc_len < RDM_ASCII_SIZE_MAX && desc[desc_len] != '\0') {
+    ++desc_len;
+  }
+  memcpy(pd.description, desc, desc_len);
 
   const size_t pdl = sizeof(pd);
   return rdm_write_ack(dmx_num, header, definition->get.response.format, &pd,
@@ -204,7 +208,7 @@ bool rdm_register_dmx_personality_description(
 
   // Validate personalities is valid
   if (!dmx_parameter_exists(dmx_num, RDM_SUB_DEVICE_ROOT, pid)) {
-    for (int i = 0; i < count; ++i) {
+    for (uint32_t i = 0; i < count; ++i) {
       DMX_CHECK(personalities[i].personality_num == i + 1, false,
                 "personality_num error");
       DMX_CHECK((personalities[i].footprint > 0 &&

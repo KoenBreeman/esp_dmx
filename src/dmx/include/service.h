@@ -21,8 +21,8 @@ extern "C" {
 #endif
 
 /** @brief Used for argument checking at the beginning of each function.*/
-#define DMX_CHECK(a, err_code, format, ...) \
-  ESP_RETURN_ON_FALSE(a, err_code, TAG, format, ##__VA_ARGS__)
+#define DMX_CHECK(a, err_code, ...) \
+  ESP_RETURN_ON_FALSE(a, err_code, TAG, __VA_ARGS__)
 
 /** @brief Logs a warning message on the terminal if the condition is not met.*/
 #define DMX_ERR(format, ...)              \
