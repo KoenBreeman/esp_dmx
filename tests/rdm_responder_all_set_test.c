@@ -20,6 +20,22 @@ static dmx_driver_t test_driver;
 dmx_driver_t *dmx_driver[DMX_NUM_MAX] = {&test_driver};
 const char *TAG = "rdm-all-set-test";
 
+bool dmx_driver_guard_acquire(dmx_port_t port,
+                              dmx_driver_guard_t *guard) {
+  if (port >= DMX_NUM_MAX || dmx_driver[port] == NULL) {
+    return false;
+  }
+  guard->driver = dmx_driver[port];
+  guard->port = port;
+  return true;
+}
+
+void dmx_driver_guard_release(dmx_driver_guard_t *guard) {
+  if (guard != NULL) {
+    guard->driver = NULL;
+  }
+}
+
 static dmx_parameter_t parameters[DEVICE_COUNT][2];
 static bool devices[DEVICE_COUNT];
 static size_t parameter_counts[DEVICE_COUNT];
