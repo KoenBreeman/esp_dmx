@@ -1,4 +1,5 @@
 #include <string.h>
+#include <stdint.h>
 
 #include "dmx/hal/include/gpio.h"
 #include "dmx/hal/include/nvs.h"
@@ -541,7 +542,7 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
 
   // Block if an alarm was set
   if (timer_elapsed < timer_alarm) {
-    if (!xTaskNotifyWait(0, ULONG_MAX, NULL, dmx_ms_to_ticks(20))) {
+    if (!xTaskNotifyWait(0, UINT32_MAX, NULL, dmx_ms_to_ticks(20))) {
       #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
             abort();
       #else
@@ -671,7 +672,7 @@ bool dmx_wait_sent(dmx_port_t dmx_num, TickType_t wait_ticks) {
 
     // Wait for a notification that the driver is done sending
     if (task_waiting) {
-      result = xTaskNotifyWait(0, ULONG_MAX, NULL, wait_ticks);
+      result = xTaskNotifyWait(0, UINT32_MAX, NULL, wait_ticks);
       driver->task_waiting = NULL;
     }
   } else {

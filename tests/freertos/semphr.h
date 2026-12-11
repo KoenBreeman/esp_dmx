@@ -48,6 +48,7 @@ static inline void vSemaphoreDelete(SemaphoreHandle_t xSemaphore) {
   (void)xSemaphore;
 }
 
+#ifndef TEST_FREERTOS_SEMPHR_EXTERNAL_RECURSIVE_MOCKS
 static inline int xSemaphoreTakeRecursive(
     SemaphoreHandle_t semaphore, int ticks) {
   (void)semaphore;
@@ -56,6 +57,7 @@ static inline int xSemaphoreTakeRecursive(
 }
 
 static inline int xSemaphoreGiveRecursive(
+#endif
     SemaphoreHandle_t semaphore) {
   (void)semaphore;
   return 0;

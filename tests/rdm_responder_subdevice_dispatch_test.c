@@ -19,6 +19,7 @@ static void test_log(const char *tag, const char *format, ...) {
   test_log(tag, format, __VA_ARGS__)
 #endif
 
+#define TEST_FREERTOS_SEMPHR_EXTERNAL_RECURSIVE_MOCKS 1
 #include "dmx/include/service.h"
 #include "dmx/include/driver.h"
 #include "rdm/include/driver.h"
