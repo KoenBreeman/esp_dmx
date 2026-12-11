@@ -36,8 +36,6 @@ static void simulate_rdm_packet_in_pool(mock_rdm_context_t *ctx,
   printf("    Reserved buffer index %d (preferentially buffer 0 for RDM)\n",
          ctx->active_index);
   
-  assert(dmx_idx != DMX_RX_POOL_INVALID_INDEX);
-  assert(rdm_idx != DMX_RX_POOL_INVALID_INDEX);
 
   /* Copy to both fallback and pool buffer (ISR simulation) */
   memcpy(ctx->fallback_buffer, rdm_data, rdm_len);

@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.5)
 project(esp_dmx_host_tests C)
 
 find_package(Threads REQUIRED)
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 # Compiler and flags
 set(CMAKE_C_STANDARD 11)
@@ -74,9 +75,6 @@ add_executable(rdm_driver_read_functions_test
 add_executable(rdm_driver_read_real_functions_test
     rdm_driver_read_real_functions_test.c)
 
-add_executable(rdm_responder_explicit_lease_test
-    rdm_responder_explicit_lease_test.c)
-
 add_executable(rdm_personality_description_response_test
     rdm_personality_description_response_test.c
     ../src/rdm/responder/dmx_setup.c)
@@ -118,6 +116,11 @@ set_property(TARGET dmx_io_offset_test APPEND_STRING
 # Register all tests
 enable_testing()
 
+add_test(
+    NAME driver_rdm_source_regression_test
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/driver_rdm_source_regression_test.py
+)
 add_test(NAME rx_pool_test
     COMMAND rx_pool_test)
 add_test(NAME driver_lease_concurrency_test
@@ -143,8 +146,6 @@ add_test(NAME rdm_driver_read_functions_test
     COMMAND rdm_driver_read_functions_test)
 add_test(NAME rdm_driver_read_real_functions_test
     COMMAND rdm_driver_read_real_functions_test)
-add_test(NAME rdm_responder_explicit_lease_test
-    COMMAND rdm_responder_explicit_lease_test)
 add_test(NAME rdm_personality_description_response_test
     COMMAND rdm_personality_description_response_test)
 add_test(NAME rdm_subdevice_test
@@ -153,3 +154,12 @@ add_test(NAME rdm_subdevice_integration_test
     COMMAND rdm_subdevice_integration_test)
 add_test(NAME dmx_io_offset_test
     COMMAND dmx_io_offset_test)
+
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME rdm_responder_lease_source_test
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/rdm_responder_lease_source_test.py)
+
+add_test(NAME driver_semaphore_allocation_source_test
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/driver_semaphore_allocation_source_test.py)
