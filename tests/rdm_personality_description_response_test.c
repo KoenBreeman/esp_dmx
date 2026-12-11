@@ -26,6 +26,8 @@ static int ack_count;
 static int nack_count;
 static rdm_nr_t last_nack_reason;
 static bool fail_read_pd;
+static bool return_null_description;
+static const char *override_description;
 
 static void *registered_data;
 static size_t registered_data_size;
@@ -133,9 +135,13 @@ const char *dmx_get_personality_description(dmx_port_t port,
                                             uint8_t personality_num) {
   (void)port;
 
-  if (personality_num == 0 ||
+  if (return_null_description || personality_num == 0 ||
       personality_num > sizeof(descriptions) / sizeof(descriptions[0])) {
     return NULL;
+  }
+
+  if (override_description != NULL) {
+    return override_description;
   }
 
   return descriptions[personality_num - 1];
@@ -272,6 +278,77 @@ int main(void) {
   /* A failed request-PD read must return a format-error NACK. */
   check_nack(1, RDM_SUB_DEVICE_ROOT, true,
              RDM_NR_FORMAT_ERROR);
+
+  /* A NULL description must produce a zero-filled description field. */
+  {
+    rdm_header_t header = {0};
+    header.sub_device = RDM_SUB_DEVICE_ROOT;
+    requested_personality = 1;
+    fail_read_pd = false;
+    return_null_description = true;
+    memset(&response, 0xA5, sizeof(response));
+    response_length = 0;
+    ack_count = 0;
+    nack_count = 0;
+
+    const size_t written = registered_definition->get.handler(
+        0, registered_definition, &header, NULL);
+
+    assert(written == sizeof(response));
+    assert(ack_count == 1);
+    assert(nack_count == 0);
+    assert(response.personality_num == 1);
+    assert(response.footprint == footprints[0]);
+    for (size_t i = 0; i < sizeof(response.description); ++i) {
+      assert(response.description[i] == '\0');
+    }
+    return_null_description = false;
+  }
+
+  /* Exactly 33 bytes: bounded copy without requiring a source terminator. */
+  {
+    char exact_limit[RDM_ASCII_SIZE_MAX];
+    memset(exact_limit, 'X', sizeof(exact_limit));
+    override_description = exact_limit;
+    requested_personality = 1;
+    memset(&response, 0xA5, sizeof(response));
+    ack_count = 0;
+    nack_count = 0;
+
+    rdm_header_t header = {0};
+    header.sub_device = RDM_SUB_DEVICE_ROOT;
+    const size_t written = registered_definition->get.handler(
+        0, registered_definition, &header, NULL);
+
+    assert(written == sizeof(response));
+    assert(ack_count == 1 && nack_count == 0);
+    for (size_t i = 0; i < sizeof(response.description); ++i) {
+      assert(response.description[i] == 'X');
+    }
+  }
+
+  /* Longer descriptions must be truncated to the 33-byte field. */
+  {
+    char long_description[RDM_ASCII_SIZE_MAX + 15];
+    memset(long_description, 'Y', sizeof(long_description));
+    override_description = long_description;
+    requested_personality = 1;
+    memset(&response, 0xA5, sizeof(response));
+    ack_count = 0;
+    nack_count = 0;
+
+    rdm_header_t header = {0};
+    header.sub_device = RDM_SUB_DEVICE_ROOT;
+    const size_t written = registered_definition->get.handler(
+        0, registered_definition, &header, NULL);
+
+    assert(written == sizeof(response));
+    assert(ack_count == 1 && nack_count == 0);
+    for (size_t i = 0; i < sizeof(response.description); ++i) {
+      assert(response.description[i] == 'Y');
+    }
+  }
+  override_description = NULL;
 
   puts("RDM personality description response tests passed.");
 

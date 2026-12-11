@@ -7,7 +7,7 @@ SOURCE = (ROOT / "src/dmx/driver.c").read_text(encoding="utf-8")
 
 
 def allocation_failure_block():
-    start = SOURCE.index("const bool mux_allocated")
+    start = SOURCE.index("// Allocate mutex")
     end = SOURCE.index("// Driver configuration", start)
     return SOURCE[start:end]
 

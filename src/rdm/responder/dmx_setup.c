@@ -72,10 +72,12 @@ static size_t rdm_rhd_get_dmx_personality_description(
   pd.footprint = dmx_get_footprint(dmx_num, personality_num);
   const char *desc = dmx_get_personality_description(dmx_num, personality_num);
   size_t desc_len = 0;
-  while (desc_len < RDM_ASCII_SIZE_MAX && desc[desc_len] != '\0') {
-    ++desc_len;
+  if (desc != NULL) {
+    while (desc_len < RDM_ASCII_SIZE_MAX && desc[desc_len] != '\0') {
+      ++desc_len;
+    }
+    memcpy(pd.description, desc, desc_len);
   }
-  memcpy(pd.description, desc, desc_len);
 
   const size_t pdl = sizeof(pd);
   return rdm_write_ack(dmx_num, header, definition->get.response.format, &pd,
