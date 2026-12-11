@@ -192,11 +192,6 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
       }
     }
 
-    // Always update root device.
-    if (dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, header->pid, pd, size) !=
-        size) {
-      return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
-    }
     // Clone missing parameters and update all existing sub-devices.
     for (int i = RDM_SUB_DEVICE_ROOT + 1; i < RDM_SUB_DEVICE_MAX; ++i) {
       if (!dmx_sub_device_exists(dmx_num, i)) {
