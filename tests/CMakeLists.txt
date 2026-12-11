@@ -81,6 +81,15 @@ add_executable(rdm_personality_description_response_test
     rdm_personality_description_response_test.c
     ../src/rdm/responder/dmx_setup.c)
 
+target_compile_options(rdm_personality_description_response_test PRIVATE
+    -ffunction-sections
+    -fdata-sections
+)
+
+set_property(TARGET rdm_personality_description_response_test APPEND_STRING
+    PROPERTY LINK_FLAGS " -Wl,--gc-sections"
+)
+
 # RDM sub-device tests
 add_executable(rdm_subdevice_test
     rdm_subdevice_test.c)
