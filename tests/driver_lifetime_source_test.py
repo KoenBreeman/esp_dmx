@@ -90,7 +90,9 @@ class DriverLifetimeSourceTests(unittest.TestCase):
         reserve = body.index("dmx_driver_lifetime_delete_reserve(")
         take = body.index("xSemaphoreTakeRecursive(driver->mux, 0)")
         self.assertLess(reserve, take)
-        self.assertIn("registry_installing[dmx_num] ||", body)
+        self.assertIn("installer_call", body)
+        self.assertIn("else if (!registry_installing[dmx_num])", body)
+        self.assertIn("registry_installer[dmx_num] == xTaskGetCurrentTaskHandle()", body)
         self.assertIn("registry_guards[dmx_num]", body)
 
         gate_test = (ROOT / "tests/driver_delete_gate_test.c").read_text(
@@ -156,7 +158,11 @@ class DriverLifetimeSourceTests(unittest.TestCase):
         source = (ROOT / "src/dmx/io.c").read_text(encoding="utf-8")
         body = source.split("bool dmx_receive_pool_next(", 1)[1]
         body = body.split("bool dmx_pool_release_lease(", 1)[0]
-        self.assertGreaterEqual(body.count("dmx_driver_lease_acquired(dmx_num)"), 2)
+        self.assertEqual(body.count("dmx_driver_lease_acquired(dmx_num)"), 1)
+        self.assertLess(
+            body.index("dmx_rx_pool_acquire_next("),
+            body.index("dmx_driver_lease_acquired(dmx_num)")
+        )
         self.assertIn("dmx_rx_pool_acquire_next(&driver->rx_pool, lease)", body)
 
 

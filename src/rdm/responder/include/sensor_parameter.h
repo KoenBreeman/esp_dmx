@@ -150,16 +150,18 @@ bool rdm_sensor_definition_add(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                                const rdm_sensor_definition_t *definition);
 
 /**
- * @brief Gets the definition of an RDM sensor. The RDM_PID_SENSOR_DEFINITION 
- * parameter must be registered before this function may be called.
- * 
+ * @brief Copies the definition of an RDM sensor into the caller's buffer.
+ * The RDM_PID_SENSOR_DEFINITION parameter must be registered first.
+ *
  * @param dmx_num The DMX port number.
  * @param sub_device The sub-device number.
  * @param sensor_num The sensor number.
- * @return A pointer to the RDM sensor definition or NULL on failure. 
+ * @param definition Output buffer receiving the sensor definition.
+ * @return true on success, false on failure.
  */
-const rdm_sensor_definition_t *rdm_sensor_definition_get(
-    dmx_port_t dmx_num, rdm_sub_device_t sub_device, uint8_t sensor_num);
+bool rdm_sensor_definition_get(
+    dmx_port_t dmx_num, rdm_sub_device_t sub_device, uint8_t sensor_num,
+    rdm_sensor_definition_t *definition);
 
 #ifdef __cplusplus
 }

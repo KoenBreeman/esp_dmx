@@ -108,19 +108,19 @@ static size_t rdm_rhd_get_sensor_definition(
                                  RDM_NR_UNSUPPORTED_COMMAND_CLASS);
   }
 
-  const rdm_sensor_definition_t *sensor_def =
-      rdm_sensor_definition_get(dmx_num, header->sub_device, sensor_num);
-
-  if (sensor_def == NULL) {
+  rdm_sensor_definition_t sensor_def;
+  if (!rdm_sensor_definition_get(dmx_num, header->sub_device, sensor_num,
+                                 &sensor_def)) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
   }
 
   return rdm_write_ack(dmx_num, header, definition->get.response.format,
-                       sensor_def, sizeof(*sensor_def));
+                       &sensor_def, sizeof(sensor_def));
 }
 
 bool rdm_register_sensor_definition(dmx_port_t dmx_num, rdm_callback_t cb,
                                     void *context) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
 
@@ -149,9 +149,11 @@ bool rdm_register_sensor_definition(dmx_port_t dmx_num, rdm_callback_t cb,
       return false;
     }
 
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     for (int i = 0; i < sensor_count; ++i) {
       sensor_defs[i].num = 0xff;
     }
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
   }
 
   static const rdm_parameter_definition_t definition = {
@@ -175,6 +177,7 @@ bool rdm_register_sensor_definition(dmx_port_t dmx_num, rdm_callback_t cb,
 
 bool rdm_register_sensor_value(dmx_port_t dmx_num, uint8_t sensor_count,
                                rdm_callback_t cb, void *context) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
   DMX_CHECK(sensor_count > 0, false, "sensor_count error");
@@ -223,6 +226,7 @@ bool rdm_register_sensor_value(dmx_port_t dmx_num, uint8_t sensor_count,
 
 bool rdm_register_record_sensors(dmx_port_t dmx_num, rdm_callback_t cb,
                                  void *context) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
 
@@ -253,6 +257,7 @@ bool rdm_register_record_sensors(dmx_port_t dmx_num, rdm_callback_t cb,
 }
 
 uint8_t rdm_sensor_get_count(dmx_port_t dmx_num, rdm_sub_device_t sub_device) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(sub_device < RDM_SUB_DEVICE_MAX, 0, "sub_device error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
@@ -263,6 +268,7 @@ uint8_t rdm_sensor_get_count(dmx_port_t dmx_num, rdm_sub_device_t sub_device) {
 
 size_t rdm_sensor_get(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                       uint8_t sensor_num, rdm_sensor_value_t *sensor_value) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(sub_device < RDM_SUB_DEVICE_MAX, 0, "sub_device error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
@@ -284,6 +290,7 @@ size_t rdm_sensor_get(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
 bool rdm_sensor_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                     uint8_t sensor_num, int16_t value) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(sub_device < RDM_SUB_DEVICE_MAX || sub_device == RDM_SUB_DEVICE_ALL,
             false, "sub_device error");
@@ -313,6 +320,7 @@ bool rdm_sensor_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
 bool rdm_sensor_record(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                        uint8_t sensor_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(sub_device < RDM_SUB_DEVICE_MAX || sub_device == RDM_SUB_DEVICE_ALL,
             false, "sub_device error");
@@ -342,6 +350,7 @@ bool rdm_sensor_record(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
 bool rdm_sensor_reset(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                       uint8_t sensor_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(sub_device < RDM_SUB_DEVICE_MAX || sub_device == RDM_SUB_DEVICE_ALL,
             false, "sub_device error");
@@ -373,6 +382,7 @@ bool rdm_sensor_reset(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
 bool rdm_sensor_definition_add(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                                const rdm_sensor_definition_t *definition) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(sub_device < RDM_SUB_DEVICE_MAX || sub_device == RDM_SUB_DEVICE_ALL,
             false, "sub_device error");
@@ -387,33 +397,50 @@ bool rdm_sensor_definition_add(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
   rdm_sensor_definition_t *sensor_defs = dmx_parameter_get_data(
       dmx_num, RDM_SUB_DEVICE_ROOT, RDM_PID_SENSOR_DEFINITION);
 
-  if (sensor_defs == NULL || sensor_defs[definition->num].num != 0xff) {
+  if (sensor_defs == NULL) {
+    return false;
+  }
+
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  if (sensor_defs[definition->num].num != 0xff) {
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
     return false;
   }
 
   memcpy(&sensor_defs[definition->num], definition, sizeof(*definition));
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
   return true;
 }
 
-const rdm_sensor_definition_t *rdm_sensor_definition_get(
-    dmx_port_t dmx_num, rdm_sub_device_t sub_device, uint8_t sensor_num) {
-  DMX_CHECK(dmx_num < DMX_NUM_MAX, NULL, "dmx_num error");
+bool rdm_sensor_definition_get(
+    dmx_port_t dmx_num, rdm_sub_device_t sub_device, uint8_t sensor_num,
+    rdm_sensor_definition_t *definition) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
+  DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(sub_device < RDM_SUB_DEVICE_MAX || sub_device == RDM_SUB_DEVICE_ALL,
-            NULL, "sub_device error");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), NULL, "driver is not installed");
+            false, "sub_device error");
+  DMX_CHECK(definition != NULL, false, "definition is null");
+  DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
 
   rdm_sensors_t *sensors = rdm_get_sensors(dmx_num, sub_device);
   if (sensors == NULL || sensor_num >= sensors->sensor_count) {
-    return NULL;
+    return false;
   }
 
   rdm_sensor_definition_t *sensor_defs = dmx_parameter_get_data(
       dmx_num, RDM_SUB_DEVICE_ROOT, RDM_PID_SENSOR_DEFINITION);
 
-  if (sensor_defs == NULL || sensor_defs[sensor_num].num == 0xff) {
-    return NULL;
+  if (sensor_defs == NULL) {
+    return false;
   }
 
-  return &sensor_defs[sensor_num];
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  bool valid = sensor_defs[sensor_num].num != 0xff;
+  if (valid) {
+    *definition = sensor_defs[sensor_num];
+  }
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  return valid;
 }
