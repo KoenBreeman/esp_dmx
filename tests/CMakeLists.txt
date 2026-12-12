@@ -134,12 +134,12 @@ target_compile_options(driver_semaphore_allocation_test PRIVATE
     -fdata-sections
     -Wno-error=pedantic
     -Wno-error=unused-parameter
+    -Wno-error=unused-variable
     "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/driver_semaphore_test_mocks/heap_caps.h"
     "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/driver_semaphore_test_mocks/esp_log.h"
     "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/driver_semaphore_test_mocks/esp_intr_alloc.h"
     "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/driver_semaphore_test_mocks/esp_mac.h"
-    "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/../src/dmx/hal/include/uart.h"
-    "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/../src/dmx/hal/include/timer.h"
+
 )
 
 set_property(TARGET driver_semaphore_allocation_test APPEND_STRING

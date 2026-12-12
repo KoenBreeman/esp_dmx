@@ -152,6 +152,12 @@ bool dmx_rx_pool_acquire(dmx_rx_pool_t *pool, dmx_rx_frame_kind_t kind,
 bool dmx_rx_pool_release(dmx_rx_pool_t *pool, dmx_rx_lease_t *lease) {
   (void)pool; (void)lease; return true;
 }
+bool dmx_rx_pool_lease_is_valid(const dmx_rx_pool_t *pool,
+                                const dmx_rx_lease_t *lease) {
+  (void)pool;
+  (void)lease;
+  return true;
+}
 dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t port,
                                          dmx_device_num_t device,
                                          rdm_pid_t pid) {
