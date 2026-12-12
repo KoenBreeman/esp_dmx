@@ -1,56 +1,28 @@
 /**
  * @file dmx/hal/include/uart_lp.h
- * @brief Low-Power UART support declarations for ESP-IDF 5.2+
+ * @brief LP-UART capability detection.
  *
- * This file documents LP-UART (Low-Power UART) support for SoCs like ESP32-C6.
- * LP-UART is a separate hardware peripheral from regular (HP) UART.
- *
- * Current status: Detection only. Full implementation planned.
- * 
- * LP-UART Integration Notes:
- * - LP-UART is available via SOC_UART_LP_NUM macro (typically on ESP32-C6+)
- * - LP-UART registers differ from HP-UART (separate uart_lp_dev_t type needed)
- * - LP-UART clock gating requires periph_module_enable(PERIPH_UART_LP0)
- * - LP-UART interrupts must be registered separately with specific IRQ number
- * - Current DMX driver architecture (dmx_port_t, dmx_uart_context array)
- *   would require extension to support LP-UART port numbers
- * 
- * Future work:
- * 1. Extend DMX_NUM_MAX enum to include LP-UART port(s)
- * 2. Add separate dmx_uart_lp_context array or conditional context selection
- * 3. Implement LP-UART clock/reset in dmx_uart_init() via LP-specific HAL calls
- * 4. Implement LP-UART ISR path to handle UART events (RX, TX, BREAK)
- * 5. Test on ESP32-C6 or other LP-UART capable SoCs
+ * LP-UART capability detection for SoCs that expose a low-power UART.
+ * The DMX UART HAL handles LP-UART through its dedicated low-power LL APIs.
  */
 
-#ifndef DMX_HAL_UART_LP_H_
-#define DMX_HAL_UART_LP_H_
+#pragma once
+
+#include <stdbool.h>
+#include "soc/soc_caps.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/**
- * @brief Check if LP-UART is available on this SoC
- * @return true if SOC_UART_LP_NUM is defined and > 0, false otherwise
- *
- * Note: Availability does not mean LP-UART is currently initialized or
- * supported by the DMX driver. This is a capability check only.
- */
 static inline bool dmx_uart_lp_is_available(void) {
-#if defined(SOC_UART_LP_NUM)
-  return SOC_UART_LP_NUM > 0;
+#if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
+  return true;
 #else
   return false;
 #endif
 }
 
-/**
- * @brief Get the number of available LP-UART instances
- * @return Number of LP-UART instances (typically 0 or 1), or 0 if LP-UART not available
- *
- * Example: ESP32-C6 has SOC_UART_LP_NUM = 1
- */
 static inline int dmx_uart_lp_num_instances(void) {
 #if defined(SOC_UART_LP_NUM)
   return SOC_UART_LP_NUM;
@@ -59,41 +31,6 @@ static inline int dmx_uart_lp_num_instances(void) {
 #endif
 }
 
-/**
- * @brief Check if a given UART port number is an LP-UART port
- * @param port_num The UART port number to check
- * @return true if port is an LP-UART, false if HP-UART, uninitialized, or invalid
- *
- * Note: LP-UART support is now fully implemented in the DMX driver.
- * This function checks if the port number maps to an LP-UART peripheral.
- */
-static inline bool dmx_uart_port_is_lp(int port_num) {
-#if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
-  // LP-UART port number (typically the last allocated port on SoCs with LP-UART)
-  return port_num == DMX_NUM_LP0;
-#else
-  (void)port_num;  // Unused
-  return false;
-#endif
-}
-
-/**
- * @brief Get the first LP-UART port number, if supported
- * @return The port number of the first LP-UART, or -1 if not available/supported
- *
- * Note: LP-UART port allocation and initialization are now fully implemented.
- * This function returns the actual port number for LP-UART on SoCs that support it.
- */
-static inline int dmx_uart_lp_get_first_port(void) {
-#if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
-  return DMX_NUM_LP0;
-#else
-  return -1;
-#endif
-}
-
 #ifdef __cplusplus
 }
 #endif
-
-#endif  // DMX_HAL_UART_LP_H_

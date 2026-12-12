@@ -23,6 +23,9 @@ struct dmx_gpio_t {
     {-1, false},
 #endif
 #endif
+#if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
+    {-1, false},
+#endif
 };
 
 static void DMX_ISR_ATTR dmx_gpio_isr(void *arg) {
