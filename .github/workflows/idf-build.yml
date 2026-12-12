@@ -22,7 +22,8 @@ jobs:
           - esp32
           - esp32c3
           - esp32s3
-
+          - esp32c6
+          - esp32h2
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
