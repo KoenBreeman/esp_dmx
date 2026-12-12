@@ -22,12 +22,12 @@ static rdm_sensors_t *rdm_get_sensors(dmx_port_t dmx_num,
 
 static size_t rdm_rhd_get_set_sensor_value(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
-    const rdm_header_t *header) {
+    const rdm_header_t *header, const dmx_rx_lease_t *lease) {
   const struct rdm_command_t *command =
       header->cc == RDM_CC_SET_COMMAND ? &definition->set : &definition->get;
 
   uint8_t sensor_num;
-  if (!rdm_read_pd(dmx_num, command->request.format, &sensor_num,
+  if (!rdm_read_pd(dmx_num, lease, command->request.format, &sensor_num,
                    sizeof(sensor_num))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }
@@ -73,10 +73,10 @@ static size_t rdm_rhd_get_set_sensor_value(
 
 static size_t rdm_rhd_set_record_sensors(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
-    const rdm_header_t *header) {
+    const rdm_header_t *header, const dmx_rx_lease_t *lease) {
   uint8_t sensor_num;
-  if (!rdm_read_pd(dmx_num, definition->set.request.format, &sensor_num,
-                   sizeof(sensor_num))) {
+  if (!rdm_read_pd(dmx_num, lease, definition->set.request.format,
+                   &sensor_num, sizeof(sensor_num))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }
 
@@ -89,10 +89,10 @@ static size_t rdm_rhd_set_record_sensors(
 
 static size_t rdm_rhd_get_sensor_definition(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
-    const rdm_header_t *header) {
+    const rdm_header_t *header, const dmx_rx_lease_t *lease) {
   uint8_t sensor_num;
-  if (!rdm_read_pd(dmx_num, definition->get.request.format, &sensor_num,
-                   sizeof(sensor_num))) {
+  if (!rdm_read_pd(dmx_num, lease, definition->get.request.format,
+                   &sensor_num, sizeof(sensor_num))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }
 

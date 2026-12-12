@@ -576,6 +576,8 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
   int __DECLARE_RCC_ATOMIC_ENV __attribute__((unused));
 
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
+  uart->isr_handle = NULL;
+
   printf("DMX_UART INIT: port=%d, baudrate=%lu\n", (int)dmx_num,
          (unsigned long)DMX_BAUD_RATE);
 
@@ -593,10 +595,8 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
   // Enable UART peripheral (handle both HP and LP UART)
 #if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
   if (uart->is_lp) {
-    // LP-UART clock gating
     periph_module_enable(PERIPH_UART_LP0);
   } else {
-    // HP-UART clock gating
     periph_module_enable((periph_module_t)(dmx_num + 1));
   }
 #else
@@ -605,7 +605,6 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
 
   if (dmx_num != 0) {
 #if SOC_UART_REQUIRE_CORE_RESET
-    // ESP32C3 workaround (HP-UART only).
     uart_ll_set_reset_core(uart->dev, true);
 #if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
     if (uart->is_lp) {
@@ -639,6 +638,7 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
 
   if (clock_result != ESP_OK) {
     printf("ERROR: Could not get UART clock\n");
+    dmx_uart_deinit(dmx_num);
     return false;
   }
 
@@ -686,8 +686,20 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
   dmx_uart_disable_interrupt(dmx_num, UART_LL_INTR_MASK);
   dmx_uart_clear_interrupt(dmx_num, UART_LL_INTR_MASK);
 
-  esp_intr_alloc(uart_periph_signal[dmx_num].irq, isr_flags, dmx_uart_isr,
-                 isr_context, &uart->isr_handle);
+  esp_err_t err = esp_intr_alloc(
+      uart_periph_signal[dmx_num].irq,
+      isr_flags,
+      dmx_uart_isr,
+      isr_context,
+      &uart->isr_handle);
+
+  if (err != ESP_OK) {
+    uart->isr_handle = NULL;
+    printf("ERROR: Could not allocate UART interrupt: %s\n",
+           esp_err_to_name(err));
+    dmx_uart_deinit(dmx_num);
+    return false;
+  }
 
   return true;
 }
