@@ -122,6 +122,7 @@ add_executable(driver_semaphore_allocation_test
 )
 
 target_include_directories(driver_semaphore_allocation_test BEFORE PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src
     ${CMAKE_CURRENT_SOURCE_DIR}/driver_semaphore_test_mocks
 )
 

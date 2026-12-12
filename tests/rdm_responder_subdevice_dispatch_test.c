@@ -197,6 +197,9 @@ int main(void) {
   memset(&driver, 0, sizeof(driver));
   driver.mux = (SemaphoreHandle_t)1;
   driver.uid = (rdm_uid_t){.man_id = 0x1111, .dev_id = 0x2222};
+  test_lease.owner = &driver.rx_pool;
+  test_lease.kind = DMX_RX_FRAME_KIND_RDM;
+  test_lease.valid = true;
   memset(subdevices, 0, sizeof(subdevices));
   subdevices[1] = true;
   subdevices[512] = true;
