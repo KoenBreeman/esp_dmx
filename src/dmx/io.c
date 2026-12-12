@@ -142,6 +142,10 @@ size_t dmx_receive_num(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
+  if (size > DMX_PACKET_SIZE_MAX) {
+    size = DMX_PACKET_SIZE_MAX;
+  }
+
   TimeOut_t timeout;
   vTaskSetTimeOutState(&timeout);
   if (!xSemaphoreTakeRecursive(driver->mux, wait_ticks) ||
@@ -153,7 +157,20 @@ size_t dmx_receive_num(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
       packet->is_rdm = 0;
     }
     return 0;
-  } else if (!dmx_wait_sent(dmx_num, wait_ticks) ||
+  }
+
+  if (wait_ticks && xTaskCheckForTimeOut(&timeout, &wait_ticks)) {
+    xSemaphoreGiveRecursive(driver->mux);
+    if (packet != NULL) {
+      packet->err = DMX_ERR_TIMEOUT;
+      packet->sc = -1;
+      packet->size = 0;
+      packet->is_rdm = 0;
+    }
+    return 0;
+  }
+
+  if (!dmx_wait_sent(dmx_num, wait_ticks) ||
              (wait_ticks && xTaskCheckForTimeOut(&timeout, &wait_ticks))) {
     xSemaphoreGiveRecursive(driver->mux);
     if (packet != NULL) {

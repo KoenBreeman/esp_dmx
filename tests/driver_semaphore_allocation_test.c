@@ -77,6 +77,16 @@ void heap_caps_free(void *ptr)
 
 void dmx_nvs_init(dmx_port_t port) { (void)port; }
 
+/* The identify callback is registered but never invoked by this test. */
+void *dmx_parameter_get_data(
+    dmx_port_t port, rdm_sub_device_t sub_device, rdm_pid_t pid)
+{
+    (void)port;
+    (void)sub_device;
+    (void)pid;
+    return NULL;
+}
+
 int esp_efuse_mac_get_default(uint8_t *mac)
 {
     for (size_t i = 0; i < 6; ++i) mac[i] = 0;
