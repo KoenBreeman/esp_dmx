@@ -100,7 +100,7 @@ void setup() {
     /* Here we can define the sensor. Be sure to explicitly declare the sensor 
       number as well as the other related information about our sensor! */
     rdm_sensor_definition_t definition;
-    definition.num = 1;
+    definition.num = 0;
     definition.type = RDM_SENSOR_TYPE_TIME;
     definition.unit = RDM_UNITS_SECOND;
     definition.prefix = RDM_PREFIX_NONE;

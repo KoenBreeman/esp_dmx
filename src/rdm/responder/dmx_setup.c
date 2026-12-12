@@ -88,15 +88,18 @@ size_t rdm_get_dmx_personality_description(
     dmx_port_t dmx_num, uint8_t personality_num,
     rdm_dmx_personality_description_t *personality_description) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
-  DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
+  DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
+  DMX_CHECK(personality_description != NULL, 0,
+            "personality_description is null");
+  DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
   const rdm_pid_t pid = RDM_PID_DMX_PERSONALITY_DESCRIPTION;
 
   // Guard against an out-of-bounds error
   const uint32_t personality_num_max =
-      (dmx_parameter_size(dmx_num, RDM_SUB_DEVICE_ROOT, pid) /
-       sizeof(*personality_description));
+      dmx_parameter_size(dmx_num, RDM_SUB_DEVICE_ROOT, pid) /
+      sizeof(*personality_description);
+
   if (personality_num == 0 || personality_num > personality_num_max) {
     return 0;
   }
@@ -104,6 +107,7 @@ size_t rdm_get_dmx_personality_description(
   // Get a pointer to the stored personalities
   const rdm_dmx_personality_description_t *personalities =
       dmx_parameter_get_data(dmx_num, RDM_SUB_DEVICE_ROOT, pid);
+
   if (personalities == NULL) {
     return 0;
   }

@@ -66,6 +66,37 @@ class QueuedMessageRegressionTests(unittest.TestCase):
         self.assertIn("rdm_queue_pop(dmx_num)", handler)
         self.assertIn("RDM_PID_STATUS_MESSAGE", handler)
 
+    def test_queued_message_checks_missing_definition_and_handler(self):
+        source = (ROOT / "src/rdm/responder/queue_status.c").read_text(
+            encoding="utf-8"
+        )
+        handler = source.split("static size_t rdm_rhd_get_queued_message(", 1)[1]
+        handler = handler.split("\n}", 1)[0]
+
+        self.assertIn("response_definition == NULL", handler)
+        self.assertIn("response_definition->get.handler == NULL", handler)
+        self.assertIn("RDM_NR_HARDWARE_FAULT", handler)
+
+
+class PersonalityDescriptionRegressionTests(unittest.TestCase):
+    def test_personality_description_getter_checks_output_pointer(self):
+        source = (ROOT / "src/rdm/responder/dmx_setup.c").read_text(
+            encoding="utf-8"
+        )
+        getter = source.split(
+            "size_t rdm_get_dmx_personality_description(", 1
+        )[1]
+        getter = getter.split("\n}", 1)[0]
+
+        self.assertIn(
+            "DMX_CHECK(personality_description != NULL, 0,",
+            getter,
+        )
+        self.assertLess(
+            getter.index("DMX_CHECK(personality_description != NULL"),
+            getter.index("memcpy(personality_description"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

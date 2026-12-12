@@ -43,18 +43,27 @@ static size_t rdm_rhd_get_queued_message(
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_DATA_OUT_OF_RANGE);
   }
 
-  // Determine what the response will be depending on the RDM queue size
-  rdm_pid_t pid;
+  // Pop directly; do not check queue size separately because that races.
+  rdm_pid_t pid = rdm_queue_pop(dmx_num);
   rdm_header_t response_header = *header;
   const rdm_parameter_definition_t *response_definition;
-  if (rdm_queue_size(dmx_num) > 0) {
-    pid = rdm_queue_pop(dmx_num);
-    response_definition = rdm_definition_get(dmx_num, RDM_SUB_DEVICE_ROOT, pid);
-    assert(response_definition != NULL);
+
+  if (pid != 0) {
+    response_definition =
+        rdm_definition_get(dmx_num, RDM_SUB_DEVICE_ROOT, pid);
+
+    if (response_definition == NULL ||
+        response_definition->get.handler == NULL) {
+      return rdm_write_nack_reason(dmx_num, header,
+                                   RDM_NR_HARDWARE_FAULT);
+    }
   } else {
     pid = RDM_PID_STATUS_MESSAGE;
-    response_definition = rdm_definition_get(dmx_num, RDM_SUB_DEVICE_ROOT, pid);
-    if (response_definition == NULL) {
+    response_definition =
+        rdm_definition_get(dmx_num, RDM_SUB_DEVICE_ROOT, pid);
+
+    if (response_definition == NULL ||
+        response_definition->get.handler == NULL) {
       response_header.pid = RDM_PID_STATUS_MESSAGE;
       return rdm_write_ack(dmx_num, &response_header, NULL, NULL, 0);
     }
@@ -151,21 +160,23 @@ rdm_pid_t rdm_queue_pop(dmx_port_t dmx_num) {
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
-  rdm_pid_t pid;
-  if (rdm_queue_size(dmx_num) > 0) {
-    rdm_queue_t *queue = rdm_get_queue(dmx_num);
-    assert(queue != NULL);
-    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  rdm_queue_t *queue = rdm_get_queue(dmx_num);
+  if (queue == NULL) {
+    return 0;
+  }
+
+  rdm_pid_t pid = 0;
+
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  if (queue->head != queue->tail) {
     pid = queue->data[queue->tail];
     ++queue->tail;
     if (queue->tail == queue->max_size) {
       queue->tail = 0;
     }
     queue->previous = pid;
-    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-  } else {
-    pid = 0;
   }
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
   return pid;
 }

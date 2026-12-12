@@ -31,13 +31,13 @@ bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *leas
    * This protects rdm_read_header from reading concurrent ISR writes
    * to driver->dmx.data. Store it in rx_current_rdm_lease for the duration
    * of header and handler processing.
-   * 
+   *
    * If a lease was passed in, use it directly and skip pool acquisition.
    */
   dmx_rx_lease_t local_lease = {0};
   dmx_rx_lease_t *current_lease = (dmx_rx_lease_t *)lease;
   bool should_release = false;
-  
+
   if (lease == NULL) {
     /*
      * No lease was passed in. Only attempt to acquire an RDM frame
@@ -69,19 +69,30 @@ bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *leas
       return false;
     }
   } else {
-    /* Explicit lease: caller owns the lease lifecycle. */
+    /* Explicit lease: validate ownership, generation and frame kind. */
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-    driver->rx_current_rdm_lease = *lease;
+    const bool lease_valid =
+        lease->kind == DMX_RX_FRAME_KIND_RDM &&
+        dmx_rx_pool_lease_is_valid(&driver->rx_pool, lease);
+    if (lease_valid) {
+      driver->rx_current_rdm_lease = *lease;
+    }
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+    if (!lease_valid) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return false;
+    }
+
     current_lease = (dmx_rx_lease_t *)lease;
     should_release = false;
   }
-  
+
   // Get the RDM header information and update miscellaneous RDM driver fields
   bool is_rdm;
   rdm_header_t header = {0};
   is_rdm = rdm_read_header(dmx_num, current_lease, &header);
-  
+
   if (!rdm_cc_is_valid(header.cc)) {
     is_rdm = false;  // Packet is not RDM if CC is invalid
   }
@@ -131,7 +142,7 @@ bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *leas
     // GET requests cannot address all sub-devices, regardless of PID support.
     packet_size =
         rdm_write_nack_reason(dmx_num, &header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
-  } else if (header.sub_device != RDM_SUB_DEVICE_ROOT && 
+  } else if (header.sub_device != RDM_SUB_DEVICE_ROOT &&
              header.sub_device != RDM_SUB_DEVICE_ALL &&
              !dmx_sub_device_exists(dmx_num, header.sub_device)) {
     // Validate that the subdevice exists for non-root, non-all requests
@@ -199,7 +210,7 @@ bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *leas
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     memset(&driver->rx_current_rdm_lease, 0, sizeof(driver->rx_current_rdm_lease));
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-    
+
     if (!dmx_send_num(dmx_num, packet_size)) {
       rdm_set_boot_loader(dmx_num);
       // Generate information for the warning message if a response wasn't sent
