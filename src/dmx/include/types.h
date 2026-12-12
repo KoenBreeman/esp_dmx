@@ -8,7 +8,9 @@
 
 #include <stdbool.h>
 #include "freertos/FreeRTOS.h"
+#if __has_include("soc/soc_caps.h")
 #include "soc/soc_caps.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
