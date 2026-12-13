@@ -77,6 +77,7 @@ add_executable(rdm_driver_read_real_functions_test
 
 add_executable(rdm_personality_description_response_test
     rdm_personality_description_response_test.c
+    rdm_driver_accessible_stub.c
     ../src/rdm/responder/dmx_setup.c)
 
 target_compile_options(rdm_personality_description_response_test PRIVATE
