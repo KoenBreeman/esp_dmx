@@ -124,7 +124,7 @@ bool rdm_register_dmx_personality(dmx_port_t dmx_num, uint8_t personality_count,
                                   rdm_callback_t cb, void *context) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
+  DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
 
   const rdm_pid_t pid = RDM_PID_DMX_PERSONALITY;
 
@@ -208,7 +208,7 @@ bool rdm_register_dmx_personality_description(
     uint32_t count, rdm_callback_t cb, void *context) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
+  DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
 
   const rdm_pid_t pid = RDM_PID_DMX_PERSONALITY_DESCRIPTION;
 
@@ -254,7 +254,7 @@ bool rdm_register_dmx_start_address(dmx_port_t dmx_num, rdm_callback_t cb,
                                     void *context) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
+  DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
 
   const rdm_pid_t pid = RDM_PID_DMX_START_ADDRESS;
 

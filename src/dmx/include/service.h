@@ -191,6 +191,9 @@ extern dmx_driver_t *dmx_driver[DMX_NUM_MAX];
 typedef struct { dmx_driver_t *driver; dmx_port_t port; } dmx_driver_guard_t;
 bool dmx_driver_guard_acquire(dmx_port_t port, dmx_driver_guard_t *guard);
 void dmx_driver_guard_release(dmx_driver_guard_t *guard);
+
+/* True for the installed driver, or for the task currently installing it. */
+bool dmx_driver_is_accessible(dmx_port_t port);
 bool dmx_driver_lease_acquired(dmx_port_t port);
 void dmx_driver_lease_released(dmx_port_t port);
 bool dmx_sniffer_disable_for_delete(dmx_port_t port, dmx_driver_t *driver);

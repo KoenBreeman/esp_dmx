@@ -79,7 +79,7 @@ bool rdm_register_device_info(dmx_port_t dmx_num, uint16_t model_id,
                               void *context) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
+  DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
 
   const rdm_pid_t pid = RDM_PID_DEVICE_INFO;
 
@@ -154,7 +154,7 @@ bool rdm_register_device_label(dmx_port_t dmx_num, const char *device_label,
                                rdm_callback_t cb, void *context) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
+  DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
 
   const rdm_pid_t pid = RDM_PID_DEVICE_LABEL;
 
@@ -226,7 +226,7 @@ bool rdm_register_software_version_label(dmx_port_t dmx_num,
                                          rdm_callback_t cb, void *context) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
+  DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
   if (dmx_parameter_get_data(dmx_num, RDM_SUB_DEVICE_ROOT,
                         RDM_PID_SOFTWARE_VERSION_LABEL) == NULL) {
     DMX_CHECK(software_version_label != NULL, false,
@@ -286,7 +286,7 @@ bool rdm_register_manufacturer_label(dmx_port_t dmx_num,
                                      rdm_callback_t cb, void *context) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
+  DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
   if (dmx_parameter_get_data(dmx_num, RDM_SUB_DEVICE_ROOT,
                         RDM_PID_SOFTWARE_VERSION_LABEL) == NULL) {
     DMX_CHECK(manufacturer_label != NULL, false, "manufacturer_label is null");
@@ -341,7 +341,7 @@ bool rdm_register_device_model_description(dmx_port_t dmx_num,
                                            rdm_callback_t cb, void *context) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
+  DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
   if (dmx_parameter_get_data(dmx_num, RDM_SUB_DEVICE_ROOT,
                         RDM_PID_DEVICE_MODEL_DESCRIPTION) == NULL) {
     DMX_CHECK(device_model_description != NULL, false,
@@ -400,7 +400,7 @@ bool rdm_register_language(dmx_port_t dmx_num, const char *language,
                            rdm_callback_t cb, void *context) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
+  DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
   if (dmx_parameter_get_data(dmx_num, RDM_SUB_DEVICE_ROOT, RDM_PID_LANGUAGE) ==
       NULL) {
     DMX_CHECK(language != NULL, false, "language is null");

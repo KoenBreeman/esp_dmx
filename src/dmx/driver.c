@@ -85,6 +85,21 @@ void dmx_driver_guard_release(dmx_driver_guard_t *guard) {
   guard->driver = NULL;
 }
 
+bool dmx_driver_is_accessible(dmx_port_t port) {
+  if (port >= DMX_NUM_MAX) return false;
+
+  taskENTER_CRITICAL(&registry_mux);
+  bool accessible =
+      dmx_driver[port] != NULL &&
+      !registry_deleting[port] &&
+      !registry_teardown_failed[port] &&
+      (!registry_installing[port] ||
+       registry_installer[port] == xTaskGetCurrentTaskHandle());
+  taskEXIT_CRITICAL(&registry_mux);
+
+  return accessible;
+}
+
 bool dmx_driver_lease_acquired(dmx_port_t port) {
   if (port >= DMX_NUM_MAX) return false;
   taskENTER_CRITICAL(&registry_mux);
@@ -330,35 +345,6 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
     personality_description[i].personality_num = i + 1;
   }
 
-  // Register the default RDM parameters
-  rdm_register_disc_unique_branch(dmx_num, NULL, NULL);
-  rdm_register_disc_mute(dmx_num, NULL, NULL);
-  rdm_register_disc_un_mute(dmx_num, NULL, NULL);
-  rdm_register_device_info(dmx_num, config->model_id, config->product_category,
-                           config->software_version_id, NULL, NULL);
-  rdm_register_software_version_label(dmx_num, config->software_version_label,
-                                      NULL, NULL);
-  rdm_register_identify_device(dmx_num, rdm_default_identify_cb, NULL);
-
-  // The registration of DMX parameters is optional
-  if (uses_dmx > 0) {
-    rdm_register_dmx_start_address(dmx_num, NULL, NULL);
-  }
-
-  // Register additional RDM parameters
-  if (config->queue_size_max > 0) {
-    rdm_register_queued_message(dmx_num, config->queue_size_max, NULL, NULL);
-  }
-  rdm_register_manufacturer_label(dmx_num, RDM_MANUFACTURER_LABEL, NULL, NULL);
-  if (uses_dmx > 0) {
-    rdm_register_dmx_personality(dmx_num, personality_count, NULL, NULL);
-    rdm_register_dmx_personality_description(dmx_num, personality_description,
-                                             personality_count, NULL, NULL);
-  }
-  const char *default_device_label = "";
-  rdm_register_device_label(dmx_num, default_device_label, NULL, NULL);
-  rdm_register_supported_parameters(dmx_num, NULL, NULL);
-  rdm_register_parameter_description(dmx_num, NULL, NULL);
 
   // Initialize the UART peripheral
   if (!dmx_uart_init(dmx_num, driver, interrupt_flags)) {
@@ -372,6 +358,45 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
     DMX_CHECK(false, false, "timer init error");
   }
 
+  // Register the default RDM parameters only after the hardware
+  // peripherals are initialized. The installer task is allowed to
+  // access the partially installed driver through the internal API.
+  const char *default_device_label = "";
+  bool rdm_registration_ok =
+      rdm_register_disc_unique_branch(dmx_num, NULL, NULL) &&
+      rdm_register_disc_mute(dmx_num, NULL, NULL) &&
+      rdm_register_disc_un_mute(dmx_num, NULL, NULL) &&
+      rdm_register_device_info(dmx_num, config->model_id,
+                               config->product_category,
+                               config->software_version_id, NULL, NULL) &&
+      rdm_register_software_version_label(
+          dmx_num, config->software_version_label, NULL, NULL) &&
+      rdm_register_identify_device(
+          dmx_num, rdm_default_identify_cb, NULL) &&
+      (!uses_dmx ||
+       rdm_register_dmx_start_address(dmx_num, NULL, NULL)) &&
+      (config->queue_size_max == 0 ||
+       rdm_register_queued_message(
+           dmx_num, config->queue_size_max, NULL, NULL)) &&
+      rdm_register_manufacturer_label(
+          dmx_num, RDM_MANUFACTURER_LABEL, NULL, NULL) &&
+      (!uses_dmx ||
+       (rdm_register_dmx_personality(
+            dmx_num, personality_count, NULL, NULL) &&
+        rdm_register_dmx_personality_description(
+            dmx_num, personality_description, personality_count,
+            NULL, NULL))) &&
+      rdm_register_device_label(
+          dmx_num, default_device_label, NULL, NULL) &&
+      rdm_register_supported_parameters(dmx_num, NULL, NULL) &&
+      rdm_register_parameter_description(dmx_num, NULL, NULL);
+
+  if (!rdm_registration_ok) {
+    if (!dmx_driver_delete(dmx_num)) {
+      DMX_ERR("Driver cleanup failed after RDM registration error");
+    }
+    DMX_CHECK(false, false, "Default RDM parameter registration error");
+  }
   // Enable reading on the DMX port
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
   xTaskNotifyStateClear(xTaskGetCurrentTaskHandle());

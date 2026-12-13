@@ -34,7 +34,7 @@ bool rdm_register_identify_device(dmx_port_t dmx_num, rdm_callback_t cb,
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(cb != NULL, false, "cb is null");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
+  DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
 
   const rdm_pid_t pid = RDM_PID_IDENTIFY_DEVICE;
 
@@ -98,7 +98,7 @@ bool rdm_register_reset_device(dmx_port_t dmx_num, rdm_callback_t cb,
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(cb != NULL, false, "cb is null");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
+  DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
 
   const rdm_pid_t pid = RDM_PID_RESET_DEVICE;
 

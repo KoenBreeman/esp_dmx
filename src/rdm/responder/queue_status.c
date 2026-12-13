@@ -79,7 +79,7 @@ bool rdm_register_queued_message(dmx_port_t dmx_num, uint32_t max_count,
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(max_count > 0, false, "max_count error");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
+  DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
 
   // Ensure max_count fits in uint16_t (queue->max_size is uint16_t)
   DMX_CHECK(max_count <= UINT16_MAX, false, "max_count exceeds uint16_t range");
