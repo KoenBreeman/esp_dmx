@@ -99,7 +99,7 @@ dmx_device_t *dmx_device_get(dmx_port_t dmx_num,
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, NULL);
   assert(dmx_num < DMX_NUM_MAX);
   assert(device_num < RDM_SUB_DEVICE_MAX);
-  assert(dmx_driver_is_installed(dmx_num));
+  assert(dmx_driver_is_accessible(dmx_num));
 
   return dmx_device_find(dmx_driver[dmx_num], device_num);
 }
@@ -145,7 +145,7 @@ bool dmx_device_add(dmx_port_t dmx_num, dmx_device_num_t device_num) {
   assert(dmx_num < DMX_NUM_MAX);
   assert(device_num > RDM_SUB_DEVICE_ROOT);
   assert(device_num < RDM_SUB_DEVICE_MAX);
-  assert(dmx_driver_is_installed(dmx_num));
+  assert(dmx_driver_is_accessible(dmx_num));
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
@@ -168,7 +168,7 @@ bool dmx_device_remove(dmx_port_t dmx_num, dmx_device_num_t device_num) {
   assert(dmx_num < DMX_NUM_MAX);
   assert(device_num > RDM_SUB_DEVICE_ROOT);
   assert(device_num < RDM_SUB_DEVICE_MAX);
-  assert(dmx_driver_is_installed(dmx_num));
+  assert(dmx_driver_is_accessible(dmx_num));
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
@@ -211,7 +211,7 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
   assert(dmx_num < DMX_NUM_MAX);
   assert(device_num < RDM_SUB_DEVICE_MAX);
   assert(pid > 0);
-  assert(dmx_driver_is_installed(dmx_num));
+  assert(dmx_driver_is_accessible(dmx_num));
 
   if (type != DMX_PARAMETER_TYPE_DYNAMIC &&
       type != DMX_PARAMETER_TYPE_NON_VOLATILE &&
@@ -319,7 +319,7 @@ dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t dmx_num,
   assert(dmx_num < DMX_NUM_MAX);
   assert(device_num < RDM_SUB_DEVICE_MAX);
   assert(pid > 0);
-  assert(dmx_driver_is_installed(dmx_num));
+  assert(dmx_driver_is_accessible(dmx_num));
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
