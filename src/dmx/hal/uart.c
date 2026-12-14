@@ -132,14 +132,24 @@ enum {
 };
 
 static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
-  const int64_t now = dmx_timer_get_micros_since_boot();
   dmx_driver_t *const driver = arg;
   const dmx_port_t dmx_num = driver->dmx_num;
   BaseType_t task_awoken = pdFALSE;
 
+  /* Serialize ISR lifetime with the nonblocking disable operation. */
+  taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+  if (!driver->is_enabled) {
+    dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
+    taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+    return;
+  }
+  driver->uart_isr_active = true;
+  taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+
   while (true) {
     const uint32_t intr_flags = dmx_uart_get_interrupt_status(dmx_num);
     if (intr_flags == 0) break;
+    const int64_t now = dmx_timer_get_micros_since_boot();
 
     // DMX Receive ####################################################
     if (intr_flags & DMX_INTR_RX_ALL) {
@@ -150,6 +160,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
         int dmx_head;
         taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
         dmx_head = driver->dmx.head;
+        driver->rx_request_observed_us = 0;
         taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
 
         if (driver->dmx.progress == DMX_PROGRESS_IN_DATA && dmx_head > 0) {
@@ -164,12 +175,15 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           // Publish the completed frame to the pool if one is reserved
           uint8_t active_index = driver->rx_active_index;
           if (active_index != DMX_RX_POOL_INVALID_INDEX) {
-            uint8_t start_code = driver->dmx.data[0];
+            uint8_t start_code = driver->rx_staging_data[0];
 
             dmx_rx_frame_metadata_t metadata;
             metadata.size = dmx_head;  // Include start code
             metadata.start_code = start_code;
             metadata.error = DMX_OK;
+            /* BREAK publication does not establish the previous EOP. */
+            metadata.start_observed_us = driver->rx_start_observed_us;
+            metadata.completion_observed_us = 0;
             metadata.dropped_before = 0;
 
             if (dmx_rx_pool_publish_isr(&driver->rx_pool, active_index,
@@ -193,13 +207,25 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
           // Notify the receiving task only after the frame is published.
           if (rx_frame_published) {
-            xSemaphoreGiveFromISR(
-                (published_start_code == RDM_SC ||
-                 published_start_code == RDM_PREAMBLE ||
-                 published_start_code == RDM_DELIMITER)
-                    ? driver->rx_rdm_ready
-                    : driver->rx_dmx_ready,
+            const bool rdm_frame = published_start_code == RDM_SC ||
+                published_start_code == RDM_PREAMBLE || published_start_code == RDM_DELIMITER;
+            const BaseType_t signaled = xSemaphoreGiveFromISR(
+                rdm_frame ? driver->rx_rdm_ready : driver->rx_dmx_ready,
                 &task_awoken);
+            if (signaled == pdTRUE) {
+              xSemaphoreGiveFromISR(driver->rx_mixed_ready, &task_awoken);
+              if (rdm_frame) {
+                xSemaphoreGiveFromISR(driver->rx_request_ready, &task_awoken);
+              }
+            }
+            if (!rdm_frame && signaled == pdTRUE) {
+              taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+              if (driver->is_enabled && driver->rx_ready_callback != NULL) {
+                driver->rx_ready_callback(dmx_num, driver->rx_ready_context,
+                                          &task_awoken);
+              }
+              taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+            }
           }
         }
 
@@ -219,6 +245,17 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
             dmx_rx_pool_reserve_isr(&driver->rx_pool, DMX_RX_FRAME_KIND_DMX);
 
         driver->dmx.status = DMX_STATUS_RECEIVING;
+        driver->rx_start_observed_us = now;
+        if (driver->controller_owner != NULL &&
+            driver->controller_tx_done_observed_us > 0 &&
+            driver->controller_start_observed_us == 0) {
+          driver->controller_start_observed_us = now;
+          if (driver->controller_start_deadline_us != 0) {
+            dmx_timer_stop(dmx_num);
+            driver->controller_start_deadline_us = 0;
+          }
+          xSemaphoreGiveFromISR(driver->rx_controller_start, &task_awoken);
+        }
         driver->dmx.progress = DMX_PROGRESS_IN_BREAK;
         driver->dmx.head = 0;
         taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
@@ -228,43 +265,63 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
         continue;  // Nothing else to do on DMX break
       }
 
-      // Data received but no break: read into both fallback and pool buffer
+      /* Keep the active buffer, RX head and FIFO copy synchronized.
+       * No task may invalidate the active buffer during this operation. */
       uint8_t rx_index;
-      taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-      rx_index = driver->rx_active_index;
-      taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-
-      // Read data into the target buffer if there is enough space
       int dmx_head;
+
       taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+
+      if (!driver->is_enabled) {
+        dmx_uart_rxfifo_reset(dmx_num);
+        dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
+        taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+        continue;
+      }
+
+      rx_index = driver->rx_active_index;
       dmx_head = driver->dmx.head;
-      taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+
       if (dmx_head >= 0 && dmx_head < DMX_PACKET_SIZE_MAX) {
         int read_len = DMX_PACKET_SIZE_MAX - dmx_head;
-        // Always write to fallback buffer for immediate reader access
-        dmx_uart_read_rxfifo(dmx_num, &driver->dmx.data[dmx_head], &read_len);
 
-        // Also write to pool buffer if one is reserved
+        // Read into the private RX staging buffer.
+        dmx_uart_read_rxfifo(dmx_num, &driver->rx_staging_data[dmx_head], &read_len);
+
+        // Copy to the reserved ACTIVE buffer while it remains protected.
         if (rx_index != DMX_RX_POOL_INVALID_INDEX) {
           uint8_t *pool_buffer = driver->rx_pool.buffers[rx_index].data;
-          memcpy(&pool_buffer[dmx_head], &driver->dmx.data[dmx_head], read_len);
+          memcpy(&pool_buffer[dmx_head], &driver->rx_staging_data[dmx_head], read_len);
         }
 
+        if (dmx_head == 0 && read_len > 0 &&
+            driver->rx_start_observed_us == 0) {
+          driver->rx_start_observed_us = now;
+          if (driver->controller_owner != NULL &&
+              driver->controller_tx_done_observed_us > 0 &&
+              driver->controller_start_observed_us == 0) {
+            driver->controller_start_observed_us = now;
+            if (driver->controller_start_deadline_us != 0) {
+              dmx_timer_stop(dmx_num);
+              driver->controller_start_deadline_us = 0;
+            }
+            xSemaphoreGiveFromISR(driver->rx_controller_start, &task_awoken);
+          }
+        }
         dmx_head += read_len;
-        taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
         driver->dmx.head = dmx_head;
-        taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
       } else {
         if (dmx_head > 0) {
-          // Record the number of slots received for error reporting
+          // Record the number of slots received for error reporting.
           dmx_head += dmx_uart_get_rxfifo_len(dmx_num);
-          taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
           driver->dmx.head = dmx_head;
-          taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
         }
         dmx_uart_rxfifo_reset(dmx_num);
       }
+
       dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
+
+      taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
 
       // Update progress if we were in BREAK or MAB state
       if (driver->dmx.progress == DMX_PROGRESS_IN_BREAK ||
@@ -292,7 +349,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
                   : DMX_ERR_IMPROPER_SLOT;
       } else {
         // Determine the type of the packet that was received
-        const uint8_t sc = driver->dmx.data[0];  // DMX start-code.
+        const uint8_t sc = driver->rx_staging_data[0];  // DMX start-code.
         if (sc == RDM_SC) {
           rdm_type = RDM_TYPE_IS_UNKNOWN;  // Determine actual type later
         } else if (sc == RDM_PREAMBLE || sc == RDM_DELIMITER) {
@@ -309,6 +366,19 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
         // but may need to switch to RDM if the start code indicates it
         taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
         uint8_t active_index = driver->rx_active_index;
+
+        // A failed DMX reservation must not hide a free RDM-only slot.
+        if (active_index == DMX_RX_POOL_INVALID_INDEX &&
+            rdm_type != RDM_TYPE_IS_NOT_RDM && dmx_head > 0 &&
+            dmx_head <= DMX_RX_POOL_BUFFER_SIZE) {
+          active_index = dmx_rx_pool_reserve_isr(&driver->rx_pool,
+                                                 DMX_RX_FRAME_KIND_RDM);
+          driver->rx_active_index = active_index;
+          if (active_index != DMX_RX_POOL_INVALID_INDEX) {
+            memcpy(driver->rx_pool.buffers[active_index].data,
+                   driver->rx_staging_data, (size_t)dmx_head);
+          }
+        }
 
         // Check if we need to change buffer type (DMX -> RDM)
         if (active_index != DMX_RX_POOL_INVALID_INDEX) {
@@ -344,7 +414,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
                   uint8_t *new_pool_buffer =
                       driver->rx_pool.buffers[new_index].data;
 
-                  memcpy(new_pool_buffer, driver->dmx.data,
+                  memcpy(new_pool_buffer, driver->rx_staging_data,
                          (size_t)bytes_received);
                 } else {
                   // Invalid frame size: abort the new buffer and count the drop.
@@ -358,12 +428,8 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
         }
         taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
 
-        // Set inter-slot timer for RDM response packets
-        if (driver->is_controller && rdm_type != RDM_TYPE_IS_NOT_RDM) {
-          dmx_timer_set_counter(dmx_num, 0);
-          dmx_timer_set_alarm(dmx_num, RDM_TIMING_RESPONDER_INTER_SLOT_MAX,
-                              false);
-        }
+        /* Do not reprogram the shared TX/start timer on RX classification.
+         * This path did not start an inter-slot timer or handle its expiry. */
 
         err = DMX_OK;
       }
@@ -379,7 +445,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           // Get the delimiter index
           int delimiter_idx = 0;
           for (; delimiter_idx <= 7; ++delimiter_idx) {
-            const uint8_t slot_value = driver->dmx.data[delimiter_idx];
+            const uint8_t slot_value = driver->rx_staging_data[delimiter_idx];
             if (slot_value != RDM_PREAMBLE) {
               if (slot_value != RDM_DELIMITER) {
                 delimiter_idx = 9;
@@ -430,9 +496,9 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           if (dmx_head < sizeof(rdm_header_t) + 2) {
             packet_is_complete = false;
             break;
-          } else if (driver->dmx.data[1] != RDM_SUB_SC ||
-                     !rdm_cc_is_valid(driver->dmx.data[20]) ||
-                     (msg_len = driver->dmx.data[2]) < sizeof(rdm_header_t)) {
+          } else if (driver->rx_staging_data[1] != RDM_SUB_SC ||
+                     !rdm_cc_is_valid(driver->rx_staging_data[20]) ||
+                     (msg_len = driver->rx_staging_data[2]) < sizeof(rdm_header_t)) {
             rdm_type = RDM_TYPE_IS_NOT_RDM;
             // Abort active pool buffer if one is reserved
             taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
@@ -461,9 +527,9 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
               continue;
             } else {
               bool responder_sent_last;
-              const rdm_cc_t cc = driver->dmx.data[20];
-              const rdm_pid_t *pid = (rdm_pid_t *)&driver->dmx.data[21];
-              const rdm_uid_t *uid_ptr = (rdm_uid_t *)&driver->dmx.data[3];
+              const rdm_cc_t cc = driver->rx_staging_data[20];
+              const rdm_pid_t *pid = (rdm_pid_t *)&driver->rx_staging_data[21];
+              const rdm_uid_t *uid_ptr = (rdm_uid_t *)&driver->rx_staging_data[3];
               const rdm_uid_t dest_uid = {
                   .man_id = bswap16(uid_ptr->man_id),
                   .dev_id = bswap32(uid_ptr->dev_id)};
@@ -482,6 +548,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
               if (!responder_sent_last) {
                 taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
                 driver->dmx.controller_eop_timestamp = now;
+                driver->rx_request_observed_us = now;
                 driver->dmx.last_controller_pid = bswap16(*pid);
                 taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
               } else {
@@ -514,14 +581,12 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
       if (!packet_is_complete) {
         continue;
       }
-      dmx_timer_stop(dmx_num);
-
       // Publish to pool if buffer is active, else keep in fallback buffer
       BaseType_t rx_frame_published = pdFALSE;
 
       taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
       rx_index = driver->rx_active_index;
-      uint8_t start_code = driver->dmx.data[0];
+      uint8_t start_code = driver->rx_staging_data[0];
 
       if (rx_index != DMX_RX_POOL_INVALID_INDEX) {
         // The buffer's kind was set by dmx_rx_pool_reserve_isr() based on the
@@ -532,6 +597,9 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
         metadata.size = dmx_head;
         metadata.start_code = start_code;
         metadata.error = err;
+        /* ISR observation time, not an exact wire-level EOP timestamp. */
+        metadata.start_observed_us = driver->rx_start_observed_us;
+        metadata.completion_observed_us = now;
         metadata.dropped_before = 0;
 
         if (dmx_rx_pool_publish_isr(&driver->rx_pool, rx_index, &metadata)) {
@@ -555,13 +623,25 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
       // Wake the RX consumer after the completed frame is available.
       if (rx_frame_published) {
-        xSemaphoreGiveFromISR(
-            (start_code == RDM_SC ||
-             start_code == RDM_PREAMBLE ||
-             start_code == RDM_DELIMITER)
-                ? driver->rx_rdm_ready
-                : driver->rx_dmx_ready,
+        const bool rdm_frame = start_code == RDM_SC ||
+            start_code == RDM_PREAMBLE || start_code == RDM_DELIMITER;
+        const BaseType_t signaled = xSemaphoreGiveFromISR(
+            rdm_frame ? driver->rx_rdm_ready : driver->rx_dmx_ready,
             &task_awoken);
+        if (signaled == pdTRUE) {
+          xSemaphoreGiveFromISR(driver->rx_mixed_ready, &task_awoken);
+          if (rdm_frame) {
+            xSemaphoreGiveFromISR(driver->rx_request_ready, &task_awoken);
+          }
+        }
+        if (!rdm_frame && signaled == pdTRUE) {
+          taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+          if (driver->is_enabled && driver->rx_ready_callback != NULL) {
+            driver->rx_ready_callback(dmx_num, driver->rx_ready_context,
+                                      &task_awoken);
+          }
+          taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+        }
       }
     }
 
@@ -583,60 +663,64 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
       dmx_uart_disable_interrupt(dmx_num, DMX_INTR_TX_ALL);
       dmx_uart_clear_interrupt(dmx_num, DMX_INTR_TX_DONE);
 
-      // Record the EOP timestamp if this device is the DMX controller
+      // Complete bus turnaround before publishing TX completion.
+      taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
       if (driver->is_controller) {
-        taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
         driver->dmx.controller_eop_timestamp = now;
-        taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
       }
 
-      // Update the DMX status and notify task
-      taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-      driver->dmx.progress = DMX_PROGRESS_COMPLETE;
+      const bool expects_response =
+          driver->is_controller && driver->dmx.last_controller_pid != 0 &&
+          (!driver->dmx.last_request_was_broadcast ||
+           driver->dmx.last_controller_pid == RDM_PID_DISC_UNIQUE_BRANCH);
+
+      if (!driver->is_controller || expects_response) {
+        /* Exclude frames reserved before physical TX completion. */
+        if (expects_response) {
+          driver->controller_rx_sequence_min = driver->rx_pool.next_sequence;
+          driver->controller_tx_done_observed_us = now;
+          driver->controller_start_observed_us = 0;
+        }
+        driver->rx_start_observed_us = 0;
+        int progress;
+        if (expects_response &&
+            driver->dmx.last_controller_pid == RDM_PID_DISC_UNIQUE_BRANCH) {
+          uint8_t active_index = driver->rx_active_index;
+          if (active_index != DMX_RX_POOL_INVALID_INDEX) {
+            dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
+          }
+
+          driver->rx_active_index =
+              dmx_rx_pool_reserve_isr(&driver->rx_pool, DMX_RX_FRAME_KIND_RDM);
+
+          progress = driver->rx_active_index == DMX_RX_POOL_INVALID_INDEX
+                         ? DMX_PROGRESS_STALE
+                         : DMX_PROGRESS_IN_DATA;
+          driver->dmx.head = 0;
+        } else {
+          progress = DMX_PROGRESS_STALE;
+          driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
+        }
+
+        // Release the physical bus before waking any waiting task.
+        dmx_uart_rxfifo_reset(dmx_num);
+        dmx_uart_set_rts(dmx_num, 1);
+        driver->dmx.progress = progress;
+      } else {
+        driver->dmx.progress = DMX_PROGRESS_COMPLETE;
+      }
       driver->dmx.status = DMX_STATUS_IDLE;
       if (driver->task_waiting) {
         xTaskNotifyFromISR(driver->task_waiting, DMX_OK, eNoAction,
                            &task_awoken);
       }
       taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-
-      // Skip the rest of the ISR loop if an RDM response is not expected
-      if (!driver->is_controller || driver->dmx.last_controller_pid == 0 ||
-          (driver->dmx.last_request_was_broadcast &&
-           driver->dmx.last_controller_pid != RDM_PID_DISC_UNIQUE_BRANCH)) {
-        continue;
-      }
-
-      // Update RX pool and driver state atomically.
-      taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-
-      int progress;
-      if (driver->dmx.last_controller_pid == RDM_PID_DISC_UNIQUE_BRANCH) {
-        uint8_t active_index = driver->rx_active_index;
-        if (active_index != DMX_RX_POOL_INVALID_INDEX) {
-          dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
-        }
-
-        driver->rx_active_index =
-            dmx_rx_pool_reserve_isr(&driver->rx_pool, DMX_RX_FRAME_KIND_RDM);
-
-        progress = driver->rx_active_index == DMX_RX_POOL_INVALID_INDEX
-                       ? DMX_PROGRESS_STALE
-                       : DMX_PROGRESS_IN_DATA;
-        driver->dmx.head = 0;
-      } else {
-        progress = DMX_PROGRESS_STALE;
-        driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
-      }
-
-      // Flip the DMX bus so the response may be read.
-      dmx_uart_rxfifo_reset(dmx_num);
-      dmx_uart_set_rts(dmx_num, 1);
-      driver->dmx.progress = progress;
-
-      taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
     }
   }
+
+  taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+  driver->uart_isr_active = false;
+  taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
 
   if (task_awoken) portYIELD_FROM_ISR();
 }

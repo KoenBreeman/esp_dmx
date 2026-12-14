@@ -830,7 +830,40 @@ static void test_sequence_counter_exhaustion(void) {
   assert(!dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
 }
 
+static void test_response_metadata_and_reserved_capacity(void) {
+  dmx_rx_pool_t pool;
+  assert(dmx_rx_pool_init(&pool, 101));
+  dmx_rx_frame_metadata_t dm = metadata_for_kind(DMX_RX_FRAME_KIND_DMX);
+  dmx_rx_frame_metadata_t rd = metadata_for_kind(DMX_RX_FRAME_KIND_RDM);
+  uint8_t first = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_DMX);
+  uint8_t second = dmx_rx_pool_reserve(&pool, DMX_RX_FRAME_KIND_DMX);
+  assert(first == 1 && second == 2);
+  assert(dmx_rx_pool_publish(&pool, first, &dm));
+  assert(dmx_rx_pool_publish(&pool, second, &dm));
+  const uint64_t boundary = pool.next_sequence;
+  uint8_t response = dmx_rx_pool_reserve_isr(&pool, DMX_RX_FRAME_KIND_RDM);
+  assert(response == 0);
+  rd.start_observed_us = 1200;
+  rd.completion_observed_us = 2500;
+  assert(dmx_rx_pool_publish_isr(&pool, response, &rd));
+  dmx_rx_lease_t lease;
+  assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_RDM, &lease));
+  assert(lease.metadata.sequence == boundary);
+  assert(lease.metadata.start_observed_us == 1200);
+  assert(lease.metadata.completion_observed_us == 2500);
+  assert(dmx_rx_pool_release(&pool, &lease));
+  assert(!dmx_rx_pool_release(&pool, &lease));
+  assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
+  assert(lease.index == first && lease.metadata.sequence < boundary);
+  assert(dmx_rx_pool_release(&pool, &lease));
+  assert(dmx_rx_pool_acquire(&pool, DMX_RX_FRAME_KIND_DMX, &lease));
+  assert(lease.index == second && lease.metadata.sequence < boundary);
+  assert(dmx_rx_pool_release(&pool, &lease));
+  assert(pool.dropped_total == 0);
+}
+
 int main(void) {
+  test_response_metadata_and_reserved_capacity();
   test_reserved_policy_and_rdm_fallback();
   test_dmx_ring_fifo_and_independent_leases();
   test_ring_wraparound_fifo();

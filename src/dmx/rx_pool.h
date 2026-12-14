@@ -44,6 +44,8 @@ typedef struct {
   uint8_t start_code;
   int32_t error; /* Integer representation of a dmx_err_t value. */
   uint64_t sequence;
+  int64_t start_observed_us; /* BREAK or first discovery data ISR; 0 unknown. */
+  int64_t completion_observed_us; /* 0 when completion time is unknown. */
   uint32_t dropped_before; /* Supplied by the RX producer; preserved by pool. */
 } dmx_rx_frame_metadata_t;
 

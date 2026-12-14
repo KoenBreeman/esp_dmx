@@ -16,6 +16,13 @@
 #include <stdlib.h>
 #include <limits.h>
 
+static bool dmx_pending_rdm_store(dmx_port_t port, dmx_driver_t *driver,
+                                  dmx_rx_lease_t *lease);
+
+static bool dmx_receive_pool_next(dmx_port_t dmx_num,
+                                  dmx_rx_lease_t *lease,
+                                  TickType_t wait_ticks);
+
 size_t dmx_tx_read(dmx_port_t dmx_num, size_t offset, void *destination,
                    size_t size) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
@@ -44,13 +51,18 @@ size_t dmx_read_offset(dmx_port_t dmx_num, size_t offset, void *destination,
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  if (offset >= driver->rx_snapshot_size) {
+
+  const size_t snapshot_size = driver->rx_snapshot_size;
+
+  if (snapshot_size > sizeof(driver->rx_snapshot_data) ||
+      offset >= snapshot_size) {
     size = 0;
   } else {
-    const size_t available = driver->rx_snapshot_size - offset;
+    const size_t available = snapshot_size - offset;
     if (size > available) size = available;
     memcpy(destination, driver->rx_snapshot_data + offset, size);
   }
+
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
   return size;
@@ -72,7 +84,9 @@ int dmx_read_slot(dmx_port_t dmx_num, size_t slot_num) {
   DMX_CHECK(dmx_driver_is_installed(dmx_num), -1, "driver is not installed");
 
   uint8_t slot;
-  dmx_read_offset(dmx_num, slot_num, &slot, 1);
+  if (dmx_read_offset(dmx_num, slot_num, &slot, 1) != 1) {
+    return -1;
+  }
 
   return slot;
 }
@@ -97,28 +111,49 @@ size_t dmx_write_offset(dmx_port_t dmx_num, size_t offset, const void *source,
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  // Check if the driver is currently sending an RDM packet
-  int dmx_status;
+  if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
+    return 0;
+  }
+
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  dmx_status = driver->dmx.status;
+  const TaskHandle_t owner_task = xTaskGetCurrentTaskHandle();
+
+  const bool owner_allowed =
+      (driver->controller_owner == NULL ||
+       driver->controller_owner == owner_task) &&
+      (driver->discovery_owner == NULL ||
+       driver->discovery_owner == owner_task);
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-  if (dmx_status == DMX_STATUS_SENDING) {
+
+  if (!owner_allowed) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return 0;
+  }
+
+  /* Serialize TX validation, direction changes and buffer writes.
+   * The UART ISR must not change TX state between these operations. */
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  if (driver->dmx.status == DMX_STATUS_SENDING) {
     rdm_header_t header;
-    const bool is_rdm = driver->dmx.size > 0 && rdm_read_header_from_data(driver->dmx.data, (size_t)driver->dmx.size, &header);
+    const bool is_rdm =
+        driver->dmx.size > 0 &&
+        rdm_read_header_from_data(driver->dmx.data,
+                                  (size_t)driver->dmx.size, &header);
     if (is_rdm) {
-      return 0;  // Do not allow asynchronous writes while sending RDM
+      taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+      xSemaphoreGiveRecursive(driver->mux);
+      return 0;
     }
   }
 
-  // Flip the DMX bus to write mode
   if (dmx_uart_get_rts(dmx_num) == 1) {
     dmx_uart_set_rts(dmx_num, 0);
   }
 
-  // Copy data from the source to the driver buffer asynchronously
-  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
   memcpy(driver->dmx.data + offset, source, size);
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  xSemaphoreGiveRecursive(driver->mux);
 
   return size;
 }
@@ -138,12 +173,15 @@ int dmx_write_slot(dmx_port_t dmx_num, size_t slot_num, uint8_t value) {
   DMX_CHECK(slot_num < DMX_PACKET_SIZE_MAX, -1, "slot_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), -1, "driver is not installed");
 
-  dmx_write_offset(dmx_num, slot_num, &value, 1);
+  if (dmx_write_offset(dmx_num, slot_num, &value, 1) != 1) {
+    return -1;
+  }
 
   return value;
 }
 
-size_t dmx_receive_num(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
+/* Independent DMX-only receive path. */
+size_t dmx_receive_dmx(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
                        TickType_t wait_ticks) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
@@ -151,16 +189,6 @@ size_t dmx_receive_num(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
   DMX_CHECK(dmx_driver_is_enabled(dmx_num), 0, "driver is not enabled");
 
   if (size > DMX_PACKET_SIZE_MAX) size = DMX_PACKET_SIZE_MAX;
-
-  if (!dmx_wait_sent(dmx_num, wait_ticks)) {
-    if (packet != NULL) {
-      packet->err = DMX_ERR_TIMEOUT;
-      packet->sc = -1;
-      packet->size = 0;
-      packet->is_rdm = 0;
-    }
-    return 0;
-  }
 
   dmx_rx_lease_t lease = {0};
   if (!dmx_receive_pool_next(dmx_num, &lease, wait_ticks)) {
@@ -196,21 +224,35 @@ size_t dmx_receive_num(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  if (copy_size > 0) {
-    memcpy(driver->rx_snapshot_data, lease.data, copy_size);
-  }
-  driver->rx_snapshot_size = copy_size;
-  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-
   const dmx_err_t frame_error = lease.metadata.error;
   const int start_code = lease.metadata.start_code;
 
-  const bool released = dmx_pool_release_lease(dmx_num, &lease);
+  /* Keep the buffer pointer before release invalidates the lease.
+   * The pool spinlock prevents reuse until the snapshot is copied. */
+  const uint8_t *const frame_data = lease.data;
+
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  const bool released = dmx_rx_pool_release(&driver->rx_pool, &lease);
+  if (released) {
+    if (copy_size > 0) {
+      memcpy(driver->rx_snapshot_data, frame_data, copy_size);
+    }
+    driver->rx_snapshot_size = copy_size;
+  }
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
   if (!released) {
     ESP_LOGE(TAG, "Failed to release DMX RX lease");
+    if (packet != NULL) {
+      packet->err = DMX_ERR_TIMEOUT;
+      packet->sc = -1;
+      packet->size = 0;
+      packet->is_rdm = 0;
+    }
     return 0;
   }
+
+  dmx_driver_lease_released(dmx_num);
 
   if (packet != NULL) {
     packet->err = frame_error;
@@ -220,6 +262,277 @@ size_t dmx_receive_num(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
   }
 
   return copy_size;
+}
+
+/* Immediate mixed receive. Prefer RDM over DMX. */
+static size_t dmx_receive_mixed_now(dmx_port_t dmx_num,
+                                    dmx_packet_t *packet, size_t size) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
+  DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
+  DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
+  DMX_CHECK(dmx_driver_is_enabled(dmx_num), 0, "driver is not enabled");
+
+  dmx_driver_t *const driver = _dmx_driver_guard.driver;
+
+  if (packet != NULL) {
+    packet->err = DMX_ERR_TIMEOUT;
+    packet->sc = -1;
+    packet->size = 0;
+    packet->is_rdm = 0;
+  }
+
+  if (size == 0) {
+    return 0;
+  }
+
+  if (size > DMX_PACKET_SIZE_MAX) {
+    size = DMX_PACKET_SIZE_MAX;
+  }
+
+  if (xSemaphoreTakeRecursive(driver->mux, 0)) {
+    const TaskHandle_t this_task = xTaskGetCurrentTaskHandle();
+
+    /* Do not replace a request owned by another consumer. */
+    if (driver->rx_pending_rdm_valid &&
+        driver->rx_pending_rdm_owner != this_task &&
+        dmx_rdm_request_is_recent(&driver->rx_pending_rdm_lease)) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return 0;
+    }
+
+    /* A new legacy receive abandons the previous pending request. */
+    if (!dmx_pending_rdm_release(dmx_num, driver)) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return 0;
+    }
+
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    const bool responder_allowed =
+        driver->is_enabled &&
+        driver->controller_owner == NULL &&
+        driver->discovery_owner == NULL;
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+    dmx_rx_lease_t lease = {0};
+
+    if (responder_allowed &&
+        dmx_rdm_pool_acquire(dmx_num, &lease, 0)) {
+      size_t copy_size = lease.metadata.size;
+
+      if (copy_size > size) {
+        copy_size = size;
+      }
+
+      taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+      const bool valid =
+          copy_size > 0 &&
+          dmx_rx_pool_lease_is_valid(&driver->rx_pool, &lease);
+
+      if (valid) {
+        memcpy(driver->rx_snapshot_data, lease.data, copy_size);
+        driver->rx_snapshot_size = copy_size;
+      }
+      taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+      if (!valid) {
+        dmx_pool_release_lease(dmx_num, &lease);
+        xSemaphoreGiveRecursive(driver->mux);
+        return 0;
+      }
+
+      if (!dmx_pending_rdm_store(dmx_num, driver, &lease)) {
+        xSemaphoreGiveRecursive(driver->mux);
+        return 0;
+      }
+
+      if (packet != NULL) {
+        packet->err = (dmx_err_t)driver->rx_pending_rdm_lease.metadata.error;
+        packet->sc = driver->rx_pending_rdm_lease.metadata.start_code;
+        packet->size = (int)copy_size;
+        packet->is_rdm = 1;
+      }
+
+      xSemaphoreGiveRecursive(driver->mux);
+      return copy_size;
+    }
+
+    xSemaphoreGiveRecursive(driver->mux);
+  } else {
+    /* Do not bypass pending-request cleanup when the mutex is busy. */
+    return 0;
+  }
+
+  return dmx_receive_dmx(dmx_num, packet, size, 0);
+}
+
+/* Mixed receive uses a binary wake hint. The individual counting
+ * semaphores remain the authoritative READY frame counters.
+ */
+size_t dmx_receive_num(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
+                       TickType_t wait_ticks) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
+  DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
+  DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
+  DMX_CHECK(dmx_driver_is_enabled(dmx_num), 0, "driver is not enabled");
+
+  dmx_driver_t *const driver = _dmx_driver_guard.driver;
+
+  if (packet != NULL) {
+    packet->err = DMX_ERR_TIMEOUT;
+    packet->sc = -1;
+    packet->size = 0;
+    packet->is_rdm = 0;
+  }
+
+  if (size == 0) {
+    return 0;
+  }
+
+  TimeOut_t timeout;
+  TickType_t remaining = wait_ticks;
+  vTaskSetTimeOutState(&timeout);
+
+  for (;;) {
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    const bool enabled = driver->is_enabled;
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+    if (!enabled) {
+      return 0;
+    }
+
+    /* Always inspect the queues before sleeping. A publication
+     * between this check and the semaphore take leaves a wake hint.
+     */
+    if (xSemaphoreTakeRecursive(driver->mux, remaining) != pdTRUE) {
+      return 0;
+    }
+
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    const bool still_enabled = driver->is_enabled;
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+    if (!still_enabled) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return 0;
+    }
+
+    const size_t received =
+        dmx_receive_mixed_now(dmx_num, packet, size);
+
+    xSemaphoreGiveRecursive(driver->mux);
+
+    if (received > 0) {
+      return received;
+    }
+
+    if (remaining == 0 ||
+        xTaskCheckForTimeOut(&timeout, &remaining) == pdTRUE) {
+      return 0;
+    }
+
+    /* No driver mutex or pool spinlock is held while waiting. */
+    if (xSemaphoreTake(driver->rx_mixed_ready, remaining) != pdTRUE) {
+      return 0;
+    }
+
+    /* A wake hint is not a frame token. Recheck RDM and DMX. */
+  }
+}
+
+bool rdm_receive_request(dmx_port_t dmx_num, TickType_t wait_ticks) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
+  DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
+  DMX_CHECK(dmx_driver_is_installed(dmx_num), false,
+            "driver is not installed");
+  DMX_CHECK(dmx_driver_is_enabled(dmx_num), false,
+            "driver is not enabled");
+
+  dmx_driver_t *const driver = _dmx_driver_guard.driver;
+  const TaskHandle_t this_task = xTaskGetCurrentTaskHandle();
+
+  TimeOut_t timeout;
+  TickType_t remaining = wait_ticks;
+  vTaskSetTimeOutState(&timeout);
+
+  for (;;) {
+    if (xSemaphoreTakeRecursive(driver->mux, remaining) != pdTRUE) {
+      return false;
+    }
+
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    const bool enabled = driver->is_enabled;
+    const bool allowed =
+        enabled &&
+        driver->controller_owner == NULL &&
+        driver->discovery_owner == NULL;
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+    if (!enabled) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return false;
+    }
+
+    if (driver->rx_pending_rdm_valid &&
+        driver->rx_pending_rdm_owner != this_task &&
+        dmx_rdm_request_is_recent(&driver->rx_pending_rdm_lease)) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return false;
+    }
+
+    if (!dmx_pending_rdm_release(dmx_num, driver)) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return false;
+    }
+
+    bool discarded = false;
+
+    if (allowed) {
+      dmx_rx_lease_t lease = {0};
+
+      if (dmx_rdm_pool_acquire(dmx_num, &lease, 0)) {
+        rdm_header_t header = {0};
+
+        const bool valid =
+            lease.metadata.error == DMX_OK &&
+            dmx_rdm_request_is_recent(&lease) &&
+            rdm_read_header_with_lease(dmx_num, &lease, &header) &&
+            rdm_cc_is_valid(header.cc) &&
+            rdm_cc_is_request(header.cc);
+
+        if (valid) {
+          const bool stored = dmx_pending_rdm_store(dmx_num, driver, &lease);
+          xSemaphoreGiveRecursive(driver->mux);
+          return stored;
+        }
+
+        if (!dmx_pool_release_lease(dmx_num, &lease)) {
+          xSemaphoreGiveRecursive(driver->mux);
+          return false;
+        }
+
+        discarded = true;
+      }
+    }
+
+    xSemaphoreGiveRecursive(driver->mux);
+
+    if (remaining == 0 ||
+        xTaskCheckForTimeOut(&timeout, &remaining) == pdTRUE) {
+      return false;
+    }
+
+    /* Inspect remaining queued frames after discarding a candidate.
+     * This is queue draining, not periodic polling.
+     */
+    if (discarded) {
+      continue;
+    }
+
+    /* Never wait while holding the driver mutex or pool spinlock. */
+    if (xSemaphoreTake(driver->rx_request_ready, remaining) != pdTRUE) {
+      return false;
+    }
+  }
 }
 
 size_t dmx_receive(dmx_port_t dmx_num, dmx_packet_t *packet,
@@ -245,31 +558,42 @@ static bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
   TimeOut_t timeout;
   vTaskSetTimeOutState(&timeout);
 
-  if (!xSemaphoreTakeRecursive(driver->mux, wait_ticks)) {
-    return false;
-  }
+  const TickType_t poll_ticks =
+      pdMS_TO_TICKS(10) > 0 ? pdMS_TO_TICKS(10) : 1;
 
-  if (wait_ticks != 0 && xTaskCheckForTimeOut(&timeout, &wait_ticks)) {
-    xSemaphoreGiveRecursive(driver->mux);
-    return false;
-  }
-
-
-  if (dmx_uart_get_rts(dmx_num) == 0) {
-    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-    driver->dmx.progress = DMX_PROGRESS_STALE;
-    driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
-    dmx_uart_set_rts(dmx_num, 1);
-    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-  }
-
-  xSemaphoreGiveRecursive(driver->mux);
-
-  const TickType_t poll_ticks = pdMS_TO_TICKS(10);
-  bool token_acquired = false;
-
-  while (!token_acquired) {
+  /* READY DMX frames are independent of bus ownership.
+   * Only physical bus turnaround requires the driver mutex. */
+  for (;;) {
     if (!dmx_driver_is_enabled(dmx_num)) {
+      return false;
+    }
+
+    if (xSemaphoreTake(driver->rx_dmx_ready, 0)) {
+      break;
+    }
+
+    /* Never interrupt an active controller transaction or transmission. */
+    if (xSemaphoreTakeRecursive(driver->mux, 0)) {
+      taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+      if (driver->is_enabled &&
+          driver->controller_owner == NULL &&
+          driver->discovery_owner == NULL &&
+          driver->dmx.status != DMX_STATUS_SENDING &&
+          dmx_uart_get_rts(dmx_num) == 0) {
+        driver->dmx.progress = DMX_PROGRESS_STALE;
+        driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
+        dmx_uart_set_rts(dmx_num, 1);
+      }
+      taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+      xSemaphoreGiveRecursive(driver->mux);
+    }
+
+    if (wait_ticks == 0) {
+      return false;
+    }
+
+    if (wait_ticks != portMAX_DELAY &&
+        xTaskCheckForTimeOut(&timeout, &wait_ticks)) {
       return false;
     }
 
@@ -278,45 +602,30 @@ static bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
       wait_slice = wait_ticks;
     }
 
-    token_acquired = xSemaphoreTake(driver->rx_dmx_ready, wait_slice);
-
-    if (!token_acquired &&
-        wait_ticks != portMAX_DELAY &&
-        xTaskCheckForTimeOut(&timeout, &wait_ticks)) {
-      return false;
+    if (xSemaphoreTake(driver->rx_dmx_ready, wait_slice)) {
+      break;
     }
   }
 
-  if (!dmx_driver_is_enabled(dmx_num)) {
-    xSemaphoreGive(driver->rx_dmx_ready);
-    return false;
-  }
-
-  if (!xSemaphoreTakeRecursive(driver->mux, wait_ticks)) {
-    xSemaphoreGive(driver->rx_dmx_ready);
-    return false;
-  }
-
-  if (wait_ticks != 0 && xTaskCheckForTimeOut(&timeout, &wait_ticks)) {
-    xSemaphoreGiveRecursive(driver->mux);
-    xSemaphoreGive(driver->rx_dmx_ready);
-    return false;
-  }
-
-  if (!dmx_driver_is_enabled(dmx_num)) {
-    xSemaphoreGiveRecursive(driver->mux);
-    xSemaphoreGive(driver->rx_dmx_ready);
-    return false;
-  }
-
+  /* Pool ownership is protected by the spinlock, not the bus mutex. */
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  bool acquired = dmx_rx_pool_acquire(
-      &driver->rx_pool, DMX_RX_FRAME_KIND_DMX, lease);
+
+  const bool allowed = driver->is_enabled;
+  const bool acquired =
+      allowed &&
+      dmx_rx_pool_acquire(&driver->rx_pool,
+                          DMX_RX_FRAME_KIND_DMX, lease);
+
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
-  if (!acquired) {
+  if (!allowed) {
+    /* Disabled driver: the READY frame has not been consumed. */
     xSemaphoreGive(driver->rx_dmx_ready);
-    xSemaphoreGiveRecursive(driver->mux);
+    return false;
+  }
+
+  if (!acquired) {
+    /* No corresponding READY frame: discard the inconsistent token. */
     return false;
   }
 
@@ -324,11 +633,9 @@ static bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     dmx_rx_pool_release(&driver->rx_pool, lease);
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-    xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
 
-  xSemaphoreGiveRecursive(driver->mux);
   return true;
 }
 
@@ -340,30 +647,92 @@ bool dmx_rdm_pool_acquire(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
   DMX_CHECK(dmx_driver_is_enabled(dmx_num), false, "driver is not enabled");
 
   dmx_driver_t *const driver = _dmx_driver_guard.driver;
+  const TaskHandle_t this_task = xTaskGetCurrentTaskHandle();
   memset(lease, 0, sizeof(*lease));
 
-  /* Recursive acquisition permits the controller to retain its outer mutex
-   * while waiting for the response. Other tasks cannot claim this frame. */
-  if (!xSemaphoreTakeRecursive(driver->mux, 0)) return false;
-  xSemaphoreGiveRecursive(driver->mux);
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
 
-  if (!xSemaphoreTake(driver->rx_rdm_ready, wait_ticks)) return false;
+  const bool controller_owned =
+      driver->controller_owner == this_task;
 
-  if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
-    xSemaphoreGive(driver->rx_rdm_ready);
+  const bool controller_active =
+      driver->controller_owner != NULL;
+
+  const bool discovery_active =
+      driver->discovery_owner != NULL;
+
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  /* Only the active controller transaction may consume RDM
+   * frames during a discovery session. */
+  if ((controller_active || discovery_active) && !controller_owned) {
+    return false;
+  }
+
+  bool mux_held = false;
+
+  if (!controller_owned) {
+    /* Responders may only acquire immediately, under the bus mutex.
+     * This serializes token acquisition with controller ownership claims. */
+    if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
+      return false;
+    }
+
+    mux_held = true;
+    wait_ticks = 0;
+
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+    const bool allowed =
+        driver->is_enabled &&
+        driver->controller_owner == NULL &&
+        driver->discovery_owner == NULL;
+
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+    if (!allowed) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return false;
+    }
+  }
+
+  /* Only the logical controller owner may block here without the mutex. */
+  if (!xSemaphoreTake(driver->rx_rdm_ready, wait_ticks)) {
+    if (mux_held) {
+      xSemaphoreGiveRecursive(driver->mux);
+    }
     return false;
   }
 
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  const bool allowed =
+      driver->is_enabled &&
+      (controller_owned
+           ? driver->controller_owner == this_task &&
+                 (driver->discovery_owner == NULL ||
+                  driver->discovery_owner == this_task)
+           : driver->controller_owner == NULL &&
+                 driver->discovery_owner == NULL);
+
   const bool acquired =
-      dmx_rx_pool_acquire(&driver->rx_pool, DMX_RX_FRAME_KIND_RDM, lease);
+      allowed &&
+      dmx_rx_pool_acquire(&driver->rx_pool,
+                          DMX_RX_FRAME_KIND_RDM, lease);
+
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
-  if (!acquired) {
-    /* Preserve token accounting if the semaphore and pool are temporarily
-     * inconsistent. Do not silently consume a READY notification. */
-    xSemaphoreGiveRecursive(driver->mux);
+  if (!allowed) {
+    /* The READY frame has not been consumed. */
     xSemaphoreGive(driver->rx_rdm_ready);
+  }
+
+  if (mux_held) {
+    xSemaphoreGiveRecursive(driver->mux);
+  }
+
+  if (!acquired) {
+    /* Do not restore an inconsistent token without a READY frame. */
     return false;
   }
 
@@ -371,13 +740,13 @@ bool dmx_rdm_pool_acquire(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     dmx_rx_pool_release(&driver->rx_pool, lease);
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-    xSemaphoreGiveRecursive(driver->mux);
+    memset(lease, 0, sizeof(*lease));
     return false;
   }
 
-  xSemaphoreGiveRecursive(driver->mux);
   return true;
 }
+
 bool dmx_pool_release_lease(dmx_port_t dmx_num, dmx_rx_lease_t *lease) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
@@ -396,6 +765,41 @@ bool dmx_pool_release_lease(dmx_port_t dmx_num, dmx_rx_lease_t *lease) {
   if (released) dmx_driver_lease_released(dmx_num);
 
   return released;
+}
+
+bool dmx_rdm_request_is_recent(const dmx_rx_lease_t *lease) {
+  const int64_t observed = lease->metadata.completion_observed_us;
+  const int64_t now = dmx_timer_get_micros_since_boot();
+  return observed > 0 && now >= observed && now - observed < 2000;
+}
+
+bool dmx_pending_rdm_release(dmx_port_t port, dmx_driver_t *driver) {
+  (void)port;
+  if (driver->rx_responder_snapshot != NULL) return false;
+  memset(&driver->rx_pending_rdm_lease, 0,
+         sizeof(driver->rx_pending_rdm_lease));
+  driver->rx_pending_rdm_owner = NULL;
+  driver->rx_pending_rdm_valid = false;
+  return true;
+}
+
+/* Caller owns the mutex and the source pool lease. */
+static bool dmx_pending_rdm_store(dmx_port_t port, dmx_driver_t *driver,
+                                  dmx_rx_lease_t *lease) {
+  dmx_rx_lease_t view = *lease;
+  const size_t size = view.metadata.size;
+  if (size == 0 || size > sizeof(driver->rx_pending_rdm_data)) {
+    dmx_pool_release_lease(port, lease);
+    return false;
+  }
+  memcpy(driver->rx_pending_rdm_data, view.data, size);
+  if (!dmx_pool_release_lease(port, lease)) return false;
+  view.owner = NULL;
+  view.data = driver->rx_pending_rdm_data;
+  driver->rx_pending_rdm_lease = view;
+  driver->rx_pending_rdm_owner = xTaskGetCurrentTaskHandle();
+  driver->rx_pending_rdm_valid = true;
+  return true;
 }
 
 static size_t dmx_rx_lease_copy(dmx_port_t dmx_num,
@@ -432,10 +836,30 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
     return 0;
   }
 
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  const TaskHandle_t owner_task = xTaskGetCurrentTaskHandle();
+
+  const bool owner_allowed =
+      (driver->controller_owner == NULL ||
+       driver->controller_owner == owner_task) &&
+      (driver->discovery_owner == NULL ||
+       driver->discovery_owner == owner_task);
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  if (!owner_allowed) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return 0;
+  }
+
   // Block until the driver is done sending
   if (!dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23))) {
     xSemaphoreGiveRecursive(driver->mux);
     return 0;
+  }
+
+  // Normalize the public size before any parser accesses the TX buffer.
+  if (size == 0 || size > DMX_PACKET_SIZE_MAX) {
+    size = DMX_PACKET_SIZE_MAX;
   }
 
   // Determine if the packet was an RDM packet
@@ -447,11 +871,11 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
   }
 
   // Determine if this device is the controller
-  driver->is_controller = !is_rdm || rdm_cc_is_request(header.cc);
+  const bool is_controller = !is_rdm || rdm_cc_is_request(header.cc);
 
   // Determine if it is necessary to set a hardware timeout alarm
   int64_t timer_alarm;
-  if (driver->is_controller) {
+  if (is_controller) {
     if (driver->dmx.last_controller_pid != RDM_PID_DISC_UNIQUE_BRANCH) {
       if (driver->dmx.responder_sent_last ||
           driver->dmx.last_controller_pid == 0 ||
@@ -462,11 +886,8 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
       }
     } else {
       if (driver->dmx.responder_sent_last) {
-        /* This is a condition in which the RDM controller sends an
-          RDM_PID_DISC_UNIQUE_BRANCH message and a valid response has already
-          been received. The RDM standard doesn't specify how long the RDM
-          controller should wait before sending the next RDM request. Therefore
-          this value is customizable by the user in the Kconfig.*/
+        /* Preserve the full discovery window even after a valid response.
+         * Configuration may extend, but not shorten, the minimum spacing. */
         timer_alarm = RDM_TIMING_CONTROLLER_DISCOVERY_TRANSACTION_MIN;
       } else {
         timer_alarm = RDM_TIMING_CONTROLLER_DISCOVERY_TO_REQUEST_MIN;
@@ -476,46 +897,61 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
     timer_alarm = RDM_TIMING_RESPONDER_MIN;
   }
 
+  const dmx_rx_lease_t *response = driver->rx_responder_snapshot;
+
   // If necessary, set an alarm to wait the minimum duration before sending
   int64_t timer_elapsed;
   const TaskHandle_t this_task_handle = xTaskGetCurrentTaskHandle();
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  timer_elapsed =
-      dmx_timer_get_micros_since_boot() - driver->dmx.controller_eop_timestamp;
+  const int64_t timing_origin = response != NULL
+      ? response->metadata.completion_observed_us
+      : driver->dmx.controller_eop_timestamp;
+  timer_elapsed = dmx_timer_get_micros_since_boot() - timing_origin;
   if (timer_elapsed < timer_alarm) {
     dmx_timer_set_counter(dmx_num, timer_elapsed);
     dmx_timer_set_alarm(dmx_num, timer_alarm, false);
-    dmx_timer_start(dmx_num);
     driver->task_waiting = this_task_handle;
+    dmx_timer_start(dmx_num);
   }
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
   // Block if an alarm was set
   if (timer_elapsed < timer_alarm) {
-    if (!xTaskNotifyWait(0, UINT32_MAX, NULL, dmx_ms_to_ticks(20))) {
-      #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
-            abort();
-      #else
-            __unreachable();
-      #endif
-    }
-    driver->task_waiting = NULL;
-  }
+    const bool notified =
+        xTaskNotifyWait(0, UINT32_MAX, NULL, dmx_ms_to_ticks(20));
 
-  // Return early if it is too late to send a response packet
-  if (!driver->is_controller) {
-    if (timer_elapsed > RDM_TIMING_RESPONDER_MAX) {
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    driver->task_waiting = NULL;
+    dmx_timer_stop(dmx_num);
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+    if (!notified) {
       xSemaphoreGiveRecursive(driver->mux);
       return 0;
     }
   }
 
-  // Turn the DMX bus around and get the send size
+  // Recalculate elapsed time after the timer wait.
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  if (dmx_uart_get_rts(dmx_num) == 1) {
-    dmx_uart_set_rts(dmx_num, 0);
-  }
+  timer_elapsed = dmx_timer_get_micros_since_boot() - timing_origin;
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  /* A notification must never bypass the minimum RDM timing. */
+  if (timer_elapsed < timer_alarm) {
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    dmx_timer_stop(dmx_num);
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+    xSemaphoreGiveRecursive(driver->mux);
+    return 0;
+  }
+
+  // Return early if it is too late to send a response packet
+  if (!is_controller) {
+    if (timer_elapsed > RDM_TIMING_RESPONDER_MAX) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return 0;
+    }
+  }
 
   // Determine the size of the packet to send
   if (is_rdm) {
@@ -528,35 +964,47 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
   } else if (size == 0 || size > DMX_PACKET_SIZE_MAX) {
     size = DMX_PACKET_SIZE_MAX;  // Send a standard DMX packet
   }
+  // Commit TX state only after the final transaction check.
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  driver->dmx.size = size;
-  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-
-  // Record information about the packet that is being sent
-  if (driver->is_controller) {
-    rdm_pid_t pid = is_rdm ? header.pid : 0;
-    bool was_broadcast = is_rdm ? rdm_uid_is_broadcast(&header.dest_uid) : 0;
-    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-    driver->dmx.last_controller_pid = pid;
-    driver->dmx.last_request_was_broadcast = was_broadcast;
-    driver->dmx.responder_sent_last = false;
+  if (!driver->is_enabled ||
+      (response != NULL &&
+       (is_controller ||
+        response->metadata.completion_observed_us !=
+            driver->rx_request_observed_us ||
+        !dmx_rdm_request_is_recent(response) ||
+        (dmx_uart_get_interrupt_status(dmx_num) & DMX_INTR_RX_ALL) != 0 ||
+        dmx_uart_get_rxfifo_len(dmx_num) != 0))) {
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+    xSemaphoreGiveRecursive(driver->mux);
+    return 0;
+  }
+  driver->rx_request_observed_us = 0;
+  driver->is_controller = is_controller;
+  driver->dmx.size = size;
+  if (is_controller) {
+    const rdm_pid_t pid = is_rdm ? header.pid : 0;
+    driver->dmx.last_controller_pid = pid;
+    driver->dmx.last_request_was_broadcast =
+        is_rdm && rdm_uid_is_broadcast(&header.dest_uid);
+    driver->dmx.responder_sent_last = false;
     if (pid != 0) {
       ++driver->rdm.tn;
+      driver->controller_tx_done_observed_us = 0;
+      driver->controller_rx_sequence_min = driver->rx_pool.next_sequence;
     }
   } else {
-    rdm_pid_t pid = is_rdm ? header.pid : 0;
-    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-    driver->dmx.last_responder_pid = pid;
+    driver->dmx.last_responder_pid = header.pid;
     driver->dmx.responder_sent_last = true;
-    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  }
+
+  if (dmx_uart_get_rts(dmx_num) == 1) {
+    dmx_uart_set_rts(dmx_num, 0);
   }
 
   // Determine if a DMX break is required and send the packet
   if (is_rdm && header.cc == RDM_CC_DISC_COMMAND_RESPONSE &&
       header.pid == RDM_PID_DISC_UNIQUE_BRANCH) {
     // RDM discovery responses do not send a DMX break - write immediately
-    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     driver->dmx.status = DMX_STATUS_SENDING;
 
     int write_len = driver->dmx.size;
@@ -568,15 +1016,25 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
   } else {
     // Send the packet by starting the DMX break
-    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     driver->dmx.head = 0;
     driver->dmx.progress = DMX_PROGRESS_IN_BREAK;
     driver->dmx.status = DMX_STATUS_SENDING;
+    uint32_t tx_break_len = driver->break_len;
+    driver->tx_mab_len = driver->mab_len;
+    if (is_rdm) {
+      if (tx_break_len < RDM_BREAK_LEN_MIN_US)
+        tx_break_len = RDM_BREAK_LEN_MIN_US;
+      if (tx_break_len > RDM_BREAK_LEN_MAX_US)
+        tx_break_len = RDM_BREAK_LEN_MAX_US;
+      if (driver->tx_mab_len < RDM_MAB_LEN_MIN_US)
+        driver->tx_mab_len = RDM_MAB_LEN_MIN_US;
+      if (driver->tx_mab_len > RDM_MAB_LEN_MAX_US)
+        driver->tx_mab_len = RDM_MAB_LEN_MAX_US;
+    }
     dmx_timer_set_counter(dmx_num, 0);
-    dmx_timer_set_alarm(dmx_num, driver->break_len, true);
-    dmx_timer_start(dmx_num);
-
+    dmx_timer_set_alarm(dmx_num, tx_break_len, true);
     dmx_uart_invert_tx(dmx_num, 1);
+    dmx_timer_start(dmx_num);
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
   }
 
@@ -604,36 +1062,81 @@ bool dmx_wait_sent(dmx_port_t dmx_num, TickType_t wait_ticks) {
   // Block until the mutex can be taken
   TimeOut_t timeout;
   vTaskSetTimeOutState(&timeout);
-  if (!xSemaphoreTakeRecursive(driver->mux, wait_ticks) ||
-      (wait_ticks && xTaskCheckForTimeOut(&timeout, &wait_ticks))) {
+  if (!xSemaphoreTakeRecursive(driver->mux, wait_ticks)) {
     return false;
   }
 
-  // Determine if the task needs to block
-  bool result = true;
-  if (wait_ticks > 0) {
-    bool task_waiting = false;
-    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-    if (driver->dmx.status == DMX_STATUS_SENDING) {
-      driver->task_waiting = xTaskGetCurrentTaskHandle();
-      task_waiting = true;
-    }
-    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-
-    // Wait for a notification that the driver is done sending
-    if (task_waiting) {
-      result = xTaskNotifyWait(0, UINT32_MAX, NULL, wait_ticks);
-      driver->task_waiting = NULL;
-    }
-  } else {
-    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-    if (driver->dmx.status == DMX_STATUS_SENDING) {
-      result = false;
-    }
-    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  if (wait_ticks && xTaskCheckForTimeOut(&timeout, &wait_ticks)) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return false;
   }
 
-  // Give the mutex back and return
+  /* Do not replace the controller's TX waiter during its transaction. */
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  const TaskHandle_t owner_task = xTaskGetCurrentTaskHandle();
+
+  const bool owner_allowed =
+      (driver->controller_owner == NULL ||
+       driver->controller_owner == owner_task) &&
+      (driver->discovery_owner == NULL ||
+       driver->discovery_owner == owner_task);
+
+  const bool already_sent =
+      driver->dmx.status != DMX_STATUS_SENDING;
+
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  if (!owner_allowed) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return already_sent;
+  }
+
+  /* Notifications are wake-up hints, not proof of TX completion.
+   * Always verify the actual transmission state. */
+  bool result = false;
+  const TaskHandle_t this_task = xTaskGetCurrentTaskHandle();
+
+  for (;;) {
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+    if (driver->dmx.status != DMX_STATUS_SENDING) {
+      result = true;
+      taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+      break;
+    }
+
+    if (wait_ticks == 0) {
+      taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+      break;
+    }
+
+    driver->task_waiting = this_task;
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+    const bool notified =
+        xTaskNotifyWait(0, UINT32_MAX, NULL, wait_ticks);
+
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+    if (driver->task_waiting == this_task) {
+      driver->task_waiting = NULL;
+    }
+
+    result = driver->dmx.status != DMX_STATUS_SENDING;
+
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+    if (result || !notified) {
+      break;
+    }
+
+    if (wait_ticks != portMAX_DELAY &&
+        xTaskCheckForTimeOut(&timeout, &wait_ticks)) {
+      break;
+    }
+  }
+
   xSemaphoreGiveRecursive(driver->mux);
   return result;
 }

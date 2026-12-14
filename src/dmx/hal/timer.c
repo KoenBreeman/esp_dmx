@@ -26,14 +26,35 @@ static bool DMX_ISR_ATTR dmx_timer_isr(
   const dmx_port_t dmx_num = driver->dmx_num;
   int task_awoken = false;
 
-  if (driver->dmx.status == DMX_STATUS_SENDING) {
+  taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+  /* A stopped timer may still have a callback pending. It must not
+   * advance TX or notify a waiter after cancellation. */
+  if (!dmx_timer_context[dmx_num].is_running) {
+    taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+    return false;
+  }
+  if (driver->controller_start_deadline_us != 0) {
+    const int64_t remaining = driver->controller_start_deadline_us -
+                              dmx_timer_get_micros_since_boot();
+    if (remaining > 0) {
+      /* A pending alarm from an earlier timer phase must not expire SOP. */
+      dmx_timer_set_counter(dmx_num, 0);
+      dmx_timer_set_alarm(dmx_num, (uint64_t)remaining, false);
+    } else {
+      dmx_timer_stop(dmx_num);
+      driver->controller_start_deadline_us = 0;
+      xSemaphoreGiveFromISR(driver->rx_controller_start, &task_awoken);
+    }
+  } else if (driver->dmx.status == DMX_STATUS_SENDING) {
     if (driver->dmx.progress == DMX_PROGRESS_IN_BREAK) {
       dmx_uart_invert_tx(dmx_num, 0);
       driver->dmx.progress = DMX_PROGRESS_IN_MAB;
 
       // Reset the alarm for the end of the DMX mark-after-break
-      dmx_timer_set_alarm(dmx_num, driver->mab_len, false);
-    } else {
+      dmx_timer_set_counter(dmx_num, 0);
+      dmx_timer_set_alarm(dmx_num, driver->tx_mab_len, false);
+    } else if (driver->dmx.progress == DMX_PROGRESS_IN_MAB) {
+      driver->dmx.progress = DMX_PROGRESS_IN_DATA;
       // Write data to the UART
       int write_len = driver->dmx.size;
       dmx_uart_write_txfifo(dmx_num, driver->dmx.data, &write_len);
@@ -46,14 +67,13 @@ static bool DMX_ISR_ATTR dmx_timer_isr(
       dmx_uart_enable_interrupt(dmx_num, DMX_INTR_TX_ALL);
     }
   } else {
-    taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+    dmx_timer_stop(dmx_num);
     if (driver->task_waiting) {
       xTaskNotifyFromISR(driver->task_waiting, DMX_OK, eSetValueWithOverwrite,
                          &task_awoken);
     }
-    taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-    dmx_timer_stop(dmx_num);  // TODO: is this needed?
   }
+  taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
 
   return task_awoken;
 }

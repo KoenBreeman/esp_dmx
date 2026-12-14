@@ -146,6 +146,18 @@ static void rdm_default_identify_cb(dmx_port_t dmx_num, rdm_header_t *request,
   }
 }
 
+bool dmx_set_rx_ready_callback(dmx_port_t port,
+                               dmx_rx_ready_callback_t callback,
+                               void *context) {
+  DMX_DRIVER_GUARD_OR_RETURN(port, false);
+  dmx_driver_t *const driver = _dmx_driver_guard.driver;
+  taskENTER_CRITICAL(DMX_SPINLOCK(port));
+  driver->rx_ready_callback = callback;
+  driver->rx_ready_context = callback != NULL ? context : NULL;
+  taskEXIT_CRITICAL(DMX_SPINLOCK(port));
+  return true;
+}
+
 bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
                         const dmx_personality_t *personalities,
                         int personality_count) {
@@ -224,6 +236,8 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   }
 
   driver->mux = NULL;
+  driver->rx_ready_callback = NULL;
+  driver->rx_ready_context = NULL;
 #ifdef DMX_USE_SPINLOCK
   driver->spinlock = (dmx_spinlock_t)DMX_SPINLOCK_INIT;
 #endif
@@ -238,11 +252,18 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   driver->rx_rdm_ready =
       xSemaphoreCreateCounting(DMX_RX_POOL_BUFFER_COUNT, 0);
 
+  driver->rx_mixed_ready = xSemaphoreCreateBinary();
+  driver->rx_request_ready = xSemaphoreCreateBinary();
+  driver->rx_controller_start = xSemaphoreCreateBinary();
+  driver->controller_start_observed_us = 0;
+  driver->controller_start_deadline_us = 0;
+
   const bool rx_dmx_ready_allocated = driver->rx_dmx_ready != NULL;
   const bool rx_rdm_ready_allocated = driver->rx_rdm_ready != NULL;
 
   if (!mux_allocated || !rx_dmx_ready_allocated ||
-      !rx_rdm_ready_allocated) {
+      !rx_rdm_ready_allocated || driver->rx_mixed_ready == NULL ||
+      driver->rx_request_ready == NULL || driver->rx_controller_start == NULL) {
     // Cleanup on mutex allocation failure
     taskENTER_CRITICAL(&registry_mux);
     dmx_driver[dmx_num] = NULL;
@@ -256,6 +277,18 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
     }
     if (driver->rx_rdm_ready != NULL) {
       vSemaphoreDelete(driver->rx_rdm_ready);
+    }
+    if (driver->rx_mixed_ready != NULL) {
+      vSemaphoreDelete(driver->rx_mixed_ready);
+      driver->rx_mixed_ready = NULL;
+    }
+    if (driver->rx_request_ready != NULL) {
+      vSemaphoreDelete(driver->rx_request_ready);
+      driver->rx_request_ready = NULL;
+    }
+    if (driver->rx_controller_start != NULL) {
+      vSemaphoreDelete(driver->rx_controller_start);
+      driver->rx_controller_start = NULL;
     }
     if (driver->mux != NULL) {
       vSemaphoreDelete(driver->mux);
@@ -279,6 +312,7 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   *(uint8_t *)(&driver->uid.dev_id) += dmx_num;  // Increment last octect
   driver->break_len = RDM_BREAK_LEN_US;
   driver->mab_len = RDM_MAB_LEN_US;
+  driver->tx_mab_len = RDM_MAB_LEN_US;
 
   // Initialize the root device.
   driver->device.root.num = RDM_SUB_DEVICE_ROOT;
@@ -301,6 +335,18 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
     if (driver->device.root.parameters == NULL) {
       vSemaphoreDelete(driver->rx_dmx_ready);
       vSemaphoreDelete(driver->rx_rdm_ready);
+      if (driver->rx_mixed_ready != NULL) {
+        vSemaphoreDelete(driver->rx_mixed_ready);
+        driver->rx_mixed_ready = NULL;
+      }
+      if (driver->rx_request_ready != NULL) {
+        vSemaphoreDelete(driver->rx_request_ready);
+        driver->rx_request_ready = NULL;
+      }
+      if (driver->rx_controller_start != NULL) {
+        vSemaphoreDelete(driver->rx_controller_start);
+        driver->rx_controller_start = NULL;
+      }
       vSemaphoreDelete(driver->mux);
       taskENTER_CRITICAL(&registry_mux);
       dmx_driver[dmx_num] = NULL;
@@ -317,6 +363,7 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   }
   driver->is_controller = false;  // Assume false until dmx_send_num()
   driver->is_enabled = true;
+  driver->uart_isr_active = false;
 
   // Synchronization state
   driver->task_waiting = NULL;
@@ -324,18 +371,39 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   // Data buffer
   driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
   driver->dmx.size = DMX_PACKET_SIZE_MAX;
+  /* Initialize active and pending RDM receive state. */
+  memset(&driver->rx_current_rdm_lease, 0,
+         sizeof(driver->rx_current_rdm_lease));
+  memset(&driver->rx_pending_rdm_lease, 0,
+         sizeof(driver->rx_pending_rdm_lease));
+  driver->rx_responder_snapshot = NULL;
+  driver->rx_pending_rdm_owner = NULL;
+  driver->rx_pending_rdm_valid = false;
+
+  driver->controller_owner = NULL;
+  driver->controller_rx_sequence_min = 0;
+  driver->controller_tx_done_observed_us = 0;
+  driver->discovery_owner = NULL;
+
   memset(driver->dmx.data, 0, sizeof(driver->dmx.data));
   driver->dmx.status = DMX_STATUS_IDLE;
   driver->dmx.progress = DMX_PROGRESS_STALE;
   driver->dmx.last_controller_pid = 0;
   driver->dmx.controller_eop_timestamp = 0;
+  driver->rx_start_observed_us = 0;
+  driver->rx_request_observed_us = 0;
   driver->dmx.last_responder_pid = 0;
   driver->dmx.responder_sent_last = false;
   driver->dmx.last_request_pid = 0;
   driver->dmx.last_request_pid_repeats = 0;
 
-  // RX pool state
+  // RX pool and snapshot state
   driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
+  driver->rx_snapshot_size = 0;
+  memset(driver->rx_snapshot_data, 0,
+         sizeof(driver->rx_snapshot_data));
+  memset(driver->rx_staging_data, 0,
+         sizeof(driver->rx_staging_data));
   // RDM responder configuration
   driver->rdm.tn = 0;
 
@@ -425,6 +493,9 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
 
 bool dmx_driver_delete(dmx_port_t dmx_num) {
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
+
+  /* Pending snapshots own no pool or registry lease. */
+
   taskENTER_CRITICAL(&registry_mux);
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
@@ -533,6 +604,18 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
   // Free RX ready semaphores
   vSemaphoreDelete(driver->rx_dmx_ready);
   vSemaphoreDelete(driver->rx_rdm_ready);
+  if (driver->rx_mixed_ready != NULL) {
+    vSemaphoreDelete(driver->rx_mixed_ready);
+    driver->rx_mixed_ready = NULL;
+  }
+  if (driver->rx_request_ready != NULL) {
+    vSemaphoreDelete(driver->rx_request_ready);
+    driver->rx_request_ready = NULL;
+  }
+  if (driver->rx_controller_start != NULL) {
+    vSemaphoreDelete(driver->rx_controller_start);
+    driver->rx_controller_start = NULL;
+  }
 
   // Free driver
   heap_caps_free(driver);
@@ -560,16 +643,49 @@ bool dmx_driver_disable(dmx_port_t dmx_num) {
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
+  /* Serialize disable with TX preparation and bus configuration. */
+  if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
+    return false;
+  }
+
   // Disable receive interrupts
   bool ret = false;
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  if (driver->dmx.status != DMX_STATUS_SENDING) {
+  if (driver->is_enabled &&
+      !driver->uart_isr_active &&
+      driver->controller_owner == NULL &&
+      driver->discovery_owner == NULL &&
+      driver->dmx.status != DMX_STATUS_SENDING) {
     dmx_uart_disable_interrupt(dmx_num, DMX_INTR_RX_ALL);
     dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
+
     driver->is_enabled = false;
+    driver->rx_start_observed_us = 0;
+    driver->rx_request_observed_us = 0;
+    driver->dmx.status = DMX_STATUS_IDLE;
+    driver->dmx.progress = DMX_PROGRESS_STALE;
+    driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
+
+    /* Reclaim the incomplete frame; READY frames and leases stay valid. */
+    if (driver->rx_active_index != DMX_RX_POOL_INVALID_INDEX) {
+      dmx_rx_pool_abort_active(&driver->rx_pool, driver->rx_active_index);
+      driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
+    }
+    /* Pending private requests cannot survive a bus disable. */
+    driver->rx_pending_rdm_valid = false;
+    driver->rx_pending_rdm_owner = NULL;
+    dmx_uart_rxfifo_reset(dmx_num);
+
     ret = true;
   }
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  xSemaphoreGiveRecursive(driver->mux);
+
+  if (ret) {
+    xSemaphoreGive(driver->rx_mixed_ready);
+    xSemaphoreGive(driver->rx_request_ready);
+  }
 
   return ret;
 }
@@ -583,17 +699,63 @@ bool dmx_driver_enable(dmx_port_t dmx_num) {
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
+  if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
+    return false;
+  }
+
   // Initialize driver flags and reenable interrupts
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  driver->dmx.head = -1;  // Wait for DMX break before reading data
-  driver->is_enabled = true;
+
+  if (driver->is_enabled ||
+      driver->controller_owner != NULL ||
+      driver->discovery_owner != NULL ||
+      driver->dmx.status == DMX_STATUS_SENDING) {
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+    xSemaphoreGiveRecursive(driver->mux);
+    return false;
+  }
+
+  /* Start a new receive cycle only after a valid BREAK. */
+  driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
+  driver->dmx.status = DMX_STATUS_IDLE;
+  driver->dmx.progress = DMX_PROGRESS_STALE;
+
   dmx_uart_rxfifo_reset(dmx_num);
   dmx_uart_txfifo_reset(dmx_num);
-  dmx_uart_enable_interrupt(dmx_num, DMX_INTR_RX_ALL);
   dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
+
+  driver->rx_start_observed_us = 0;
+  driver->rx_request_observed_us = 0;
+  driver->is_enabled = true;
+  dmx_uart_enable_interrupt(dmx_num, DMX_INTR_RX_ALL);
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
+  xSemaphoreGiveRecursive(driver->mux);
   return true;
+}
+
+/* Configuration changes must not interrupt an active transmission
+ * or a logical RDM controller transaction. */
+static bool dmx_bus_config_lock(dmx_port_t dmx_num,
+                                dmx_driver_t *driver) {
+  if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
+    return false;
+  }
+
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  const bool allowed =
+      driver->controller_owner == NULL &&
+      driver->discovery_owner == NULL &&
+      driver->dmx.status != DMX_STATUS_SENDING;
+
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  if (!allowed) {
+    xSemaphoreGiveRecursive(driver->mux);
+  }
+
+  return allowed;
 }
 
 bool dmx_set_pin(dmx_port_t dmx_num, int tx_pin, int rx_pin, int rts_pin) {
@@ -604,8 +766,17 @@ bool dmx_set_pin(dmx_port_t dmx_num, int tx_pin, int rx_pin, int rts_pin) {
   DMX_CHECK(dmx_rts_pin_is_valid(rts_pin), false, "rts_pin error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
 
-  return dmx_uart_set_pin(dmx_num, tx_pin, rx_pin,
-                          rts_pin);
+  dmx_driver_t *const driver = _dmx_driver_guard.driver;
+
+  if (!dmx_bus_config_lock(dmx_num, driver)) {
+    return false;
+  }
+
+  const bool result =
+      dmx_uart_set_pin(dmx_num, tx_pin, rx_pin, rts_pin);
+
+  xSemaphoreGiveRecursive(driver->mux);
+  return result;
 }
 
 bool dmx_driver_is_installed(dmx_port_t dmx_num) {
@@ -652,10 +823,17 @@ uint32_t dmx_set_baud_rate(dmx_port_t dmx_num, uint32_t baud_rate) {
     baud_rate = DMX_BAUD_RATE_MAX;
   }
 
+  dmx_driver_t *const driver = _dmx_driver_guard.driver;
+
+  if (!dmx_bus_config_lock(dmx_num, driver)) {
+    return 0;
+  }
+
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
   dmx_uart_set_baud_rate(dmx_num, baud_rate);
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
+  xSemaphoreGiveRecursive(driver->mux);
   return baud_rate;
 }
 
@@ -684,10 +862,17 @@ uint32_t dmx_set_break_len(dmx_port_t dmx_num, uint32_t break_len) {
     break_len = DMX_BREAK_LEN_MAX_US;
   }
 
+  dmx_driver_t *const driver = _dmx_driver_guard.driver;
+
+  if (!dmx_bus_config_lock(dmx_num, driver)) {
+    return 0;
+  }
+
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  dmx_driver[dmx_num]->break_len = break_len;
+  driver->break_len = break_len;
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
+  xSemaphoreGiveRecursive(driver->mux);
   return break_len;
 }
 
@@ -716,10 +901,17 @@ uint32_t dmx_set_mab_len(dmx_port_t dmx_num, uint32_t mab_len) {
     mab_len = DMX_MAB_LEN_MAX_US;
   }
 
+  dmx_driver_t *const driver = _dmx_driver_guard.driver;
+
+  if (!dmx_bus_config_lock(dmx_num, driver)) {
+    return 0;
+  }
+
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  dmx_driver[dmx_num]->mab_len = mab_len;
+  driver->mab_len = mab_len;
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
+  xSemaphoreGiveRecursive(driver->mux);
   return mab_len;
 }
 

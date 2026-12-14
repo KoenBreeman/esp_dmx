@@ -292,21 +292,58 @@ int dmx_write_slot(dmx_port_t dmx_num, size_t slot_num, uint8_t value);
 size_t dmx_receive_num(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
                        TickType_t wait_ticks);
 
+/** Receive only DMX frames, without consuming RDM frames. */
+size_t dmx_receive_dmx(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
+                       TickType_t wait_ticks);
+
+/** ISR notification only. Must be nonblocking, ISR-safe and IRAM-safe
+ * when the driver uses IRAM interrupts. Do not call driver APIs here.
+ * Set *task_awoken to pdTRUE if a higher-priority task is awakened;
+ * never clear it. Callback executes under the driver spinlock. */
+typedef void (*dmx_rx_ready_callback_t)(dmx_port_t port, void *context,
+                                       BaseType_t *task_awoken);
+
+/** Register or unregister (NULL) a DMX-ready notification callback.
+ * Task context only. Unregistration synchronizes with callback execution.
+ * After registration, check for already queued frames. */
+bool dmx_set_rx_ready_callback(dmx_port_t port,
+                               dmx_rx_ready_callback_t callback,
+                               void *context);
+
 /**
- * @brief Receives a DMX packet from the DMX bus. This is a blocking function.
- * This function first blocks until the DMX driver is idle and then it blocks
- * using a timeout until a new packet is received. This function will timeout
- * early according to RDM specification if an RDM packet is expected.
+ * @brief Wait for an RDM request without consuming DMX frames.
  *
- * @note This function uses FreeRTOS direct-to-task notifications to block and
- * unblock. Using task notifications on the same task that calls this function
- * can lead to undesired behavior and program instability.
+ * The request is retained internally for rdm_send_response(), which
+ * must be called by the same task. The next RDM receive abandons an
+ * unprocessed request.
+ *
+ * Use one RDM consumer per port. Do not combine this API with
+ * dmx_receive() or dmx_receive_num() on the same port.
+ * Independent dmx_receive_dmx() reception is supported.
+ *
+ * This function does not modify the DMX read snapshot.
+ *
+ * @param dmx_num DMX port.
+ * @param wait_ticks Maximum receive wait in RTOS ticks.
+ * @return True when a valid RDM request is available.
+ */
+bool rdm_receive_request(dmx_port_t dmx_num, TickType_t wait_ticks);
+
+/**
+ * @brief Receive a DMX or RDM frame from the bus.
+ *
+ * Eligible RDM frames take priority over queued DMX frames.
+ * The received data is available through dmx_read().
+ * An RDM request can be processed using rdm_send_response()
+ * from the same task.
+ *
+ * Use one mixed receive consumer per port. Do not combine mixed
+ * reception with independent DMX or RDM receive consumers.
  *
  * @param dmx_num The DMX port number.
- * @param[out] packet An optional pointer to a dmx_packet_t which contains
- * information about the received DMX packet.
- * @param wait_ticks The number of ticks to wait before this function times out.
- * @return The size of the received DMX packet or 0 if no packet was received.
+ * @param[out] packet Optional received frame information.
+ * @param wait_ticks Maximum receive wait in RTOS ticks.
+ * @return Number of received bytes, or zero on failure or timeout.
  */
 size_t dmx_receive(dmx_port_t dmx_num, dmx_packet_t *packet,
                    TickType_t wait_ticks);

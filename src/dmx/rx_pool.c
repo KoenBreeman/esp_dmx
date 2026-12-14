@@ -330,6 +330,8 @@ DMX_RX_ISR_ATTR bool dmx_rx_pool_publish_isr(
   buffer->metadata.size = metadata->size;
   buffer->metadata.start_code = metadata->start_code;
   buffer->metadata.error = metadata->error;
+  buffer->metadata.start_observed_us = metadata->start_observed_us;
+  buffer->metadata.completion_observed_us = metadata->completion_observed_us;
   buffer->metadata.dropped_before = metadata->dropped_before;
 
   buffer->state = DMX_RX_BUFFER_READY;

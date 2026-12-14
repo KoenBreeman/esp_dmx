@@ -2,14 +2,62 @@
 
 #include <string.h>
 
+#include "dmx/hal/include/timer.h"
 #include "dmx/include/driver.h"
 #include "dmx/include/service.h"
 #include "rdm/include/driver.h"
 #include "rdm/include/uid.h"
 
+/* Restore the saved TX data without changing the physical bus direction.
+ * The caller must hold driver->mux throughout this operation. */
+static bool rdm_restore_tx_buffer(dmx_port_t dmx_num,
+                                  dmx_driver_t *driver,
+                                  const uint8_t *data,
+                                  size_t size) {
+  if (size > DMX_PACKET_SIZE_MAX) {
+    return false;
+  }
+
+  if (!dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23))) {
+    return false;
+  }
+
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  const bool restored =
+      driver->dmx.status != DMX_STATUS_SENDING;
+
+  if (restored) {
+    memcpy(driver->dmx.data, data, size);
+  }
+
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  return restored;
+}
+
+/* Release controller ownership before releasing the outer mutex. */
+static void rdm_controller_finish(dmx_port_t dmx_num,
+                                  dmx_driver_t *driver) {
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  driver->controller_owner = NULL;
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  xSemaphoreGiveRecursive(driver->mux);
+
+  /* Ownership changes can make queued RDM frames eligible. */
+  xSemaphoreGive(driver->rx_mixed_ready);
+  xSemaphoreGive(driver->rx_request_ready);
+}
+
 size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
                         const char *format, void *pd, size_t size,
                         rdm_ack_t *ack) {
+  if (ack != NULL) {
+    memset(ack, 0, sizeof(*ack));
+    ack->err = DMX_ERR_TIMEOUT;
+    ack->type = RDM_RESPONSE_TYPE_NONE;
+  }
+
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   assert(dmx_num < DMX_NUM_MAX);
   assert(request != NULL);
@@ -23,7 +71,7 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   assert(rdm_format_is_valid(request->format));
   assert(request->format != NULL || request->pd == NULL);
   assert(request->pd != NULL || request->pdl == 0);
-  assert(request->pdl < RDM_PD_SIZE_MAX);
+  assert(request->pdl <= RDM_PD_SIZE_MAX);
   assert(rdm_format_is_valid(format));
   assert(dmx_driver_is_installed(dmx_num));
 
@@ -36,6 +84,39 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   if (!dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23))) {
     xSemaphoreGiveRecursive(driver->mux);
     return 0;
+  }
+
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  const bool claimed =
+      driver->is_enabled &&
+      driver->controller_owner == NULL &&
+      (driver->discovery_owner == NULL ||
+       driver->discovery_owner == xTaskGetCurrentTaskHandle());
+
+  if (claimed) {
+    driver->controller_owner = xTaskGetCurrentTaskHandle();
+  }
+
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  if (!claimed) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return 0;
+  }
+
+  /* Once controller ownership is claimed, queued RDM frames cannot
+   * belong to the upcoming transaction. Reclaim a bounded number before
+   * TX, using the normal token and registry lease accounting. */
+  for (size_t i = 0; i < DMX_RX_POOL_BUFFER_COUNT; ++i) {
+    dmx_rx_lease_t stale = {0};
+    if (!dmx_rdm_pool_acquire(dmx_num, &stale, 0)) {
+      break;
+    }
+    if (!dmx_pool_release_lease(dmx_num, &stale)) {
+      ESP_LOGE(TAG, "Failed to release pre-transaction RDM frame");
+      rdm_controller_finish(dmx_num, driver);
+      return 0;
+    }
   }
 
   // Construct the header using the default arguments and the caller's arguments
@@ -52,39 +133,52 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   memcpy(&header.dest_uid, request->dest_uid, sizeof(header.dest_uid));
   memcpy(&header.src_uid, rdm_uid_get(dmx_num), sizeof(header.src_uid));
 
+  const rdm_header_t request_header = header;
+  const bool discovery_request =
+      request_header.pid == RDM_PID_DISC_UNIQUE_BRANCH;
+
   // Copy the old data in the DMX buffer to a temporary buffer
   uint8_t old_data[257];
   const size_t packet_size = header.message_len + 2;
   if (dmx_tx_read(dmx_num, 0, old_data, packet_size) != packet_size) {
-    xSemaphoreGiveRecursive(driver->mux);
+    rdm_controller_finish(dmx_num, driver);
     return 0;
   }
 
-  // Write and send the RDM request
-  rdm_write(dmx_num, &header, request->format, request->pd);
-  if (!dmx_send(dmx_num)) {
-    dmx_write(dmx_num, old_data, packet_size);  // Write old data back
-    xSemaphoreGiveRecursive(driver->mux);
-    if (ack != NULL) {
-      ack->err = DMX_OK;
-      ack->size = 0;
-      ack->src_uid = (rdm_uid_t){0, 0};
-      ack->pid = 0;
-      ack->type = RDM_RESPONSE_TYPE_NONE;
-      ack->message_count = 0;
-      ack->pdl = 0;
+  /* Drain a previous activity hint before starting a new transaction. */
+  (void)xSemaphoreTake(driver->rx_controller_start, 0);
+
+  // Write and send the complete RDM request.
+  const size_t written =
+      rdm_write(dmx_num, &header, request->format, request->pd);
+
+  if (written != packet_size ||
+      dmx_send_num(dmx_num, written) != written) {
+    const bool restored =
+        rdm_restore_tx_buffer(dmx_num, driver, old_data, packet_size);
+
+    if (!restored) {
+      ESP_LOGE(TAG, "Failed to restore TX buffer after RDM send failure");
     }
+
+    rdm_controller_finish(dmx_num, driver);
+
+    if (ack != NULL) {
+      ack->err = DMX_ERR_TIMEOUT;
+    }
+
     return 0;
   }
 
-  // Return early if no response is expected
+  // Return early if no response is expected.
   if (rdm_uid_is_broadcast(request->dest_uid) &&
       request->pid != RDM_PID_DISC_UNIQUE_BRANCH) {
-    dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23));
-    dmx_write(dmx_num, old_data, packet_size);  // Write old data back
-    xSemaphoreGiveRecursive(driver->mux);
+    const bool restored =
+        rdm_restore_tx_buffer(dmx_num, driver, old_data, packet_size);
+
+    rdm_controller_finish(dmx_num, driver);
     if (ack != NULL) {
-      ack->err = DMX_OK;
+      ack->err = restored ? DMX_OK : DMX_ERR_TIMEOUT;
       ack->size = 0;
       ack->src_uid = (rdm_uid_t){0, 0};
       ack->pid = 0;
@@ -95,20 +189,265 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
     return 0;
   }
 
-  // Acquire the response specifically from the RDM pool.
-  // The controller retains driver->mux, excluding the responder route.
-  dmx_rx_lease_t response_lease = {0};
-  const bool response_acquired =
-      dmx_rdm_pool_acquire(dmx_num, &response_lease, dmx_ms_to_ticks(23));
+  /* TX_DONE establishes the final RX sequence boundary, including DUB. */
+  if (!dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23))) {
+    if (!rdm_restore_tx_buffer(dmx_num, driver, old_data, packet_size)) {
+      ESP_LOGE(TAG, "Failed to restore TX buffer after TX timeout");
+    }
+    rdm_controller_finish(dmx_num, driver);
+    return 0;
+  }
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  const uint64_t response_sequence_min = driver->controller_rx_sequence_min;
+  const int64_t tx_done_observed_us = driver->controller_tx_done_observed_us;
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
+  /* Use one timeout budget for the complete response search.
+   * Logical controller ownership remains active throughout. */
+  TimeOut_t response_timeout;
+  /* E1.20-2010 Table 3-3: maximum normal response duration is
+   * 440 + 257 * 44 + 256 * 76 = 31204 us. Allow the controller
+   * response-start window (2800 us) in addition to that duration.
+   * This is a software completion budget, not a SOP deadline.
+   * Keep the existing discovery budget until SOP detection is available. */
+  TickType_t remaining_ticks =
+      dmx_ms_to_ticks(discovery_request ? 23 : 35);
+  vTaskSetTimeOutState(&response_timeout);
+
+  /* Reuse the port timer only after TX_DONE, when BREAK/MAB and
+   * turnaround timing have finished. The UART cancels this alarm on activity.
+   * 5000 us is an observation allowance, not a physical SOP limit. */
+  bool activity_seen;
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  activity_seen = driver->controller_start_observed_us > 0;
+  const int64_t deadline = tx_done_observed_us + 5000;
+  const int64_t delay = deadline - dmx_timer_get_micros_since_boot();
+  if (!activity_seen && tx_done_observed_us > 0 && delay > 0) {
+    dmx_timer_stop(dmx_num);
+    driver->controller_start_deadline_us = deadline;
+    dmx_timer_set_counter(dmx_num, 0);
+    dmx_timer_set_alarm(dmx_num, (uint64_t)delay, false);
+    dmx_timer_start(dmx_num);
+  }
+  bool start_pending = driver->controller_start_deadline_us != 0;
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  while (start_pending) {
+    xSemaphoreGiveRecursive(driver->mux);
+    /* Existing total budget is only a fail-safe if the alarm fails.
+     * Normal wakeup comes directly from UART or timer ISR. */
+    const bool signaled =
+        xSemaphoreTake(driver->rx_controller_start, remaining_ticks) == pdTRUE;
+    while (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) {
+      taskYIELD();
+    }
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    if (!signaled && driver->controller_start_deadline_us != 0) {
+      dmx_timer_stop(dmx_num);
+      driver->controller_start_deadline_us = 0;
+    }
+    activity_seen = driver->controller_start_observed_us > 0 &&
+                    driver->controller_start_observed_us <= deadline;
+    start_pending = driver->controller_start_deadline_us != 0;
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  }
+  /* Also check activity already observed before the task was scheduled. */
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  activity_seen = driver->controller_start_observed_us > 0 &&
+                  driver->controller_start_observed_us <= deadline;
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  if (!activity_seen ||
+      xTaskCheckForTimeOut(&response_timeout, &remaining_ticks)) {
+    if (!rdm_restore_tx_buffer(dmx_num, driver, old_data, packet_size)) {
+      ESP_LOGE(TAG, "Failed to restore TX buffer after response start timeout");
+    }
+    rdm_controller_finish(dmx_num, driver);
+    return 0;
+  }
+
+  dmx_rx_lease_t response_lease = {0};
   dmx_packet_t packet = {0};
-  if (response_acquired) {
+  packet.err = DMX_ERR_TIMEOUT;
+
+  bool response_valid = false;
+  bool invalid_response_seen = false;
+
+  for (;;) {
+    /* Release the general mutex while waiting for an RDM frame. */
+    xSemaphoreGiveRecursive(driver->mux);
+
+    const bool response_acquired =
+        dmx_rdm_pool_acquire(dmx_num, &response_lease,
+                             remaining_ticks);
+
+    /* Reacquire before accessing transaction state or parsing. */
+    while (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) {
+      taskYIELD();
+    }
+
+    if (!response_acquired) {
+      break;
+    }
+
+    /* Frames reserved before this TX started cannot be its response. */
+    if (response_lease.metadata.sequence < response_sequence_min) {
+      if (!dmx_pool_release_lease(dmx_num, &response_lease)) {
+        ESP_LOGE(TAG, "Failed to release stale RDM frame");
+        break;
+      }
+      memset(&response_lease, 0, sizeof(response_lease));
+      if (remaining_ticks == 0 ||
+          xTaskCheckForTimeOut(&response_timeout, &remaining_ticks)) {
+        break;
+      }
+      continue;
+    }
+
     packet.err = (dmx_err_t)response_lease.metadata.error;
     packet.size = (int)response_lease.metadata.size;
     packet.sc = response_lease.metadata.start_code;
     packet.is_rdm = 1;
-  } else {
-    packet.err = DMX_ERR_TIMEOUT;
+
+    /* A standard RDM packet is not a DUB response or collision. */
+    if (discovery_request && packet.sc == RDM_SC) {
+      if (!dmx_pool_release_lease(dmx_num, &response_lease)) {
+        ESP_LOGE(TAG, "Failed to release unrelated RDM frame");
+        break;
+      }
+      memset(&response_lease, 0, sizeof(response_lease));
+      if (remaining_ticks == 0 ||
+          xTaskCheckForTimeOut(&response_timeout, &remaining_ticks)) {
+        break;
+      }
+      continue;
+    }
+
+    /* Validate frame integrity before inspecting its identity. */
+    response_valid =
+        packet.err == DMX_OK &&
+        packet.size > 0 &&
+        rdm_read_header_with_lease(dmx_num, &response_lease, &header);
+
+    if (response_valid && discovery_request) {
+      response_valid =
+          header.cc == RDM_CC_DISC_COMMAND_RESPONSE &&
+          header.pid == RDM_PID_DISC_UNIQUE_BRANCH &&
+          request->pd != NULL &&
+          request->pdl == 2 * sizeof(rdm_uid_t);
+
+      if (response_valid) {
+        rdm_uid_t lower_bound;
+        rdm_uid_t upper_bound;
+
+        memcpy(&lower_bound, request->pd, sizeof(lower_bound));
+        memcpy(&upper_bound,
+               (const uint8_t *)request->pd + sizeof(lower_bound),
+               sizeof(upper_bound));
+
+        const uint64_t lower =
+            ((uint64_t)lower_bound.man_id << 32) |
+            lower_bound.dev_id;
+
+        const uint64_t upper =
+            ((uint64_t)upper_bound.man_id << 32) |
+            upper_bound.dev_id;
+
+        const uint64_t received =
+            ((uint64_t)header.src_uid.man_id << 32) |
+            header.src_uid.dev_id;
+
+        response_valid =
+            received >= lower && received <= upper;
+        if (!response_valid) {
+          if (!dmx_pool_release_lease(dmx_num, &response_lease)) {
+            ESP_LOGE(TAG, "Failed to release out-of-range DUB response");
+            break;
+          }
+          memset(&response_lease, 0, sizeof(response_lease));
+          if (remaining_ticks == 0 ||
+              xTaskCheckForTimeOut(&response_timeout, &remaining_ticks)) {
+            break;
+          }
+          continue;
+        }
+      }
+    } else if (response_valid) {
+      response_valid =
+          header.tn == request_header.tn &&
+          header.pid == request_header.pid &&
+          header.cc == request_header.cc + 1 &&
+          header.sub_device == request_header.sub_device &&
+          header.dest_uid.man_id == request_header.src_uid.man_id &&
+          header.dest_uid.dev_id == request_header.src_uid.dev_id &&
+          header.src_uid.man_id == request_header.dest_uid.man_id &&
+          header.src_uid.dev_id == request_header.dest_uid.dev_id &&
+          rdm_response_type_is_valid(header.response_type);
+    }
+
+    if (response_valid && !discovery_request &&
+        (header.response_type == RDM_RESPONSE_TYPE_ACK_TIMER ||
+         header.response_type == RDM_RESPONSE_TYPE_NACK_REASON)) {
+      response_valid = header.pdl == 2;
+    }
+
+    if (response_valid) {
+      /* ISR observation is not physical SOP. Report late observations
+       * without rejecting potentially compliant responses. */
+      const int64_t start = response_lease.metadata.start_observed_us;
+      if (tx_done_observed_us > 0 && start >= tx_done_observed_us &&
+          start - tx_done_observed_us > 2800) {
+        ESP_LOGD(TAG, "RDM response start observed beyond 2800 us");
+      }
+      /* Retain the matching lease for parameter-data processing. */
+      break;
+    }
+
+    invalid_response_seen = true;
+
+    /* Rejected frames must not retain a pool buffer. */
+    if (!dmx_pool_release_lease(dmx_num, &response_lease)) {
+      ESP_LOGE(TAG, "Failed to release rejected RDM response");
+      break;
+    }
+
+    memset(&response_lease, 0, sizeof(response_lease));
+
+    /* An invalid discovery response may indicate a collision.
+     * Preserve the existing discovery collision indication. */
+    if (discovery_request) {
+      break;
+    }
+
+    /* Never restart the response timeout after a rejected frame. */
+    if (remaining_ticks == 0 ||
+        xTaskCheckForTimeOut(&response_timeout, &remaining_ticks)) {
+      break;
+    }
+  }
+
+  if (!response_valid) {
+    const bool restored =
+        rdm_restore_tx_buffer(dmx_num, driver, old_data, packet_size);
+
+    if (!restored) {
+      ESP_LOGE(TAG, "Failed to restore TX buffer after RDM response failure");
+    }
+
+    rdm_controller_finish(dmx_num, driver);
+
+    if (ack != NULL) {
+      if (discovery_request && invalid_response_seen) {
+        ack->err = restored ? packet.err : DMX_ERR_TIMEOUT;
+        ack->size = packet.size;
+        ack->type = RDM_RESPONSE_TYPE_INVALID;
+      } else {
+        ack->err = DMX_ERR_TIMEOUT;
+        ack->size = 0;
+        ack->type = RDM_RESPONSE_TYPE_NONE;
+      }
+    }
+
+    return 0;
   }
 
   if (ack != NULL) {
@@ -116,43 +455,13 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
     ack->size = packet.size;
   }
 
-  // Return early if no response was received
-  if (packet.size == 0) {
-    if (response_acquired) {
-      dmx_pool_release_lease(dmx_num, &response_lease);
-    }
-    dmx_write(dmx_num, old_data, packet_size);  // Write old data back
-    xSemaphoreGiveRecursive(driver->mux);
-    if (ack != NULL) {
-      ack->src_uid = (rdm_uid_t){0, 0};
-      ack->pid = 0;
-      ack->type = RDM_RESPONSE_TYPE_NONE;
-      ack->message_count = 0;
-      ack->pdl = 0;
-    }
-    return 0;
-  }
-
-  // Return early if the response checksum was invalid
-  if (!rdm_read_header_with_lease(dmx_num, &response_lease, &header)) {
-    dmx_pool_release_lease(dmx_num, &response_lease);
-    dmx_write(dmx_num, old_data, packet_size);  // Write old data back
-    xSemaphoreGiveRecursive(driver->mux);
-    if (ack != NULL) {
-      ack->src_uid = (rdm_uid_t){0, 0};
-      ack->pid = 0;
-      ack->type = RDM_RESPONSE_TYPE_INVALID;
-      ack->message_count = 0;
-      ack->pdl = 0;
-    }
-    return 0;
-  }
-
-  // Copy the parameter data into the output
-  if (header.response_type == RDM_RESPONSE_TYPE_ACK &&
+  bool pd_valid = true;
+  // Copy ACK and ACK_OVERFLOW parameter data into the output.
+  if ((header.response_type == RDM_RESPONSE_TYPE_ACK ||
+       header.response_type == RDM_RESPONSE_TYPE_ACK_OVERFLOW) &&
       header.pid != RDM_PID_DISC_UNIQUE_BRANCH) {
     if (pd != NULL) {
-      rdm_read_pd_with_lease(dmx_num, &response_lease, format, pd, size);
+      pd_valid = rdm_read_pd_with_lease(dmx_num, &response_lease, format, pd, size) == header.pdl;
     }
   }
 
@@ -167,15 +476,14 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
       const char *word_format = "w";
       ack->type = header.response_type;
       if (header.response_type == RDM_RESPONSE_TYPE_ACK_TIMER) {
-        uint16_t timer;
-        rdm_read_pd_with_lease(dmx_num, &response_lease, word_format, &timer, sizeof(timer));
+        uint16_t timer = 0;
+        pd_valid = rdm_read_pd_with_lease(dmx_num, &response_lease, word_format, &timer, sizeof(timer)) == 2;
         ack->timer = dmx_ms_to_ticks(timer * 10);
       } else if (header.response_type == RDM_RESPONSE_TYPE_NACK_REASON) {
-        uint16_t nack_reason;
-        rdm_read_pd_with_lease(dmx_num, &response_lease, word_format, &nack_reason, sizeof(nack_reason));
+        uint16_t nack_reason = 0;
+        pd_valid = rdm_read_pd_with_lease(dmx_num, &response_lease, word_format, &nack_reason, sizeof(nack_reason)) == 2;
         ack->nack_reason = nack_reason;
       } else {
-        rdm_read_pd_with_lease(dmx_num, &response_lease, format, pd, size);
         ack->pdl = header.pdl;
       }
     }
@@ -185,11 +493,23 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   // Release the response lease after all header and PD reads are complete.
   dmx_pool_release_lease(dmx_num, &response_lease);
 
-  // Write the old data from before the request back into the DMX driver
-  dmx_write(dmx_num, old_data, packet_size);
+  // Restore TX data without changing the bus direction.
+  const bool restored =
+      rdm_restore_tx_buffer(dmx_num, driver, old_data, packet_size);
 
-  // Give the mutex back and return the PDL or true on success
-  xSemaphoreGiveRecursive(driver->mux);
+  // Give the mutex back and return the PDL or true on success.
+  rdm_controller_finish(dmx_num, driver);
+
+  if (!restored) {
+    if (ack != NULL) {
+      ack->err = DMX_ERR_TIMEOUT;
+    }
+    return 0;
+  }
+  if (!pd_valid) {
+    if (ack != NULL) ack->type = RDM_RESPONSE_TYPE_INVALID;
+    return 0;
+  }
   if (header.response_type == RDM_RESPONSE_TYPE_ACK) {
     if (header.pdl == 0) {
       return 1;

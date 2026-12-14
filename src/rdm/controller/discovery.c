@@ -38,7 +38,7 @@ bool rdm_send_disc_mute(dmx_port_t dmx_num, const rdm_uid_t *dest_uid,
                                  .pid = RDM_PID_DISC_MUTE};
 
   const char *format = "wv";
-  return rdm_send_request(dmx_num, &request, format, &mute, sizeof(*mute), ack);
+  return rdm_send_request(dmx_num, &request, format, mute, sizeof(*mute), ack);
 }
 
 bool rdm_send_disc_un_mute(dmx_port_t dmx_num, const rdm_uid_t *dest_uid,
@@ -54,7 +54,7 @@ bool rdm_send_disc_un_mute(dmx_port_t dmx_num, const rdm_uid_t *dest_uid,
                                  .pid = RDM_PID_DISC_UN_MUTE};
 
   const char *format = "wv";
-  return rdm_send_request(dmx_num, &request, format, &mute, sizeof(*mute), ack);
+  return rdm_send_request(dmx_num, &request, format, mute, sizeof(*mute), ack);
 }
 
 int rdm_discover_with_callback(dmx_port_t dmx_num, rdm_disc_cb_t cb,
@@ -64,13 +64,46 @@ int rdm_discover_with_callback(dmx_port_t dmx_num, rdm_disc_cb_t cb,
   DMX_CHECK(cb != NULL, 0, "cb is null");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
+  dmx_driver_t *const driver = _dmx_driver_guard.driver;
+
+  if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
+    return 0;
+  }
+
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  const bool claimed =
+      driver->is_enabled &&
+      driver->discovery_owner == NULL &&
+      driver->controller_owner == NULL &&
+      driver->dmx.status != DMX_STATUS_SENDING;
+
+  if (claimed) {
+    driver->discovery_owner = xTaskGetCurrentTaskHandle();
+  }
+
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  xSemaphoreGiveRecursive(driver->mux);
+
+  if (!claimed) {
+    return 0;
+  }
+
   // Allocate the instruction stack. The max binary tree depth is 49.
 #ifdef CONFIG_RDM_STATIC_DISCOVERY_INSTRUCTIONS
-  static rdm_disc_unique_branch_t stack[49]; 
+  static rdm_disc_unique_branch_t stacks[DMX_NUM_MAX][49];
+  rdm_disc_unique_branch_t *stack = stacks[dmx_num];
 #else
   rdm_disc_unique_branch_t *stack;
   stack = malloc(sizeof(rdm_disc_unique_branch_t) * 49);
-  DMX_CHECK(stack != NULL, 0, "discovery malloc error");
+  if (stack == NULL) {
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    driver->discovery_owner = NULL;
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+    xSemaphoreGive(driver->rx_mixed_ready);
+    xSemaphoreGive(driver->rx_request_ready);
+    return 0;
+  }
 #endif
 
   // Initialize the stack with the initial branch instruction
@@ -82,9 +115,6 @@ int rdm_discover_with_callback(dmx_port_t dmx_num, rdm_disc_cb_t cb,
   rdm_disc_mute_t mute;  // Mute parameters returned from devices.
   rdm_ack_t ack;         // Request response information.
   int num_found = 0;
-
-  dmx_driver_t *const driver = dmx_driver[dmx_num];
-  xSemaphoreTakeRecursive(driver->mux, 0);
 
   // Un-mute all devices
   dest_uid = RDM_UID_BROADCAST_ALL;
@@ -104,9 +134,7 @@ int rdm_discover_with_callback(dmx_port_t dmx_num, rdm_disc_cb_t cb,
 
       // Call the callback function and report a device has been found
       if (ack.type == RDM_RESPONSE_TYPE_ACK) {
-        xSemaphoreGiveRecursive(driver->mux);
         cb(dmx_num, ack.src_uid, num_found, &mute, context);
-        xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY);
         ++num_found;
       }
     } else {
@@ -178,11 +206,16 @@ int rdm_discover_with_callback(dmx_port_t dmx_num, rdm_disc_cb_t cb,
     }
   }
 
-  xSemaphoreGiveRecursive(driver->mux);
-
 #ifndef CONFIG_RDM_STATIC_DISCOVERY_INSTRUCTIONS
   free(stack);
 #endif
+
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  driver->discovery_owner = NULL;
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  xSemaphoreGive(driver->rx_mixed_ready);
+  xSemaphoreGive(driver->rx_request_ready);
 
   return num_found;
 }

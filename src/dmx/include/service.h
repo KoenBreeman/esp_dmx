@@ -10,6 +10,7 @@
 
 #include "dmx/include/parameter.h"
 #include "dmx/include/types.h"
+#include "dmx/include/driver.h"
 #include "dmx/rx_pool.h"
 #include "esp_check.h"
 #include "freertos/queue.h"
@@ -120,16 +121,34 @@ typedef struct dmx_driver_t {
   // Driver configuration
   dmx_port_t dmx_num;  // The driver's DMX port number.
   rdm_uid_t uid;       // The driver's UID.
+  uint32_t tx_mab_len;  // Effective MAB for the active transmission.
   uint32_t break_len;  // Length in microseconds of the transmitted break.
   uint32_t mab_len;  // Length in microseconds of the transmitted mark-after-break.
 
   bool is_enabled;  // True if the DMX driver is enabled.
+  bool uart_isr_active;  // Protected by the port spinlock.
   bool is_controller;  // True if the DMX driver is the controller on the DMX bus.
 
   // Synchronization state
+  /* Logical RDM controller ownership, protected by the spinlock.
+   * Remains set while the general mutex is released for response waits.
+   * Non-owner tasks must not transmit, modify TX data or consume RDM frames. */
+  TaskHandle_t controller_owner;
+  int64_t controller_tx_done_observed_us; /* Protected by port spinlock. */
+  uint64_t controller_rx_sequence_min; /* Protected by port spinlock. */
+
+  /* Discovery session ownership, protected by the spinlock. */
+  TaskHandle_t discovery_owner;
   SemaphoreHandle_t mux;      // The handle to the driver mutex which allows multi-threaded driver function calls.
   SemaphoreHandle_t rx_dmx_ready;  // Counting semaphore for READY DMX frames.
+  dmx_rx_ready_callback_t rx_ready_callback;
+  void *rx_ready_context;
   SemaphoreHandle_t rx_rdm_ready;  // Counting semaphore for READY RDM frames.
+  SemaphoreHandle_t rx_mixed_ready;  // Binary wake hint for mixed RX.
+  SemaphoreHandle_t rx_request_ready;  // Independent responder wake hint.
+  SemaphoreHandle_t rx_controller_start;  // Binary controller activity hint.
+  int64_t controller_start_observed_us;  // Protected by port spinlock.
+  int64_t controller_start_deadline_us;  // Zero when timer not owned by start phase.
   TaskHandle_t task_waiting;  // The handle to a task that is waiting for data to be sent or received.
 #ifdef DMX_USE_SPINLOCK
   dmx_spinlock_t spinlock;  // The spinlock used for critical sections.
@@ -137,7 +156,21 @@ typedef struct dmx_driver_t {
   // RX frame pool
   dmx_rx_pool_t rx_pool;
   uint8_t rx_active_index;  // Tracks active buffer during ISR frame reception (0-2 or 0xFF sentinel)
+  int64_t rx_start_observed_us; /* Protected by port spinlock. */
+  int64_t rx_request_observed_us; /* Protected by port spinlock. */
   dmx_rx_lease_t rx_current_rdm_lease;
+
+  /* Pending RDM request for the legacy receive/response API.
+   * Access must be serialized by the driver mutex.
+   * A pending lease must be released before driver teardown.
+   */
+  /* Private snapshot storage; not a pool slot or registry lease. */
+  uint8_t rx_pending_rdm_data[DMX_PACKET_SIZE_MAX];
+  const dmx_rx_lease_t *rx_responder_snapshot;
+  dmx_rx_lease_t rx_pending_rdm_lease;
+  TaskHandle_t rx_pending_rdm_owner;
+  bool rx_pending_rdm_valid;
+  uint8_t rx_staging_data[DMX_PACKET_SIZE_MAX];
   uint8_t rx_snapshot_data[DMX_PACKET_SIZE_MAX];
   size_t rx_snapshot_size;
   // Holds the most recently acquired RDM lease for safe task-context processing
@@ -210,6 +243,13 @@ void dmx_driver_lease_released(dmx_port_t port);
 bool dmx_rdm_pool_acquire(dmx_port_t port, dmx_rx_lease_t *lease,
                           TickType_t wait_ticks);
 bool dmx_pool_release_lease(dmx_port_t port, dmx_rx_lease_t *lease);
+
+/* Release an unconsumed legacy RDM request.
+ * Caller must hold a driver guard and the recursive driver mutex.
+ */
+bool dmx_pending_rdm_release(dmx_port_t port, dmx_driver_t *driver);
+/* Preliminary age check using ISR observation time, not wire EOP. */
+bool dmx_rdm_request_is_recent(const dmx_rx_lease_t *lease);
 bool dmx_sniffer_disable_for_delete(dmx_port_t port, dmx_driver_t *driver);
 
 /* GCC's cleanup attribute is supported by the ESP-IDF toolchains. Keeping the

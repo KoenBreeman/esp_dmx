@@ -20,8 +20,15 @@ static bool rdm_rx_lease_lock(dmx_driver_t *driver,
   if (!xSemaphoreTakeRecursive(driver->mux, 0)) return false;
   bool matches;
   taskENTER_CRITICAL(DMX_SPINLOCK(driver->dmx_num));
+  /* Only the responder's explicitly registered private view may bypass
+   * pool validation. The recursive mutex protects its lifetime. */
+  const bool private_view =
+      lease == driver->rx_responder_snapshot &&
+      lease->owner == NULL && lease->valid &&
+      lease->data != NULL && lease->metadata.size > 0 &&
+      lease->metadata.size <= sizeof(driver->rx_pending_rdm_data);
   matches = lease->kind == DMX_RX_FRAME_KIND_RDM &&
-      dmx_rx_pool_lease_is_valid(&driver->rx_pool, lease);
+      (private_view || dmx_rx_pool_lease_is_valid(&driver->rx_pool, lease));
   taskEXIT_CRITICAL(DMX_SPINLOCK(driver->dmx_num));
   if (!matches) xSemaphoreGiveRecursive(driver->mux);
   return matches;
@@ -30,13 +37,15 @@ static bool rdm_rx_lease_lock(dmx_driver_t *driver,
 static size_t rdm_format_encode(void *restrict dest,
                                 const char *restrict format,
                                 const void *restrict src, size_t src_size,
-                                bool encode_nulls) {
+                                size_t dest_size, bool encode_nulls) {
   assert(dest != NULL);
   assert(rdm_format_is_valid(format));
   assert(src != NULL);
 
+  if (format == NULL || *format == '\0') return 0;
   size_t encoded = 0;
   while (src_size > 0) {
+    const size_t before = src_size;
     const char *f = format;
     for (char c = *f; c != '\0'; c = *(++f)) {
       // Skip whitespaces
@@ -56,29 +65,47 @@ static size_t rdm_format_encode(void *restrict dest,
       }
       if (c == 'b') {
         token_size = sizeof(uint8_t);
+        if (src_size < token_size) return SIZE_MAX;
+        if (dest_size < token_size) return encoded;
         memcpy(dest, src, token_size);
         // Don't need to swap endianness on single byte
         encoded += token_size;
       } else if (c == 'w') {
         token_size = sizeof(uint16_t);
+        if (src_size < token_size) return SIZE_MAX;
+        if (dest_size < token_size) return encoded;
         memcpy(dest, src, token_size);
-        *(uint16_t *)dest = bswap16(*(uint16_t *)dest);
+        uint16_t word;
+        memcpy(&word, dest, sizeof(word));
+        word = bswap16(word);
+        memcpy(dest, &word, sizeof(word));
         encoded += token_size;
       } else if (c == 'd') {
         token_size = sizeof(uint32_t);
+        if (src_size < token_size) return SIZE_MAX;
+        if (dest_size < token_size) return encoded;
         memcpy(dest, src, token_size);
-        *(uint32_t *)dest = bswap32(*(uint32_t *)dest);
+        uint32_t word;
+        memcpy(&word, dest, sizeof(word));
+        word = bswap32(word);
+        memcpy(dest, &word, sizeof(word));
         encoded += token_size;
       } else if (c == 'u' || c == 'v') {
         token_size = sizeof(rdm_uid_t);
-        if (c == 'v' && (src_size < token_size || rdm_uid_is_null(src))) {
+        if (c == 'v' && src_size < token_size) {
+          /* A partial UID is malformed, not an absent optional UID. */
+          return SIZE_MAX;
+        }
+        if (c == 'v' && rdm_uid_is_null(src)) {
           // Handle condition where an optional UID was not provided
-          if (encode_nulls) {
+          if (encode_nulls && dest_size >= token_size) {
             memset(dest, 0, token_size);
             encoded += token_size;
           }
           return encoded;
         }
+        if (src_size < token_size) return SIZE_MAX;
+        if (dest_size < token_size) return encoded;
         memcpy(dest, src, token_size);
         rdm_uid_t *const uid = dest;
         uid->man_id = bswap16(uid->man_id);
@@ -89,6 +116,9 @@ static size_t rdm_format_encode(void *restrict dest,
         }
       } else if (c == 'a') {
         token_size = strnlen(src, (src_size < 32 ? src_size : 32));
+        if (dest_size == 0) return encoded;
+        const size_t capacity = dest_size - (encode_nulls ? 1 : 0);
+        if (token_size > capacity) token_size = capacity;
         memcpy(dest, src, token_size);
         if (encode_nulls) {
           // Only null-terminate the string if desired by the caller
@@ -105,6 +135,7 @@ static size_t rdm_format_encode(void *restrict dest,
 
         // Get the hex literal as an integer and copy it to the destination
         token_size = sizeof(uint8_t);
+        if (dest_size < token_size) return encoded;
         const uint8_t literal = (uint8_t)strtol(str, NULL, 16);
         memcpy(dest, &literal, token_size);
         encoded += token_size;
@@ -122,7 +153,20 @@ static size_t rdm_format_encode(void *restrict dest,
       dest += token_size;
       src += token_size;
       src_size -= token_size;
+      dest_size -= token_size;
+      if (src_size == 0) {
+        /* An absent optional UID still initializes the caller's output. */
+        const char *next = f + 1;
+        while (*next == ' ') ++next;
+        if (encode_nulls && (*next == 'v' || *next == 'V') &&
+            dest_size >= sizeof(rdm_uid_t)) {
+          memset(dest, 0, sizeof(rdm_uid_t));
+          encoded += sizeof(rdm_uid_t);
+        }
+        return encoded;
+      }
     }
+    if (src_size == before) return encoded;
   }
 
   return encoded;
@@ -165,11 +209,23 @@ static bool DMX_ISR_ATTR rdm_read_header_impl(const uint8_t *data, size_t frame_
     int preamble_len = 0;
     for (; preamble_len <= 7 && (size_t)preamble_len + 1 < frame_size; ++preamble_len) {
       if (data[preamble_len] == RDM_DELIMITER) break;
+      if (data[preamble_len] != RDM_PREAMBLE) return false;
     }
-    if (preamble_len > 7 || frame_size < (size_t)preamble_len + 17) {
+    if (preamble_len > 7 ||
+        frame_size < (size_t)preamble_len + 17 ||
+        data[preamble_len] != RDM_DELIMITER) {
       return false;
     }
     data += preamble_len + 1;
+
+    /* Validate the mandatory bit masks in all encoded UID
+     * and checksum byte pairs before decoding them. */
+    for (int i = 0; i < 16; i += 2) {
+      if ((data[i] & 0xaa) != 0xaa ||
+          (data[i + 1] & 0x55) != 0x55) {
+        return false;
+      }
+    }
 
     // Verify checksum
     for (int i = 0; i < 12; ++i) {
@@ -231,7 +287,8 @@ bool DMX_ISR_ATTR rdm_read_header_isr(dmx_port_t dmx_num, size_t frame_size,
                                       rdm_header_t *header) {
   if (dmx_num >= DMX_NUM_MAX) return false;
   dmx_driver_t *driver = dmx_driver[dmx_num];
-  return driver != NULL && rdm_read_header_impl(driver->dmx.data, frame_size, header);
+  return driver != NULL &&
+      rdm_read_header_impl(driver->rx_staging_data, frame_size, header);
 }
 
 size_t rdm_read_pd_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
@@ -254,8 +311,8 @@ size_t rdm_read_pd_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
   }
 
   // Validate PDL against the captured frame length.
-  const size_t frame_size = lease->metadata.size;
-  if (frame_size < 26) {
+  const size_t frame_size = lease != NULL ? lease->metadata.size : 0;
+  if (frame_size < 26 || data[0] != RDM_SC || data[1] != RDM_SUB_SC) {
     if (lease != NULL) xSemaphoreGiveRecursive(driver->mux);
     return 0;
   }
@@ -267,10 +324,12 @@ size_t rdm_read_pd_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
 
   // Deserialize the parameter data into the destination buffer
   if (destination != NULL) {
-    size = pdl < size ? pdl : size;
     const bool encode_nulls = true;
     const uint8_t *pd = &data[24];
-    rdm_format_encode(destination, format, pd, size, encode_nulls);
+    if (rdm_format_encode(destination, format, pd, pdl, size, encode_nulls) == SIZE_MAX) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return 0;
+    }
   }
 
   if (lease != NULL) xSemaphoreGiveRecursive(driver->mux);
@@ -289,7 +348,7 @@ size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
                 header->sub_device == RDM_SUB_DEVICE_ALL,
             0, "header->sub_device error");
   DMX_CHECK(rdm_cc_is_valid(header->cc), 0, "header->cc error");
-  DMX_CHECK(header->pdl < 231, 0, "header->pdl error");
+  DMX_CHECK(header->pdl <= 231, 0, "header->pdl error");
   if (rdm_cc_is_request(header->cc)) {
     DMX_CHECK(header->port_id > 0, 0, "header->port_id error");
   } else {
@@ -303,6 +362,36 @@ size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
+  if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
+    return 0;
+  }
+
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  const TaskHandle_t owner_task = xTaskGetCurrentTaskHandle();
+
+  const bool owner_allowed =
+      (driver->controller_owner == NULL ||
+       driver->controller_owner == owner_task) &&
+      (driver->discovery_owner == NULL ||
+       driver->discovery_owner == owner_task);
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  if (!owner_allowed) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return 0;
+  }
+
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  if (driver->dmx.status == DMX_STATUS_SENDING) {
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+    xSemaphoreGiveRecursive(driver->mux);
+    return 0;
+  }
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  /* Encode privately, then publish the complete packet atomically. */
+  uint8_t encoded[DMX_PACKET_SIZE_MAX] = {0};
+
   // Encode a standard RDM packet or a RDM_CC_DISC_COMMAND_RESPONSE packet
   size_t written;
   const bool encode_nulls = false;
@@ -310,9 +399,9 @@ size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
       header->pid == RDM_PID_DISC_UNIQUE_BRANCH) {
     // Encode the preamble bytes
     const size_t preamble_len = 7;
-    memset(driver->dmx.data, RDM_PREAMBLE, preamble_len);
-    driver->dmx.data[preamble_len] = RDM_DELIMITER;
-    uint8_t *data = &driver->dmx.data[preamble_len + 1];
+    memset(encoded, RDM_PREAMBLE, preamble_len);
+    encoded[preamble_len] = RDM_DELIMITER;
+    uint8_t *data = &encoded[preamble_len + 1];
 
     // Encode the UID and calculate the checksum
     uint8_t uid[6];
@@ -337,17 +426,24 @@ size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
   } else {
     // Serialize the header and pd into the driver buffer
     const char *header_format = "xCCx01buubbbwbwb";
-    rdm_format_encode(driver->dmx.data, header_format, header, sizeof(*header),
-                      encode_nulls);
+    if (rdm_format_encode(encoded, header_format, header, sizeof(*header),
+                          24, encode_nulls) != 24) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return 0;
+    }
     size_t message_len;
-    void *data = &driver->dmx.data[24];
+    void *data = &encoded[24];
     if (pd != NULL && header->pdl > 0) {
       size_t pdl =
-          rdm_format_encode(data, format, pd, header->pdl, encode_nulls);
+          rdm_format_encode(data, format, pd, header->pdl, 231, encode_nulls);
+      if (pdl == 0 || pdl == SIZE_MAX) {
+        xSemaphoreGiveRecursive(driver->mux);
+        return 0;
+      }
       if (header->pdl != pdl) {
         message_len = 24 + pdl;
-        driver->dmx.data[2] = message_len;  // Encode updated message_len
-        driver->dmx.data[23] = pdl;         // Encode updated pdl
+        encoded[2] = message_len;  // Encode updated message_len
+        encoded[23] = pdl;         // Encode updated pdl
       } else {
         message_len = header->message_len;
       }
@@ -359,13 +455,27 @@ size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
     // Calculate and serialize the checksum
     uint16_t checksum = RDM_SC + RDM_SUB_SC;
     for (int i = 2; i < message_len; ++i) {
-      checksum += driver->dmx.data[i];
+      checksum += encoded[i];
     }
     checksum = bswap16(checksum);
     memcpy(data, &checksum, sizeof(checksum));
 
     written = message_len + 2;
   }
+
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  if (driver->dmx.status == DMX_STATUS_SENDING ||
+      written == 0 || written > sizeof(encoded)) {
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+    xSemaphoreGiveRecursive(driver->mux);
+    return 0;
+  }
+
+  memcpy(driver->dmx.data, encoded, written);
+
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  xSemaphoreGiveRecursive(driver->mux);
 
   return written;
 }

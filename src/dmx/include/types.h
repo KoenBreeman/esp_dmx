@@ -7,6 +7,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 #include "freertos/FreeRTOS.h"
 #if __has_include("soc/soc_caps.h")
 #include "soc/soc_caps.h"
@@ -16,14 +17,12 @@
 extern "C" {
 #endif
 
-/** @brief Macro used to convert milliseconds to FreeRTOS ticks. Evaluates to
- * the minimum number of ticks needed for the specified number of milliseconds
- * to elapse.*/
-#define dmx_ms_to_ticks(ms)                                 \
-  (pdMS_TO_TICKS(ms) +                                      \
-   (((TickType_t)(ms) * (TickType_t)(configTICK_RATE_HZ)) % \
-        (TickType_t)1000U >                                 \
-    0))
+/** @brief Convert milliseconds to ticks, rounding up without narrow
+ * intermediate multiplication. The argument must be nonnegative and the
+ * resulting tick count must fit in TickType_t. */
+#define dmx_ms_to_ticks(ms) \
+  ((TickType_t)(((uint64_t)(ms) * (uint64_t)configTICK_RATE_HZ + \
+                 UINT64_C(999)) / UINT64_C(1000)))
 
 /** @brief Evaluates to true if the start code is a start code permitted in a
  * non-prototype DMX device. Several alternate start codes are reserved for

@@ -28,6 +28,17 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     return false;
   }
 
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  const bool controller_active =
+      driver->controller_owner != NULL ||
+      driver->discovery_owner != NULL;
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  if (controller_active || driver->rx_responder_snapshot != NULL) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return false;
+  }
+
   /* If no lease was passed in, try to acquire one from the pool.
    * This protects rdm_read_header from reading concurrent ISR writes
    * to driver->dmx.data. Store it in rx_current_rdm_lease for the duration
@@ -40,8 +51,36 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
   bool should_release = false;
 
   if (lease == NULL) {
-    /* Use the shared acquire path for token accounting and registry tracking. */
-    if (!dmx_rdm_pool_acquire(dmx_num, &local_lease, 0)) {
+    /* Prefer the request returned by the legacy receive API.
+     * The driver mutex protects the pending lease and its owner.
+     * Transfer ownership without acquiring another semaphore token
+     * or registering another pool lease.
+     */
+    if (driver->rx_pending_rdm_valid) {
+      if (!dmx_rdm_request_is_recent(&driver->rx_pending_rdm_lease)) {
+        dmx_pending_rdm_release(dmx_num, driver);
+        xSemaphoreGiveRecursive(driver->mux);
+        return false;
+      }
+      if (driver->rx_pending_rdm_owner !=
+          xTaskGetCurrentTaskHandle()) {
+        xSemaphoreGiveRecursive(driver->mux);
+        return false;
+      }
+
+      local_lease = driver->rx_pending_rdm_lease;
+      if (!local_lease.valid || local_lease.owner != NULL ||
+          local_lease.data != driver->rx_pending_rdm_data ||
+          local_lease.kind != DMX_RX_FRAME_KIND_RDM ||
+          local_lease.metadata.size == 0 ||
+          local_lease.metadata.size > sizeof(driver->rx_pending_rdm_data)) {
+        xSemaphoreGiveRecursive(driver->mux);
+        return false;
+      }
+      dmx_pending_rdm_release(dmx_num, driver);
+      driver->rx_responder_snapshot = &local_lease;
+    } else {
+      /* No matching receive: never substitute a different queued request. */
       xSemaphoreGiveRecursive(driver->mux);
       return false;
     }
@@ -50,7 +89,7 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     driver->rx_current_rdm_lease = local_lease;
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-    should_release = true;
+    should_release = driver->rx_responder_snapshot == NULL;
   } else {
     /* Explicit lease: validate ownership, generation and frame kind. */
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
@@ -68,16 +107,26 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     }
 
     current_lease = (dmx_rx_lease_t *)lease;
+    driver->rx_responder_snapshot = current_lease;
     should_release = false;
   }
 
   // Get the RDM header information and update miscellaneous RDM driver fields
   bool is_rdm;
   rdm_header_t header = {0};
-  is_rdm = rdm_read_header_with_lease(dmx_num, current_lease, &header);
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  const bool current_request = driver->is_enabled &&
+      current_lease->metadata.completion_observed_us ==
+          driver->rx_request_observed_us &&
+      dmx_rdm_request_is_recent(current_lease);
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  is_rdm = current_request &&
+      current_lease->metadata.error == DMX_OK &&
+      rdm_read_header_with_lease(dmx_num, current_lease, &header);
 
-  if (!rdm_cc_is_valid(header.cc)) {
-    is_rdm = false;  // Packet is not RDM if CC is invalid
+  if (!rdm_cc_is_valid(header.cc) ||
+      !rdm_cc_is_request(header.cc)) {
+    is_rdm = false;  // Only RDM requests belong in the responder path.
   }
   const rdm_uid_t *this_uid = rdm_uid_get(dmx_num);
   if (is_rdm) {
@@ -104,6 +153,7 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
       memset(&driver->rx_current_rdm_lease, 0, sizeof(driver->rx_current_rdm_lease));
       taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
     }
+    driver->rx_responder_snapshot = NULL;
     xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
@@ -118,7 +168,7 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
       header.sub_device != RDM_SUB_DEVICE_ALL) {
     packet_size = rdm_write_nack_reason(
         dmx_num, &header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
-  } else if (header.pdl >= RDM_PD_SIZE_MAX) {
+  } else if (header.pdl > RDM_PD_SIZE_MAX) {
     packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_FORMAT_ERROR);
   } else if (header.sub_device == RDM_SUB_DEVICE_ALL &&
              header.cc == RDM_CC_GET_COMMAND) {
@@ -168,7 +218,7 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
           // Invalid RDM_CC_DISC_COMMAND_RESPONSE packet size
           packet_size = 0;  // Silence invalid discovery responses
           rdm_set_boot_loader(dmx_num);
-        } else if (packet_size > 255 ||
+        } else if (packet_size > 257 ||
                    (packet_size == 0 &&
                     !rdm_uid_is_broadcast(&header.dest_uid))) {
           // Response size is too large or zero after a non-broadcast request
@@ -187,6 +237,7 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
   }
 
   // Send the RDM response
+  bool response_sent = false;
   if (packet_size > 0) {
     /* Clear the lease before dmx_send_num() so it can read the TX header
      * from driver->dmx.data instead of the RX lease */
@@ -194,8 +245,8 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     memset(&driver->rx_current_rdm_lease, 0, sizeof(driver->rx_current_rdm_lease));
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
-    if (!dmx_send_num(dmx_num, packet_size)) {
-      rdm_set_boot_loader(dmx_num);
+    if (dmx_send_num(dmx_num, packet_size) != packet_size) {
+      /* A missed deadline is not a bootloader condition. */
       // Generate information for the warning message if a response wasn't sent
       const int64_t micros_elapsed = dmx_timer_get_micros_since_boot() -
                                      driver->dmx.controller_eop_timestamp;
@@ -207,11 +258,11 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
           "us)",
           header.pid, cc_str, packet_size, micros_elapsed);
     } else {
-      dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23));
-      taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-      driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
-      dmx_uart_set_rts(dmx_num, 1);
-      taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+      // TX_DONE releases the bus, independently of task scheduling.
+      response_sent = dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23));
+      if (!response_sent) {
+        DMX_WARN("RDM response TX completion timed out");
+      }
     }
   }
 
@@ -219,7 +270,7 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
   // context for an after-response callback. Skip callbacks for ALL requests.
   // Check both validated request fields before using the parameter API.
   if (header.sub_device < RDM_SUB_DEVICE_MAX &&
-      header.pdl < RDM_PD_SIZE_MAX) {
+      header.pdl <= RDM_PD_SIZE_MAX) {
     const dmx_parameter_t *parameter =
         dmx_parameter_get_entry(dmx_num, header.sub_device, header.pid);
     if (parameter != NULL && parameter->callback != NULL) {
@@ -246,8 +297,9 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
   }
 
+  driver->rx_responder_snapshot = NULL;
   xSemaphoreGiveRecursive(driver->mux);
-  return (packet_size > 0);
+  return response_sent;
 }
 
 /**
