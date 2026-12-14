@@ -81,8 +81,7 @@ void test_rdm_get_rx_data_fallback_to_current_lease(void) {
   
   /* When NULL lease is passed, function now falls back to driver->dmx.data, NOT driver->rx_current_rdm_lease */
   const uint8_t *data = rdm_get_rx_data(&driver, NULL);
-  ASSERT(data == driver.dmx.data, "Should fall back to driver->dmx.data when no lease passed");
-  ASSERT(data[0] == 0xBB, "Should read driver buffer byte (0xBB)");
+  ASSERT(data == NULL, "NULL lease must not fall back to the TX buffer");
   PASS();
 }
 
@@ -96,8 +95,7 @@ void test_rdm_get_rx_data_fallback_when_no_lease(void) {
   driver.rx_current_rdm_lease.valid = false;
   
   const uint8_t *data = rdm_get_rx_data(&driver, NULL);
-  ASSERT(data == driver.dmx.data, "Should fall back to driver buffer");
-  ASSERT(data[0] == 0xEE, "Should read driver buffer byte");
+  ASSERT(data == NULL, "Missing lease must return NULL");
   PASS();
 }
 
@@ -119,8 +117,7 @@ void test_rdm_get_rx_data_fallback_non_rdm_passed_lease(void) {
   driver.dmx.data[0] = 0xCC;
   
   const uint8_t *data = rdm_get_rx_data(&driver, &lease);
-  ASSERT(data == driver.dmx.data, "Should fall back for non-RDM lease");
-  ASSERT(data[0] == 0xCC, "Should read driver buffer byte");
+  ASSERT(data == NULL, "Non-RDM lease must return NULL");
   PASS();
 }
 
@@ -215,8 +212,7 @@ void test_rdm_get_rx_data_lease_invalidation(void) {
   lease.valid = false;
   
   const uint8_t *data2 = rdm_get_rx_data(&driver, &lease);
-  ASSERT(data2 == driver.dmx.data, "Now falling back to driver buffer");
-  ASSERT(data2[0] == 0x22, "Reading from driver buffer");
+  ASSERT(data2 == NULL, "Invalidated lease must return NULL");
   
   PASS();
 }

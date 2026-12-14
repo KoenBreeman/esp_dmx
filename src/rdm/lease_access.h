@@ -19,9 +19,10 @@
 
 #ifdef __cplusplus
 extern "C" {
+#endif
+
 bool rdm_read_header_from_data(const uint8_t *data, size_t frame_size,
                                rdm_header_t *header);
-#endif
 
 /**
  * @brief Get RX data pointer, using passed-in lease or legacy driver buffer.
@@ -43,6 +44,7 @@ bool rdm_read_header_from_data(const uint8_t *data, size_t frame_size,
 static inline const uint8_t* rdm_get_rx_data(
     const dmx_driver_t *driver,
     const dmx_rx_lease_t *lease) {
+  (void)driver;
   /* RX parsing requires an explicit, valid RDM lease.
    * TX-buffer parsing must use a separate TX-specific path.
    */
