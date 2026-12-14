@@ -324,8 +324,6 @@ static bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     dmx_rx_pool_release(&driver->rx_pool, lease);
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-
-    xSemaphoreGive(driver->rx_dmx_ready);
     xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
@@ -373,7 +371,6 @@ bool dmx_rdm_pool_acquire(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     dmx_rx_pool_release(&driver->rx_pool, lease);
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-    xSemaphoreGive(driver->rx_rdm_ready);
     xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
@@ -389,20 +386,15 @@ bool dmx_pool_release_lease(dmx_port_t dmx_num, dmx_rx_lease_t *lease) {
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  /* Serialize before inspecting any lease field. Concurrent calls may pass the
-   * same mutable lease object; the pool lock then protects validation and
-   * invalidation as one operation. */
-  if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
-    return false;
-  }
-
+  /* Serialize lease validation, release and invalidation under the pool
+   * spinlock. Releasing an RX lease must not depend on the driver mutex. */
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  bool released = dmx_rx_pool_release(&driver->rx_pool, lease);
+  const bool released = dmx_rx_pool_release(&driver->rx_pool, lease);
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
+  /* Update the registry outside the pool critical section. */
   if (released) dmx_driver_lease_released(dmx_num);
 
-  xSemaphoreGiveRecursive(driver->mux);
   return released;
 }
 
@@ -412,8 +404,8 @@ static size_t dmx_rx_lease_copy(dmx_port_t dmx_num,
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   if (lease == NULL || destination == NULL || size == 0) return 0;
   dmx_driver_t *const driver = _dmx_driver_guard.driver;
-  if (!xSemaphoreTakeRecursive(driver->mux, 0)) return 0;
 
+  /* Keep validation and copying atomic with respect to lease release. */
   size_t copied = 0;
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
   if (dmx_rx_pool_lease_is_valid(&driver->rx_pool, lease) &&
@@ -424,7 +416,6 @@ static size_t dmx_rx_lease_copy(dmx_port_t dmx_num,
   }
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
-  xSemaphoreGiveRecursive(driver->mux);
   return copied;
 }
 
