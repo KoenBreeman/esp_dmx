@@ -232,11 +232,17 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   driver->mux = xSemaphoreCreateRecursiveMutex();
   const bool mux_allocated = driver->mux != NULL;
 
-  // Allocate RX ready semaphore
-  driver->rx_ready = xSemaphoreCreateCounting(DMX_RX_POOL_BUFFER_COUNT, 0);
-  const bool rx_ready_allocated = driver->rx_ready != NULL;
+  // Allocate separate RX ready semaphores for DMX and RDM.
+  driver->rx_dmx_ready =
+      xSemaphoreCreateCounting(DMX_RX_POOL_BUFFER_COUNT, 0);
+  driver->rx_rdm_ready =
+      xSemaphoreCreateCounting(DMX_RX_POOL_BUFFER_COUNT, 0);
 
-  if (!mux_allocated || !rx_ready_allocated) {
+  const bool rx_dmx_ready_allocated = driver->rx_dmx_ready != NULL;
+  const bool rx_rdm_ready_allocated = driver->rx_rdm_ready != NULL;
+
+  if (!mux_allocated || !rx_dmx_ready_allocated ||
+      !rx_rdm_ready_allocated) {
     // Cleanup on mutex allocation failure
     taskENTER_CRITICAL(&registry_mux);
     dmx_driver[dmx_num] = NULL;
@@ -245,8 +251,11 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
     taskEXIT_CRITICAL(&registry_mux);
     dmx_driver_guard_t failed_install = {driver, dmx_num};
     dmx_driver_guard_release(&failed_install);
-    if (driver->rx_ready != NULL) {
-      vSemaphoreDelete(driver->rx_ready);
+    if (driver->rx_dmx_ready != NULL) {
+      vSemaphoreDelete(driver->rx_dmx_ready);
+    }
+    if (driver->rx_rdm_ready != NULL) {
+      vSemaphoreDelete(driver->rx_rdm_ready);
     }
     if (driver->mux != NULL) {
       vSemaphoreDelete(driver->mux);
@@ -290,7 +299,8 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
         calloc(root_param_count, sizeof(*driver->device.root.parameters));
 
     if (driver->device.root.parameters == NULL) {
-      vSemaphoreDelete(driver->rx_ready);
+      vSemaphoreDelete(driver->rx_dmx_ready);
+      vSemaphoreDelete(driver->rx_rdm_ready);
       vSemaphoreDelete(driver->mux);
       taskENTER_CRITICAL(&registry_mux);
       dmx_driver[dmx_num] = NULL;
@@ -326,7 +336,6 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
 
   // RX pool state
   driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
-
   // RDM responder configuration
   driver->rdm.tn = 0;
 
@@ -521,8 +530,9 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
     device = next_device;
   }
 
-  // Free RX ready semaphore
-  vSemaphoreDelete(driver->rx_ready);
+  // Free RX ready semaphores
+  vSemaphoreDelete(driver->rx_dmx_ready);
+  vSemaphoreDelete(driver->rx_rdm_ready);
 
   // Free driver
   heap_caps_free(driver);

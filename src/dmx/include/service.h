@@ -21,6 +21,8 @@ extern "C" {
 #endif
 
 /** @brief Used for argument checking at the beginning of each function.*/
+size_t dmx_tx_read(dmx_port_t dmx_num, size_t offset, void *destination, size_t size);
+
 #define DMX_CHECK(a, err_code, ...) \
   ESP_RETURN_ON_FALSE(a, err_code, TAG, __VA_ARGS__)
 
@@ -108,6 +110,9 @@ typedef struct dmx_device_t {
   dmx_parameter_t **parameters;  // Dynamically allocated array of parameter pointers.
 } dmx_device_t;
 
+/** @brief Selects the receive API used by a DMX port. */
+
+
 /** @brief The DMX driver object used to handle reading and writing DMX data on
  * the UART port. It stores all the information needed to run and analyze DMX
  * and RDM.*/
@@ -123,7 +128,8 @@ typedef struct dmx_driver_t {
 
   // Synchronization state
   SemaphoreHandle_t mux;      // The handle to the driver mutex which allows multi-threaded driver function calls.
-  SemaphoreHandle_t rx_ready;  // Counting semaphore: one token per READY RX frame.
+  SemaphoreHandle_t rx_dmx_ready;  // Counting semaphore for READY DMX frames.
+  SemaphoreHandle_t rx_rdm_ready;  // Counting semaphore for READY RDM frames.
   TaskHandle_t task_waiting;  // The handle to a task that is waiting for data to be sent or received.
 #ifdef DMX_USE_SPINLOCK
   dmx_spinlock_t spinlock;  // The spinlock used for critical sections.
@@ -131,7 +137,10 @@ typedef struct dmx_driver_t {
   // RX frame pool
   dmx_rx_pool_t rx_pool;
   uint8_t rx_active_index;  // Tracks active buffer during ISR frame reception (0-2 or 0xFF sentinel)
-  dmx_rx_lease_t rx_current_rdm_lease;  // Holds the most recently acquired RDM lease for safe task-context processing
+  dmx_rx_lease_t rx_current_rdm_lease;
+  uint8_t rx_snapshot_data[DMX_PACKET_SIZE_MAX];
+  size_t rx_snapshot_size;
+  // Holds the most recently acquired RDM lease for safe task-context processing
 
   // Data buffer
   struct dmx_driver_dmx_t {
@@ -196,6 +205,11 @@ void dmx_driver_guard_release(dmx_driver_guard_t *guard);
 bool dmx_driver_is_accessible(dmx_port_t port);
 bool dmx_driver_lease_acquired(dmx_port_t port);
 void dmx_driver_lease_released(dmx_port_t port);
+
+/* Internal RDM RX lease operations. */
+bool dmx_rdm_pool_acquire(dmx_port_t port, dmx_rx_lease_t *lease,
+                          TickType_t wait_ticks);
+bool dmx_pool_release_lease(dmx_port_t port, dmx_rx_lease_t *lease);
 bool dmx_sniffer_disable_for_delete(dmx_port_t port, dmx_driver_t *driver);
 
 /* GCC's cleanup attribute is supported by the ESP-IDF toolchains. Keeping the
@@ -275,6 +289,8 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
 dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t dmx_num,
                                          dmx_device_num_t device_num,
                                          rdm_pid_t pid);
+
+
 
 #ifdef __cplusplus
 }

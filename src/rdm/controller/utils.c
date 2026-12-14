@@ -54,8 +54,11 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
 
   // Copy the old data in the DMX buffer to a temporary buffer
   uint8_t old_data[257];
-  const size_t packet_size = header.message_len + 2; 
-  dmx_read(dmx_num, old_data, packet_size);
+  const size_t packet_size = header.message_len + 2;
+  if (dmx_tx_read(dmx_num, 0, old_data, packet_size) != packet_size) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return 0;
+  }
 
   // Write and send the RDM request
   rdm_write(dmx_num, &header, request->format, request->pd);
@@ -92,9 +95,22 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
     return 0;
   }
 
-  // Attempt to receive the RDM response
-  dmx_packet_t packet;
-  dmx_receive(dmx_num, &packet, dmx_ms_to_ticks(23));
+  // Acquire the response specifically from the RDM pool.
+  // The controller retains driver->mux, excluding the responder route.
+  dmx_rx_lease_t response_lease = {0};
+  const bool response_acquired =
+      dmx_rdm_pool_acquire(dmx_num, &response_lease, dmx_ms_to_ticks(23));
+
+  dmx_packet_t packet = {0};
+  if (response_acquired) {
+    packet.err = (dmx_err_t)response_lease.metadata.error;
+    packet.size = (int)response_lease.metadata.size;
+    packet.sc = response_lease.metadata.start_code;
+    packet.is_rdm = 1;
+  } else {
+    packet.err = DMX_ERR_TIMEOUT;
+  }
+
   if (ack != NULL) {
     ack->err = packet.err;
     ack->size = packet.size;
@@ -102,6 +118,9 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
 
   // Return early if no response was received
   if (packet.size == 0) {
+    if (response_acquired) {
+      dmx_pool_release_lease(dmx_num, &response_lease);
+    }
     dmx_write(dmx_num, old_data, packet_size);  // Write old data back
     xSemaphoreGiveRecursive(driver->mux);
     if (ack != NULL) {
@@ -115,7 +134,8 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   }
 
   // Return early if the response checksum was invalid
-  if (!rdm_read_header(dmx_num, NULL, &header)) {
+  if (!rdm_read_header_with_lease(dmx_num, &response_lease, &header)) {
+    dmx_pool_release_lease(dmx_num, &response_lease);
     dmx_write(dmx_num, old_data, packet_size);  // Write old data back
     xSemaphoreGiveRecursive(driver->mux);
     if (ack != NULL) {
@@ -131,8 +151,8 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   // Copy the parameter data into the output
   if (header.response_type == RDM_RESPONSE_TYPE_ACK &&
       header.pid != RDM_PID_DISC_UNIQUE_BRANCH) {
-    if (pd == NULL) {
-      rdm_read_pd(dmx_num, NULL, format, pd, size);
+    if (pd != NULL) {
+      rdm_read_pd_with_lease(dmx_num, &response_lease, format, pd, size);
     }
   }
 
@@ -148,19 +168,22 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
       ack->type = header.response_type;
       if (header.response_type == RDM_RESPONSE_TYPE_ACK_TIMER) {
         uint16_t timer;
-        rdm_read_pd(dmx_num, NULL, word_format, &timer, sizeof(timer));
+        rdm_read_pd_with_lease(dmx_num, &response_lease, word_format, &timer, sizeof(timer));
         ack->timer = dmx_ms_to_ticks(timer * 10);
       } else if (header.response_type == RDM_RESPONSE_TYPE_NACK_REASON) {
         uint16_t nack_reason;
-        rdm_read_pd(dmx_num, NULL, word_format, &nack_reason, sizeof(nack_reason));
+        rdm_read_pd_with_lease(dmx_num, &response_lease, word_format, &nack_reason, sizeof(nack_reason));
         ack->nack_reason = nack_reason;
       } else {
-        rdm_read_pd(dmx_num, NULL, format, pd, size);
+        rdm_read_pd_with_lease(dmx_num, &response_lease, format, pd, size);
         ack->pdl = header.pdl;
       }
     }
     ack->message_count = header.message_count;
   }
+
+  // Release the response lease after all header and PD reads are complete.
+  dmx_pool_release_lease(dmx_num, &response_lease);
 
   // Write the old data from before the request back into the DMX driver
   dmx_write(dmx_num, old_data, packet_size);

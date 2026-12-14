@@ -18,7 +18,7 @@
 #include "rdm/include/driver.h"
 
 /* Private ISR-only entrypoint; deliberately not declared in a public header. */
-extern bool rdm_read_header_isr(dmx_port_t dmx_num, rdm_header_t *header);
+extern bool rdm_read_header_isr(dmx_port_t dmx_num, size_t frame_size, rdm_header_t *header);
 #include "rdm/include/uid.h"
 
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
@@ -154,6 +154,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
         if (driver->dmx.progress == DMX_PROGRESS_IN_DATA && dmx_head > 0) {
           BaseType_t rx_frame_published = pdFALSE;
+          uint8_t published_start_code = 0;
 
           taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
 
@@ -174,6 +175,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
             if (dmx_rx_pool_publish_isr(&driver->rx_pool, active_index,
                                         &metadata)) {
               rx_frame_published = pdTRUE;
+              published_start_code = start_code;
             }
 
             driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
@@ -191,7 +193,13 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
           // Notify the receiving task only after the frame is published.
           if (rx_frame_published) {
-            xSemaphoreGiveFromISR(driver->rx_ready, &task_awoken);
+            xSemaphoreGiveFromISR(
+                (published_start_code == RDM_SC ||
+                 published_start_code == RDM_PREAMBLE ||
+                 published_start_code == RDM_DELIMITER)
+                    ? driver->rx_rdm_ready
+                    : driver->rx_dmx_ready,
+                &task_awoken);
           }
         }
 
@@ -398,7 +406,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
             break;
           } else {
             rdm_header_t temp_header;
-            if (!rdm_read_header_isr(dmx_num, &temp_header)) {
+            if (!rdm_read_header_isr(dmx_num, (size_t)dmx_head, &temp_header)) {
               rdm_type = RDM_TYPE_IS_NOT_RDM;
               // Abort active pool buffer if one is reserved
               taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
@@ -440,7 +448,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
             break;
           } else {
             rdm_header_t temp_header;
-            if (!rdm_read_header_isr(dmx_num, &temp_header)) {
+            if (!rdm_read_header_isr(dmx_num, (size_t)dmx_head, &temp_header)) {
               rdm_type = RDM_TYPE_IS_NOT_RDM;
               // Abort active pool buffer if one is reserved
               taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
@@ -547,7 +555,13 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
       // Wake the RX consumer after the completed frame is available.
       if (rx_frame_published) {
-        xSemaphoreGiveFromISR(driver->rx_ready, &task_awoken);
+        xSemaphoreGiveFromISR(
+            (start_code == RDM_SC ||
+             start_code == RDM_PREAMBLE ||
+             start_code == RDM_DELIMITER)
+                ? driver->rx_rdm_ready
+                : driver->rx_dmx_ready,
+            &task_awoken);
       }
     }
 
@@ -593,21 +607,33 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
         continue;
       }
 
-      // Determine if a DMX break is expected in the response packet
+      // Update RX pool and driver state atomically.
+      taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+
       int progress;
       if (driver->dmx.last_controller_pid == RDM_PID_DISC_UNIQUE_BRANCH) {
-        progress = DMX_PROGRESS_IN_DATA;
+        uint8_t active_index = driver->rx_active_index;
+        if (active_index != DMX_RX_POOL_INVALID_INDEX) {
+          dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
+        }
+
+        driver->rx_active_index =
+            dmx_rx_pool_reserve_isr(&driver->rx_pool, DMX_RX_FRAME_KIND_RDM);
+
+        progress = driver->rx_active_index == DMX_RX_POOL_INVALID_INDEX
+                       ? DMX_PROGRESS_STALE
+                       : DMX_PROGRESS_IN_DATA;
         driver->dmx.head = 0;
       } else {
         progress = DMX_PROGRESS_STALE;
         driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
       }
 
-      // Flip the DMX bus so the response may be read
-      taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+      // Flip the DMX bus so the response may be read.
       dmx_uart_rxfifo_reset(dmx_num);
       dmx_uart_set_rts(dmx_num, 1);
       driver->dmx.progress = progress;
+
       taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
     }
   }

@@ -28,7 +28,7 @@ static size_t rdm_rhd_discovery(dmx_port_t dmx_num,
 
     // Get the discovery branch parameters
     rdm_disc_unique_branch_t branch;
-    if (!rdm_read_pd(dmx_num, lease, definition->get.request.format, &branch,
+    if (!rdm_read_pd_with_lease(dmx_num, lease, definition->get.request.format, &branch,
                      sizeof(branch))) {
       return 0;  // Don't send NACK on error
     }

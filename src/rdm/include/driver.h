@@ -35,7 +35,7 @@ bool rdm_uid_copy(dmx_port_t dmx_num, rdm_uid_t *uid);
  * @return true if the packet is a valid RDM packet.
  * @return false if the packet is not a valid RDM packet.
  */
-bool rdm_read_header(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
+bool rdm_read_header_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
                      rdm_header_t *header);
 
 /**
@@ -88,7 +88,7 @@ bool rdm_read_header(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
  * @param size The size of the destination buffer.
  * @return The size of the RDM parameter data or 0 on error.
  */
-size_t rdm_read_pd(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
+size_t rdm_read_pd_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
                    const char *format, void *destination, size_t size);
 
 /**

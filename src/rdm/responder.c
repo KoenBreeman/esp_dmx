@@ -8,6 +8,7 @@
 #include "dmx/include/service.h"
 #include "rdm/include/types.h"
 #include "rdm/include/uid.h"
+#include "rdm/lease_access.h"
 
 /**
  * @brief Implementation of RDM response sending with explicit lease support.
@@ -16,7 +17,7 @@
  * by both rdm_send_response() (via NULL lease) and rdm_send_response_with_lease()
  * (via explicit lease or NULL).
  */
-bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease) {
+static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
@@ -39,35 +40,17 @@ bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *leas
   bool should_release = false;
 
   if (lease == NULL) {
-    /*
-     * No lease was passed in. Only attempt to acquire an RDM frame
-     * when the RX semaphore indicates that a frame is available.
-     */
-    if (!xSemaphoreTake(driver->rx_ready, 0)) {
+    /* Use the shared acquire path for token accounting and registry tracking. */
+    if (!dmx_rdm_pool_acquire(dmx_num, &local_lease, 0)) {
       xSemaphoreGiveRecursive(driver->mux);
       return false;
     }
 
+    current_lease = &local_lease;
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-    bool has_rdm_in_pool =
-        dmx_rx_pool_acquire(&driver->rx_pool, DMX_RX_FRAME_KIND_RDM,
-                            &local_lease);
-    if (has_rdm_in_pool) {
-      current_lease = &local_lease;
-      driver->rx_current_rdm_lease = local_lease;
-      should_release = true;
-    }
+    driver->rx_current_rdm_lease = local_lease;
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-
-    if (!has_rdm_in_pool) {
-      /*
-       * The available frame was not an RDM frame.
-       * Return the token so another receiver can consume it.
-       */
-      xSemaphoreGive(driver->rx_ready);
-      xSemaphoreGiveRecursive(driver->mux);
-      return false;
-    }
+    should_release = true;
   } else {
     /* Explicit lease: validate ownership, generation and frame kind. */
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
@@ -91,7 +74,7 @@ bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *leas
   // Get the RDM header information and update miscellaneous RDM driver fields
   bool is_rdm;
   rdm_header_t header = {0};
-  is_rdm = rdm_read_header(dmx_num, current_lease, &header);
+  is_rdm = rdm_read_header_with_lease(dmx_num, current_lease, &header);
 
   if (!rdm_cc_is_valid(header.cc)) {
     is_rdm = false;  // Packet is not RDM if CC is invalid
@@ -112,8 +95,8 @@ bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *leas
   if (!is_rdm || !rdm_uid_is_target(this_uid, &header.dest_uid)) {
     // Release the lease if we acquired one
     if (should_release) {
+      dmx_pool_release_lease(dmx_num, &local_lease);
       taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-      dmx_rx_pool_release(&driver->rx_pool, &local_lease);
       memset(&driver->rx_current_rdm_lease, 0, sizeof(driver->rx_current_rdm_lease));
       taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
     } else {
@@ -241,10 +224,7 @@ bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *leas
         dmx_parameter_get_entry(dmx_num, header.sub_device, header.pid);
     if (parameter != NULL && parameter->callback != NULL) {
       rdm_header_t response_header;
-      /* Use NULL lease for reading the response header - reads from driver->dmx.data
-       * which is the TX response. */
-      if (!rdm_read_header(dmx_num, NULL, &response_header)) {
-        // Set the response header to NULL if an RDM header can't be read
+      if (!rdm_read_header_from_data(driver->dmx.data, packet_size, &response_header)) {
         memset(&response_header, 0, sizeof(response_header));
       }
       parameter->callback(dmx_num, &header, &response_header,
@@ -256,8 +236,8 @@ bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *leas
    * If the lease was passed in by the caller, they are responsible for its lifecycle.
    */
   if (should_release) {
+    dmx_pool_release_lease(dmx_num, &local_lease);
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-    dmx_rx_pool_release(&driver->rx_pool, &local_lease);
     memset(&driver->rx_current_rdm_lease, 0, sizeof(driver->rx_current_rdm_lease));
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
   } else {

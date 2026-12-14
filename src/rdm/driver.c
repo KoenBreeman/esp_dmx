@@ -128,22 +128,21 @@ static size_t rdm_format_encode(void *restrict dest,
   return encoded;
 }
 
-static bool DMX_ISR_ATTR rdm_read_header_impl(
-    dmx_driver_t *driver, const dmx_rx_lease_t *lease,
-    rdm_header_t *header) {
-  /* Get RX data, preferring passed-in lease if available */
-  const uint8_t *data = rdm_get_rx_data(driver, lease);
+static bool DMX_ISR_ATTR rdm_read_header_impl(const uint8_t *data, size_t frame_size,
+                                             rdm_header_t *header) {
+  if (data == NULL || header == NULL || frame_size == 0) return false;
 
   uint16_t checksum = 0;
 
   // Check if packet is standard RDM packet or RDM discovery response packet
-  if (*(uint16_t *)data == (RDM_SC | (RDM_SUB_SC << 8))) {
+  if (frame_size >= 26 && data[0] == RDM_SC && data[1] == RDM_SUB_SC) {
     // Verify checksum
     const uint8_t message_len = data[2];
+    if (message_len < 24 || message_len != 24 + data[23] || frame_size < (size_t)message_len + 2) return false;
     for (int i = 0; i < message_len; ++i) {
       checksum += data[i];
     }
-    if (checksum != bswap16(*(uint16_t *)(data + message_len))) {
+    if (checksum != (((uint16_t)data[message_len] << 8) | data[message_len + 1])) {
       return false;
     }
 
@@ -164,10 +163,10 @@ static bool DMX_ISR_ATTR rdm_read_header_impl(
   } else if (*data == RDM_PREAMBLE || *data == RDM_DELIMITER) {
     // Get and verify the preamble length (must be <= 7 bytes)
     int preamble_len = 0;
-    for (; preamble_len <= 7; ++preamble_len) {
+    for (; preamble_len <= 7 && (size_t)preamble_len + 1 < frame_size; ++preamble_len) {
       if (data[preamble_len] == RDM_DELIMITER) break;
     }
-    if (preamble_len > 7) {
+    if (preamble_len > 7 || frame_size < (size_t)preamble_len + 17) {
       return false;
     }
     data += preamble_len + 1;
@@ -211,11 +210,16 @@ static bool DMX_ISR_ATTR rdm_read_header_impl(
   return false;
 }
 
-bool rdm_read_header(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
+bool rdm_read_header_from_data(const uint8_t *data, size_t frame_size,
+                               rdm_header_t *header) {
+  return rdm_read_header_impl(data, frame_size, header);
+}
+
+bool rdm_read_header_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
                      rdm_header_t *header) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   if (!rdm_rx_lease_lock(_dmx_driver_guard.driver, lease)) return false;
-  bool valid = rdm_read_header_impl(_dmx_driver_guard.driver, lease, header);
+  bool valid = rdm_read_header_impl(rdm_get_rx_data(_dmx_driver_guard.driver, lease), lease != NULL ? lease->metadata.size : 0, header);
   if (lease != NULL)
     xSemaphoreGiveRecursive(_dmx_driver_guard.driver->mux);
   return valid;
@@ -223,14 +227,14 @@ bool rdm_read_header(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
 
 /* UART ISR-only entrypoint. The UART teardown disables and synchronizes its
  * ISR before driver storage is released; task callers must use the guarded API. */
-bool DMX_ISR_ATTR rdm_read_header_isr(dmx_port_t dmx_num,
+bool DMX_ISR_ATTR rdm_read_header_isr(dmx_port_t dmx_num, size_t frame_size,
                                       rdm_header_t *header) {
   if (dmx_num >= DMX_NUM_MAX) return false;
   dmx_driver_t *driver = dmx_driver[dmx_num];
-  return driver != NULL && rdm_read_header_impl(driver, NULL, header);
+  return driver != NULL && rdm_read_header_impl(driver->dmx.data, frame_size, header);
 }
 
-size_t rdm_read_pd(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
+size_t rdm_read_pd_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
                    const char *format, void *destination, size_t size) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
@@ -244,10 +248,19 @@ size_t rdm_read_pd(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
 
   /* Get RX data, preferring passed-in lease if available */
   const uint8_t *data = rdm_get_rx_data(driver, lease);
+  if (data == NULL) {
+    if (lease != NULL) xSemaphoreGiveRecursive(driver->mux);
+    return 0;
+  }
 
-  // Guard against invalid PDL
+  // Validate PDL against the captured frame length.
+  const size_t frame_size = lease->metadata.size;
+  if (frame_size < 26) {
+    if (lease != NULL) xSemaphoreGiveRecursive(driver->mux);
+    return 0;
+  }
   const size_t pdl = data[23];
-  if (pdl == 0 || pdl > 231) {
+  if (pdl > 231 || pdl > frame_size - 26) {
     if (lease != NULL) xSemaphoreGiveRecursive(driver->mux);
     return 0;
   }

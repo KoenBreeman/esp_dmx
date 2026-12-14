@@ -143,7 +143,7 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
       // Get the parameter from the request and write it to the RDM driver
       uint8_t pd[231];
       format = definition->set.request.format;
-      size_t size = rdm_read_pd(dmx_num, lease, format, pd, header->pdl);
+      size_t size = rdm_read_pd_with_lease(dmx_num, lease, format, pd, header->pdl);
       dmx_parameter_set(dmx_num, header->sub_device, header->pid, pd, size);
       return rdm_write_ack(dmx_num, header, NULL, NULL, 0);
     }
@@ -160,7 +160,7 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
     // Only update devices that actually have the parameter defined
     uint8_t pd[231];
     format = definition->set.request.format;
-    size_t size = rdm_read_pd(dmx_num, lease, format, pd, header->pdl);
+    size_t size = rdm_read_pd_with_lease(dmx_num, lease, format, pd, header->pdl);
     if (size == 0) {
       return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
     }
