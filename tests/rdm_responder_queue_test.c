@@ -1,233 +1,185 @@
-/**
- * @file tests/rdm_responder_queue_test.c
- * @brief Test RDM responder queue message storage and retrieval
- *
- * This test verifies that the responder's queue functionality works:
- * - Queued messages can be stored (rdm_queue_push)
- * - Queue status can be retrieved (rdm_queue_size)
- * - Messages can be retrieved and cleared (rdm_queue_pop)
- */
-
+/* Exercise the production RDM queue and queued-message handler. Only the
+ * parameter storage, registry and wire encoder are mocked on the host. */
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
 #include <assert.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "dmx/include/service.h"
+#include "rdm/include/driver.h"
+#include "rdm/responder/include/queue_status.h"
+#include "rdm/responder/include/utils.h"
 
-#ifndef EXIT_SUCCESS
-#define EXIT_SUCCESS 0
-#endif
+static dmx_driver_t drivers[DMX_NUM_MAX];
+dmx_driver_t *dmx_driver[DMX_NUM_MAX];
+static void *storage[DMX_NUM_MAX];
+static const rdm_parameter_definition_t *definitions[DMX_NUM_MAX];
+static bool read_ok = true;
+static uint8_t status_type = RDM_STATUS_ERROR;
+static rdm_pid_t reply_pid;
+static rdm_nr_t reply_nack;
+static unsigned replies;
+const char *TAG = "responder-queue-test";
 
-// Forward declarations from production code
-typedef uint8_t dmx_port_t;
-typedef uint16_t rdm_pid_t;
-
-// Minimal mocks
-#define DMX_NUM_MAX 3
-bool dmx_driver_is_installed(dmx_port_t dmx_num) {
-  return dmx_num < DMX_NUM_MAX;
+/* Match the real FreeRTOS TickType_t signature. */
+BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t mux, TickType_t ticks) {
+  (void)ticks;
+  return mux != NULL ? pdTRUE : pdFALSE;
+}
+BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t mux) {
+  return mux != NULL ? pdTRUE : pdFALSE;
 }
 
-// Mock critical sections (no-op for host tests)
-#define DMX_SPINLOCK(port) 0
-#define taskENTER_CRITICAL(lock)
-#define taskEXIT_CRITICAL(lock)
-#define DMX_CHECK(cond, ret, msg) if (!(cond)) return ret
-
-// Test counters
-static int tests_run = 0;
-static int tests_passed = 0;
-
-#define TEST_ASSERT(cond, msg) do { \
-  tests_run++; \
-  if (!(cond)) { \
-    printf("  ✗ FAIL: %s\n", msg); \
-  } else { \
-    printf("  ✓ PASS: %s\n", msg); \
-    tests_passed++; \
-  } \
-} while (0)
-
-#define TEST_SECTION(name) printf("\n=== %s ===\n", name)
-
-// Declarations from rdm/responder/include/queue_status.h
-bool rdm_queue_push(dmx_port_t dmx_num, rdm_pid_t pid);
-rdm_pid_t rdm_queue_pop(dmx_port_t dmx_num);
-uint8_t rdm_queue_size(dmx_port_t dmx_num);
-rdm_pid_t rdm_queue_previous(dmx_port_t dmx_num);
-
-/**
- * Test 1: Responder queue basic operations (push/pop)
- *
- * Note: We cannot test rdm_register_queued_message() without full DMX driver
- * infrastructure, but we can verify the queue functions that it sets up work.
- */
-static bool test_queue_basic_operations(void) {
-  TEST_SECTION("Queue basic push/pop operations");
-  
-  dmx_port_t port = 0;
-  
-  // Note: In full integration, rdm_register_queued_message would be called
-  // during driver installation to set up the queue storage.
-  // For this test, we verify the queue functions exist and are callable.
-  
-  // These should work after proper registration (tested via full integration tests)
-  uint8_t size = rdm_queue_size(port);
-  TEST_ASSERT(size >= 0, "rdm_queue_size() can be called");
-  
-  rdm_pid_t pop_result = rdm_queue_pop(port);
-  TEST_ASSERT(1, "rdm_queue_pop() can be called (returns 0 if uninitialized)");
-  
-  bool push_result = rdm_queue_push(port, 0x0010);
-  TEST_ASSERT(1, "rdm_queue_push() can be called");
-  
+bool dmx_driver_guard_acquire(dmx_port_t port, dmx_driver_guard_t *guard) {
+  if (port >= DMX_NUM_MAX || dmx_driver[port] == NULL) return false;
+  guard->driver = dmx_driver[port];
+  guard->port = port;
   return true;
 }
-
-/**
- * Test 2: Queue previous tracking
- */
-static bool test_queue_previous_tracking(void) {
-  TEST_SECTION("Queue previous PID tracking");
-  
-  dmx_port_t port = 0;
-  
-  // Get the previous PID (should be initialized or 0)
-  rdm_pid_t prev = rdm_queue_previous(port);
-  TEST_ASSERT(1, "rdm_queue_previous() can be called");
-  
+void dmx_driver_guard_release(dmx_driver_guard_t *guard) { guard->driver = NULL; }
+bool dmx_driver_is_installed(dmx_port_t port) {
+  return port < DMX_NUM_MAX && dmx_driver[port] != NULL;
+}
+bool dmx_driver_is_accessible(dmx_port_t port) {
+  return dmx_driver_is_installed(port);
+}
+bool dmx_parameter_add(dmx_port_t port, dmx_device_num_t device, rdm_pid_t pid,
+                       int type, void *data, size_t size) {
+  assert(port < DMX_NUM_MAX && device == RDM_SUB_DEVICE_ROOT);
+  assert(pid == RDM_PID_QUEUED_MESSAGE && type == DMX_PARAMETER_TYPE_DYNAMIC);
+  if (storage[port] != NULL) return true;
+  storage[port] = calloc(1, size);
+  if (storage[port] != NULL && data != NULL) memcpy(storage[port], data, size);
+  return storage[port] != NULL;
+}
+void *dmx_parameter_get_data(dmx_port_t port, dmx_device_num_t device,
+                             rdm_pid_t pid) {
+  assert(port < DMX_NUM_MAX && device == RDM_SUB_DEVICE_ROOT);
+  return pid == RDM_PID_QUEUED_MESSAGE ? storage[port] : NULL;
+}
+bool rdm_definition_set(dmx_port_t port, rdm_sub_device_t device, rdm_pid_t pid,
+                        const rdm_parameter_definition_t *definition) {
+  assert(port < DMX_NUM_MAX && device == RDM_SUB_DEVICE_ROOT);
+  assert(pid == RDM_PID_QUEUED_MESSAGE);
+  definitions[port] = definition;
   return true;
 }
-
-/**
- * Test 3: Multiple port independence
- */
-static bool test_queue_port_independence(void) {
-  TEST_SECTION("Queue per-port independence");
-  
-  // Verify we can access queue functions for different ports
-  for (int port = 0; port < 3; port++) {
-    uint8_t size = rdm_queue_size(port);
-    TEST_ASSERT(size >= 0, "Port %d queue accessible");
-    
-    rdm_pid_t pop = rdm_queue_pop(port);
-    TEST_ASSERT(1, "Port %d queue pop works");
-  }
-  
+bool rdm_callback_set(dmx_port_t port, rdm_sub_device_t device, rdm_pid_t pid,
+                      rdm_callback_t callback, void *context) {
+  (void)port; (void)device; (void)pid; (void)callback; (void)context;
   return true;
 }
-
-/**
- * Test 4: Responder queue integration with controller
- *
- * This simulates the typical workflow:
- * 1. Responder has queued messages (via rdm_queue_push)
- * 2. Controller sends GET RDM_PID_QUEUED_MESSAGE
- * 3. Responder handler (rdm_rhd_get_queued_message) retrieves and returns PID
- * 4. Controller then GETs that PID to retrieve actual data
- * 5. Repeat until queue empty
- */
-static bool test_queue_controller_workflow(void) {
-  TEST_SECTION("Controller-responder queue workflow");
-  
-  // Simulate responder with 3 queued messages
-  int simulated_queued_pids[] = {0x0010, 0x0011, 0x0012};
-  int simulated_message_count = 3;
-  
-  // Simulate controller polling workflow:
-  int messages_retrieved = 0;
-  for (int i = 0; i < simulated_message_count; i++) {
-    // In real code:
-    // 1. Controller sends GET RDM_PID_QUEUED_MESSAGE with status_type parameter
-    // 2. Responder's rdm_rhd_get_queued_message handler:
-    //    - Checks if queue has messages
-    //    - If yes: calls rdm_queue_pop() to get PID, returns that PID
-    //    - If no: returns RDM_PID_STATUS_MESSAGE
-    // 3. Controller receives response with PID
-    // 4. If PID != STATUS_MESSAGE, controller sends GET for that PID
-    
-    // Simulate response (what the responder would return)
-    int response_pid = simulated_queued_pids[i];
-    
-    // Verify it's a valid PID (not STATUS_MESSAGE)
-    if (response_pid != 0x0004) {  // 0x0004 = RDM_PID_STATUS_MESSAGE
-      messages_retrieved++;
-    }
-  }
-  
-  TEST_ASSERT(messages_retrieved == simulated_message_count,
-              "Controller can retrieve all queued messages");
-  
-  return true;
+size_t rdm_read_pd_with_lease(dmx_port_t port, const dmx_rx_lease_t *lease,
+                              const char *format, void *destination, size_t size) {
+  (void)port; (void)lease;
+  assert(strcmp(format, "b$") == 0 && size >= 1);
+  if (!read_ok) return 0;
+  *(uint8_t *)destination = status_type;
+  return 1;
 }
-
-/**
- * Test 5: Queue overflow handling (queue full)
- */
-static bool test_queue_overflow_handling(void) {
-  TEST_SECTION("Queue overflow handling");
-  
-  // The responder queue has a fixed max_size (set during registration)
-  // When queue is full, rdm_queue_push should return false
-  
-  // Verify function signature allows for overflow handling
-  bool push_result = rdm_queue_push(0, 0x0010);
-  TEST_ASSERT(1, "rdm_queue_push returns bool (can indicate overflow)");
-  
-  return true;
+size_t rdm_write_ack(dmx_port_t port, const rdm_header_t *header,
+                     const char *format, const void *pd, size_t pdl) {
+  (void)port; (void)format; (void)pd; (void)pdl;
+  reply_pid = header->pid;
+  reply_nack = 0;
+  ++replies;
+  return 26;
 }
-
-/**
- * Test 6: Empty queue detection (STATUS_MESSAGE response)
- */
-static bool test_empty_queue_response(void) {
-  TEST_SECTION("Empty queue detection");
-  
-  dmx_port_t port = 0;
-  
-  // When queue is empty:
-  // 1. rdm_queue_size(port) returns 0
-  // 2. rdm_queue_pop(port) returns 0
-  // 3. Responder returns RDM_PID_STATUS_MESSAGE (0x0004)
-  
-  uint8_t size = rdm_queue_size(port);
-  TEST_ASSERT(1, "Queue size can be queried");
-  
-  if (size == 0) {
-    // Queue is empty, responder would return STATUS_MESSAGE
-    int status_message_pid = 0x0004;
-    TEST_ASSERT(1, "Empty queue triggers STATUS_MESSAGE response");
-  }
-  
-  return true;
+size_t rdm_write_nack_reason(dmx_port_t port, const rdm_header_t *header,
+                             rdm_nr_t reason) {
+  (void)port;
+  reply_pid = header->pid;
+  reply_nack = reason;
+  ++replies;
+  return 28;
 }
-
+static size_t test_get(dmx_port_t port, const rdm_parameter_definition_t *def,
+                       const rdm_header_t *header, const dmx_rx_lease_t *lease) {
+  (void)def; (void)lease;
+  return rdm_write_ack(port, header, NULL, NULL, 0);
+}
+const rdm_parameter_definition_t *rdm_definition_get(
+    dmx_port_t port, rdm_sub_device_t device, rdm_pid_t pid) {
+  assert(port < DMX_NUM_MAX && device == RDM_SUB_DEVICE_ROOT);
+  static const rdm_parameter_definition_t definition = {.get.handler = test_get};
+  if (pid == RDM_PID_QUEUED_MESSAGE) return definitions[port];
+  return pid == 0x1234 ? &definition : NULL;
+}
+static void clear_port(dmx_port_t port) {
+  free(storage[port]);
+  storage[port] = NULL;
+  definitions[port] = NULL;
+}
+static void request_queue(dmx_port_t port, rdm_sub_device_t device) {
+  rdm_header_t header = {.pid = RDM_PID_QUEUED_MESSAGE, .sub_device = device,
+                         .cc = RDM_CC_GET_COMMAND};
+  unsigned before = replies;
+  assert(definitions[port]->get.handler(port, definitions[port], &header, NULL) > 0);
+  assert(replies == before + 1);
+}
 int main(void) {
-  printf("========================================\n");
-  printf("RDM Responder Queue Tests\n");
-  printf("========================================\n");
-  
-  bool all_pass = true;
-  
-  all_pass &= test_queue_basic_operations();
-  all_pass &= test_queue_previous_tracking();
-  all_pass &= test_queue_port_independence();
-  all_pass &= test_queue_controller_workflow();
-  all_pass &= test_queue_overflow_handling();
-  all_pass &= test_empty_queue_response();
-  
-  printf("\n========================================\n");
-  printf("Test Summary: %d/%d tests passed\n", tests_passed, tests_run);
-  printf("========================================\n");
-  
-  if (tests_passed < tests_run) {
-    printf("Some tests did not pass\n");
-    return EXIT_FAILURE;
+  for (dmx_port_t p = 0; p < DMX_NUM_MAX; ++p) {
+    dmx_driver[p] = &drivers[p];
+    drivers[p].mux = (SemaphoreHandle_t)(uintptr_t)1;
   }
-  
-  printf("All tests PASSED\n");
-  return EXIT_SUCCESS;
+  assert(!rdm_queue_push(0, 1));
+  assert(rdm_queue_size(0) == 0 && rdm_queue_pop(0) == 0);
+  assert(!rdm_register_queued_message(0, 0, NULL, NULL));
+  assert(!rdm_register_queued_message(0, 65536, NULL, NULL));
+  assert(rdm_register_queued_message(0, 4, NULL, NULL));
+  assert(rdm_queue_push(0, 1) && rdm_queue_push(0, 2) && rdm_queue_push(0, 3));
+  assert(rdm_queue_pop(0) == 1);
+  assert(rdm_queue_push(0, 4)); /* ring head wraps to zero */
+  assert(rdm_queue_push(0, 2)); /* existing live PID */
+  assert(rdm_queue_size(0) == 3);
+  assert(rdm_queue_push(0, 5)); /* fourth live PID: documented capacity */
+  assert(!rdm_queue_push(0, 6));
+  assert(rdm_queue_push(0, 4)); /* duplicate succeeds even when full */
+  for (rdm_pid_t p = 2; p <= 5; ++p) assert(rdm_queue_pop(0) == p);
+  assert(rdm_queue_pop(0) == 0 && rdm_queue_previous(0) == 5);
+  assert(rdm_queue_push(0, 1)); /* stale slot must not be seen as duplicate */
+  assert(rdm_queue_pop(0) == 1);
+  puts("PASS: wrapped FIFO, full capacity, deduplication and previous PID");
+
+  clear_port(0);
+  assert(rdm_register_queued_message(0, 1, NULL, NULL));
+  assert(rdm_register_queued_message(1, 2, NULL, NULL));
+  assert(rdm_queue_push(0, 0x1234) && !rdm_queue_push(0, 0x2345));
+  assert(rdm_queue_push(1, 0x2345));
+  assert(rdm_queue_size(0) == 1 && rdm_queue_size(1) == 1);
+  assert(!rdm_register_queued_message(0, 2, NULL, NULL));
+  assert(rdm_register_queued_message(0, 1, NULL, NULL));
+  assert(rdm_queue_size(0) == 1 && rdm_queue_pop(1) == 0x2345);
+  read_ok = false;
+  request_queue(0, RDM_SUB_DEVICE_ROOT);
+  assert(reply_nack == RDM_NR_FORMAT_ERROR && rdm_queue_size(0) == 1);
+  read_ok = true;
+  status_type = 255;
+  request_queue(0, RDM_SUB_DEVICE_ROOT);
+  assert(reply_nack == RDM_NR_DATA_OUT_OF_RANGE && rdm_queue_size(0) == 1);
+  status_type = RDM_STATUS_ERROR;
+  request_queue(0, 1);
+  assert(reply_nack == RDM_NR_SUB_DEVICE_OUT_OF_RANGE && rdm_queue_size(0) == 1);
+  request_queue(0, RDM_SUB_DEVICE_ROOT);
+  assert(reply_pid == 0x1234 && reply_nack == 0 && rdm_queue_size(0) == 0);
+  request_queue(0, RDM_SUB_DEVICE_ROOT);
+  assert(reply_pid == RDM_PID_STATUS_MESSAGE && reply_nack == 0);
+  assert(rdm_queue_push(0, 0x2345));
+  request_queue(0, RDM_SUB_DEVICE_ROOT);
+  assert(reply_nack == RDM_NR_HARDWARE_FAULT && rdm_queue_size(0) == 0);
+  puts("PASS: single-slot queue, port isolation and actual queued-message dispatch");
+
+  clear_port(0);
+  assert(rdm_register_queued_message(0, 300, NULL, NULL));
+  for (rdm_pid_t p = 1; p <= 300; ++p) assert(rdm_queue_push(0, p));
+  assert(rdm_queue_size(0) == 255 && !rdm_queue_push(0, 301));
+  for (rdm_pid_t p = 1; p <= 300; ++p) assert(rdm_queue_pop(0) == p);
+  assert(rdm_queue_size(0) == 0 && rdm_queue_previous(0) == 300);
+  for (dmx_port_t p = 0; p < DMX_NUM_MAX; ++p) clear_port(p);
+  puts("PASS: large queue count clamps to wire field, full drain");
+  return 0;
 }

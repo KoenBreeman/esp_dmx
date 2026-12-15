@@ -81,8 +81,8 @@ typedef struct dmx_rx_pool_t {
 typedef struct {
   const dmx_rx_pool_t *owner;
   /* Borrowed pool memory. Valid only while this lease is actively owned and
-   * before release; struct copies do not extend the buffer lifetime. Prefer
-   * dmx_rx_lease_copy() when data must be checked at access time. */
+   * before release; struct copies do not extend the buffer lifetime. Access
+   * requires a valid lease and serialized release. */
   const uint8_t *data;
   dmx_rx_frame_metadata_t metadata;
   uint64_t epoch;

@@ -49,16 +49,15 @@ static inline void vSemaphoreDelete(SemaphoreHandle_t xSemaphore) {
 }
 
 #ifndef TEST_FREERTOS_SEMPHR_EXTERNAL_RECURSIVE_MOCKS
+/* Host-only uncontended mutex model. NULL remains a failure. */
 static inline int xSemaphoreTakeRecursive(
     SemaphoreHandle_t semaphore, int ticks) {
-  (void)semaphore;
   (void)ticks;
-  return 0;
+  return semaphore != NULL;
 }
 
 static inline int xSemaphoreGiveRecursive(SemaphoreHandle_t semaphore) {
-  (void)semaphore;
-  return 0;
+  return semaphore != NULL;
 }
 #endif
 

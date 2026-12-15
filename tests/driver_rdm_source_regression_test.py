@@ -13,20 +13,31 @@ class DriverAllocationRegressionTests(unittest.TestCase):
         self.assertIn("xSemaphoreCreateRecursiveMutex()", body)
         self.assertIn("xSemaphoreCreateCounting(", body)
         self.assertIn("const bool mux_allocated = driver->mux != NULL", body)
-        self.assertIn("const bool rx_ready_allocated = driver->rx_ready != NULL", body)
-        self.assertIn("if (!mux_allocated || !rx_ready_allocated)", body)
+        for name in ("rx_dmx_ready", "rx_rdm_ready"):
+            self.assertIn(f"const bool {name}_allocated = driver->{name} != NULL", body)
+            self.assertIn(f"!{name}_allocated", body)
+        for name in ("rx_mixed_ready", "rx_request_ready", "rx_controller_start"):
+            self.assertIn(f"driver->{name} == NULL", body)
 
     def test_partial_allocation_cleanup_order(self):
         source = (ROOT / "src/dmx/driver.c").read_text(encoding="utf-8")
-        body = source.split("if (!mux_allocated || !rx_ready_allocated)", 1)[1]
+        body = source.split("if (!mux_allocated || !rx_dmx_ready_allocated ||", 1)[1]
         body = body.split("// Driver configuration", 1)[0]
 
         steps = [
             "dmx_driver[dmx_num] = NULL",
             "registry_installing[dmx_num] = false",
             "dmx_driver_guard_release(&failed_install)",
-            "if (driver->rx_ready != NULL)",
-            "vSemaphoreDelete(driver->rx_ready)",
+            "if (driver->rx_dmx_ready != NULL)",
+            "vSemaphoreDelete(driver->rx_dmx_ready)",
+            "if (driver->rx_rdm_ready != NULL)",
+            "vSemaphoreDelete(driver->rx_rdm_ready)",
+            "if (driver->rx_mixed_ready != NULL)",
+            "vSemaphoreDelete(driver->rx_mixed_ready)",
+            "if (driver->rx_request_ready != NULL)",
+            "vSemaphoreDelete(driver->rx_request_ready)",
+            "if (driver->rx_controller_start != NULL)",
+            "vSemaphoreDelete(driver->rx_controller_start)",
             "if (driver->mux != NULL)",
             "vSemaphoreDelete(driver->mux)",
             "heap_caps_free(driver)",
@@ -36,11 +47,12 @@ class DriverAllocationRegressionTests(unittest.TestCase):
 
     def test_each_semaphore_is_deleted_only_when_allocated(self):
         source = (ROOT / "src/dmx/driver.c").read_text(encoding="utf-8")
-        body = source.split("if (!mux_allocated || !rx_ready_allocated)", 1)[1]
+        body = source.split("if (!mux_allocated || !rx_dmx_ready_allocated ||", 1)[1]
         body = body.split("// Driver configuration", 1)[0]
 
-        self.assertIn("if (driver->rx_ready != NULL)", body)
-        self.assertIn("if (driver->mux != NULL)", body)
+        for name in ("mux", "rx_dmx_ready", "rx_rdm_ready", "rx_mixed_ready",
+                     "rx_request_ready", "rx_controller_start"):
+            self.assertIn(f"if (driver->{name} != NULL)", body)
 
 
 class QueuedMessageRegressionTests(unittest.TestCase):
@@ -60,7 +72,7 @@ class QueuedMessageRegressionTests(unittest.TestCase):
         handler = source.split("static size_t rdm_rhd_get_queued_message(", 1)[1]
         handler = handler.split("\n}", 1)[0]
 
-        self.assertIn("rdm_read_pd(", handler)
+        self.assertIn("rdm_read_pd_with_lease(", handler)
         self.assertIn("RDM_NR_FORMAT_ERROR", handler)
         self.assertIn("RDM_NR_DATA_OUT_OF_RANGE", handler)
         self.assertIn("rdm_queue_pop(dmx_num)", handler)

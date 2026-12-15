@@ -4,6 +4,10 @@
 #include "dmx/include/types.h"
 
 #define DMX_INTR_TX_ALL 0x03
+#define DMX_INTR_RX_ALL 0x1c
+
+int dmx_uart_get_interrupt_status(dmx_port_t dmx_num);
+uint32_t dmx_uart_get_rxfifo_len(dmx_port_t dmx_num);
 
 void dmx_uart_set_rts(dmx_port_t dmx_num, int level);
 int dmx_uart_get_rts(dmx_port_t dmx_num);

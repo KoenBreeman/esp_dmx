@@ -13,13 +13,16 @@ def allocation_failure_block():
 
 
 class DriverSemaphoreAllocationTests(unittest.TestCase):
-    def test_both_semaphores_are_allocated_and_checked(self):
+    def test_all_six_sync_objects_are_allocated_and_checked(self):
         block = allocation_failure_block()
         self.assertIn("xSemaphoreCreateRecursiveMutex()", block)
-        self.assertIn("xSemaphoreCreateCounting(DMX_RX_POOL_BUFFER_COUNT, 0)", block)
-        self.assertIn("const bool mux_allocated", block)
-        self.assertIn("const bool rx_ready_allocated", block)
-        self.assertIn("if (!mux_allocated || !rx_ready_allocated)", block)
+        self.assertEqual(block.count("xSemaphoreCreateCounting(DMX_RX_POOL_BUFFER_COUNT, 0)"), 2)
+        self.assertEqual(block.count("xSemaphoreCreateBinary()"), 3)
+        for name in ("mux", "rx_dmx_ready", "rx_rdm_ready"):
+            self.assertIn(f"const bool {name}_allocated = driver->{name} != NULL", block)
+            self.assertIn(f"!{name}_allocated", block)
+        for name in ("rx_mixed_ready", "rx_request_ready", "rx_controller_start"):
+            self.assertIn(f"driver->{name} == NULL", block)
 
     def test_registry_is_cleared_on_allocation_failure(self):
         block = allocation_failure_block()
@@ -29,11 +32,13 @@ class DriverSemaphoreAllocationTests(unittest.TestCase):
 
     def test_partial_rx_semaphore_allocation_is_cleaned_up(self):
         block = allocation_failure_block()
-        self.assertIn(
-            "if (driver->rx_ready != NULL) {\n"
-            "      vSemaphoreDelete(driver->rx_ready);",
-            block,
-        )
+        for name in ("rx_dmx_ready", "rx_rdm_ready", "rx_mixed_ready",
+                     "rx_request_ready", "rx_controller_start"):
+            self.assertIn(
+                f"if (driver->{name} != NULL) {{\n"
+                f"      vSemaphoreDelete(driver->{name});",
+                block,
+            )
 
     def test_partial_mutex_allocation_is_cleaned_up(self):
         block = allocation_failure_block()
@@ -53,8 +58,9 @@ class DriverSemaphoreAllocationTests(unittest.TestCase):
     def test_semaphores_are_deleted_before_driver_memory(self):
         block = allocation_failure_block()
         free_driver = block.index("heap_caps_free(driver)")
-        self.assertLess(block.index("vSemaphoreDelete(driver->rx_ready)"), free_driver)
-        self.assertLess(block.index("vSemaphoreDelete(driver->mux)"), free_driver)
+        for name in ("mux", "rx_dmx_ready", "rx_rdm_ready", "rx_mixed_ready",
+                     "rx_request_ready", "rx_controller_start"):
+            self.assertLess(block.index(f"vSemaphoreDelete(driver->{name})"), free_driver)
 
     def test_no_driver_access_after_driver_memory_is_freed(self):
         block = allocation_failure_block()

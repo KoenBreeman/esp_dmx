@@ -57,22 +57,23 @@ void dmx_uart_set_rts(dmx_port_t port, int level) {
   (void)level;
 }
 
-bool rdm_read_header(dmx_port_t port, const dmx_rx_lease_t *lease,
-                     rdm_header_t *header) {
-  (void)port;
-  (void)lease;
-  (void)header;
+bool rdm_read_header_from_data(const uint8_t *data, size_t size,
+                               rdm_header_t *header) {
+  (void)data; (void)size; (void)header;
   return false;
 }
 
 static void setup_driver(void) {
   memset(&test_driver, 0, sizeof(test_driver));
   test_driver.dmx.status = DMX_STATUS_IDLE;
+  test_driver.mux = (SemaphoreHandle_t)&test_driver;
+  test_driver.rx_snapshot_size = DMX_PACKET_SIZE_MAX;
   dmx_driver[TEST_PORT] = &test_driver;
   active_guards = 0;
 
   for (size_t i = 0; i < DMX_PACKET_SIZE_MAX; i++) {
-    test_driver.dmx.data[i] = (uint8_t)i;
+    test_driver.dmx.data[i] = (uint8_t)(i ^ 0xff);
+    test_driver.rx_snapshot_data[i] = (uint8_t)i;
   }
 }
 
@@ -81,7 +82,7 @@ static bool test_read_offset(void) {
 
   uint8_t destination[10] = {0};
   CHECK(dmx_read_offset(TEST_PORT, 0, destination, 10) == 10);
-  CHECK(memcmp(destination, test_driver.dmx.data, 10) == 0);
+  CHECK(memcmp(destination, test_driver.rx_snapshot_data, 10) == 0);
   CHECK(active_guards == 0);
   return true;
 }
@@ -92,7 +93,7 @@ static bool test_read_last_byte(void) {
   uint8_t value = 0;
   CHECK(dmx_read_offset(TEST_PORT, DMX_PACKET_SIZE_MAX - 1,
                         &value, 1) == 1);
-  CHECK(value == test_driver.dmx.data[DMX_PACKET_SIZE_MAX - 1]);
+  CHECK(value == test_driver.rx_snapshot_data[DMX_PACKET_SIZE_MAX - 1]);
   return true;
 }
 
@@ -102,7 +103,7 @@ static bool test_read_clamps_size(void) {
   uint8_t destination[4] = {0xAA, 0xAA, 0xAA, 0xAA};
   CHECK(dmx_read_offset(TEST_PORT, DMX_PACKET_SIZE_MAX - 1,
                         destination, sizeof(destination)) == 1);
-  CHECK(destination[0] == test_driver.dmx.data[DMX_PACKET_SIZE_MAX - 1]);
+  CHECK(destination[0] == test_driver.rx_snapshot_data[DMX_PACKET_SIZE_MAX - 1]);
   CHECK(destination[1] == 0xAA);
   return true;
 }
@@ -124,7 +125,7 @@ static bool test_read_size_max(void) {
 
   CHECK(dmx_read_offset(TEST_PORT, 0, destination, SIZE_MAX) ==
         DMX_PACKET_SIZE_MAX);
-  CHECK(memcmp(destination, test_driver.dmx.data,
+  CHECK(memcmp(destination, test_driver.rx_snapshot_data,
                DMX_PACKET_SIZE_MAX) == 0);
   return true;
 }
@@ -145,6 +146,10 @@ static bool test_write_offset(void) {
   CHECK(dmx_write_offset(TEST_PORT, 5, source, sizeof(source)) ==
         sizeof(source));
   CHECK(memcmp(&test_driver.dmx.data[5], source, sizeof(source)) == 0);
+  uint8_t received[sizeof(source)] = {0};
+  CHECK(dmx_read_offset(TEST_PORT, 5, received, sizeof(received)) == sizeof(received));
+  CHECK(memcmp(received, &test_driver.rx_snapshot_data[5], sizeof(received)) == 0);
+  CHECK(memcmp(received, source, sizeof(received)) != 0);
   CHECK(active_guards == 0);
   return true;
 }

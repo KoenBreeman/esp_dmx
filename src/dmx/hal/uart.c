@@ -161,6 +161,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
         taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
         dmx_head = driver->dmx.head;
         driver->rx_request_observed_us = 0;
+        driver->rx_request_sequence = 0;
         taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
 
         if (driver->dmx.progress == DMX_PROGRESS_IN_DATA && dmx_head > 0) {
@@ -219,12 +220,15 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
               }
             }
             if (!rdm_frame && signaled == pdTRUE) {
+              /* Capture callback under lock; invoke only after unlock. */
               taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-              if (driver->is_enabled && driver->rx_ready_callback != NULL) {
-                driver->rx_ready_callback(dmx_num, driver->rx_ready_context,
-                                          &task_awoken);
-              }
+              dmx_rx_ready_callback_t callback =
+                  driver->is_enabled ? driver->rx_ready_callback : NULL;
+              void *callback_context = driver->rx_ready_context;
               taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+              if (callback != NULL) {
+                callback(dmx_num, callback_context, &task_awoken);
+              }
             }
           }
         }
@@ -604,6 +608,11 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
         if (dmx_rx_pool_publish_isr(&driver->rx_pool, rx_index, &metadata)) {
           rx_frame_published = pdTRUE;
+          if (err == DMX_OK && (rdm_type == RDM_TYPE_IS_REQUEST ||
+                                rdm_type == RDM_TYPE_IS_BROADCAST)) {
+            driver->rx_request_sequence =
+                driver->rx_pool.buffers[rx_index].metadata.sequence;
+          }
         } else {
           // If publish fails, the buffer was consumed and freed.
           rx_index = DMX_RX_POOL_INVALID_INDEX;
@@ -635,12 +644,15 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           }
         }
         if (!rdm_frame && signaled == pdTRUE) {
+          /* Capture callback under lock; invoke only after unlock. */
           taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-          if (driver->is_enabled && driver->rx_ready_callback != NULL) {
-            driver->rx_ready_callback(dmx_num, driver->rx_ready_context,
-                                      &task_awoken);
-          }
+          dmx_rx_ready_callback_t callback =
+              driver->is_enabled ? driver->rx_ready_callback : NULL;
+          void *callback_context = driver->rx_ready_context;
           taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+          if (callback != NULL) {
+            callback(dmx_num, callback_context, &task_awoken);
+          }
         }
       }
     }

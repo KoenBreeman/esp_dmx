@@ -152,6 +152,11 @@ bool dmx_set_rx_ready_callback(dmx_port_t port,
   DMX_DRIVER_GUARD_OR_RETURN(port, false);
   dmx_driver_t *const driver = _dmx_driver_guard.driver;
   taskENTER_CRITICAL(DMX_SPINLOCK(port));
+  /* An in-flight ISR may still use the old callback context. */
+  if (driver->uart_isr_active) {
+    taskEXIT_CRITICAL(DMX_SPINLOCK(port));
+    return false;
+  }
   driver->rx_ready_callback = callback;
   driver->rx_ready_context = callback != NULL ? context : NULL;
   taskEXIT_CRITICAL(DMX_SPINLOCK(port));
@@ -182,7 +187,7 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   // Driver ISR is in IRAM so interrupt flags must include IRAM flag
   if (!(interrupt_flags & ESP_INTR_FLAG_IRAM)) {
     interrupt_flags |= ESP_INTR_FLAG_IRAM;
-    ESP_LOGI(TAG, "ESP_INTR_FLAG_IRAM flag not set, flag updated");
+    ESP_LOGI(TAG, "%s", "ESP_INTR_FLAG_IRAM flag not set, flag updated");
   }
 #endif
   
@@ -392,6 +397,7 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   driver->dmx.controller_eop_timestamp = 0;
   driver->rx_start_observed_us = 0;
   driver->rx_request_observed_us = 0;
+  driver->rx_request_sequence = 0;
   driver->dmx.last_responder_pid = 0;
   driver->dmx.responder_sent_last = false;
   driver->dmx.last_request_pid = 0;
@@ -470,7 +476,7 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
 
   if (!rdm_registration_ok) {
     if (!dmx_driver_delete(dmx_num)) {
-      DMX_ERR("Driver cleanup failed after RDM registration error");
+      DMX_ERR("%s", "Driver cleanup failed after RDM registration error");
     }
     DMX_CHECK(false, false, "Default RDM parameter registration error");
   }
@@ -662,6 +668,7 @@ bool dmx_driver_disable(dmx_port_t dmx_num) {
     driver->is_enabled = false;
     driver->rx_start_observed_us = 0;
     driver->rx_request_observed_us = 0;
+    driver->rx_request_sequence = 0;
     driver->dmx.status = DMX_STATUS_IDLE;
     driver->dmx.progress = DMX_PROGRESS_STALE;
     driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
@@ -726,6 +733,7 @@ bool dmx_driver_enable(dmx_port_t dmx_num) {
 
   driver->rx_start_observed_us = 0;
   driver->rx_request_observed_us = 0;
+  driver->rx_request_sequence = 0;
   driver->is_enabled = true;
   dmx_uart_enable_interrupt(dmx_num, DMX_INTR_RX_ALL);
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));

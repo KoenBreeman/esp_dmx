@@ -7,34 +7,53 @@
 #include "dmx/include/service.h"
 #include <freertos/semphr.h>
 
-static int recursive_fails;
-static int counting_fails;
+enum { ALLOCATION_COUNT = 6 };
+static unsigned failure_mask;
+static unsigned allocated_mask;
+static unsigned deleted_mask;
+static unsigned allocation_attempts;
 static int free_count;
-static int delete_count;
-static int deleted_recursive;
-static int deleted_counting;
+static int tokens[ALLOCATION_COUNT];
 
-static int recursive_token;
-static int counting_token;
+static SemaphoreHandle_t allocate_semaphore(void)
+{
+    const unsigned index = allocation_attempts++;
+    assert(index < ALLOCATION_COUNT);
+    const unsigned bit = 1U << index;
+    if (failure_mask & bit) return NULL;
+    allocated_mask |= bit;
+    return &tokens[index];
+}
 
 SemaphoreHandle_t xSemaphoreCreateRecursiveMutex(void)
 {
-    return recursive_fails ? NULL : &recursive_token;
+    return allocate_semaphore();
 }
 
 SemaphoreHandle_t xSemaphoreCreateCounting(
     unsigned int max_count, unsigned int initial_count)
 {
-    (void)max_count;
-    (void)initial_count;
-    return counting_fails ? NULL : &counting_token;
+    assert(max_count == DMX_RX_POOL_BUFFER_COUNT && initial_count == 0);
+    return allocate_semaphore();
+}
+
+SemaphoreHandle_t xSemaphoreCreateBinary(void)
+{
+    return allocate_semaphore();
 }
 
 void vSemaphoreDelete(SemaphoreHandle_t semaphore)
 {
-    ++delete_count;
-    if (semaphore == &recursive_token) ++deleted_recursive;
-    if (semaphore == &counting_token) ++deleted_counting;
+    for (unsigned i = 0; i < ALLOCATION_COUNT; ++i) {
+        if (semaphore == &tokens[i]) {
+            const unsigned bit = 1U << i;
+            assert((allocated_mask & bit) != 0);
+            assert((deleted_mask & bit) == 0);
+            deleted_mask |= bit;
+            return;
+        }
+    }
+    assert(!"Unexpected semaphore handle");
 }
 
 BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t semaphore, TickType_t ticks)
@@ -167,39 +186,27 @@ void dmx_uart_set_rts(dmx_port_t port, int set)
     (void)set;
 }
 
-static void reset_mocks(void)
-{
-    recursive_fails = 0;
-    counting_fails = 0;
-    free_count = 0;
-    delete_count = 0;
-    deleted_recursive = 0;
-    deleted_counting = 0;
-}
-
-static void run_case(bool fail_recursive, bool fail_counting,
-                     int expected_recursive_deletes,
-                     int expected_counting_deletes)
+static void run_case(unsigned mask)
 {
     dmx_config_t config = {0};
-
-    reset_mocks();
-    recursive_fails = fail_recursive;
-    counting_fails = fail_counting;
+    failure_mask = mask;
+    allocation_attempts = allocated_mask = deleted_mask = 0;
+    free_count = 0;
 
     assert(!dmx_driver_install(DMX_NUM_0, &config, NULL, 0));
     assert(!dmx_driver_is_installed(DMX_NUM_0));
+    assert(allocation_attempts == ALLOCATION_COUNT);
     assert(free_count == 1);
-    assert(deleted_recursive == expected_recursive_deletes);
-    assert(deleted_counting == expected_counting_deletes);
-    assert(delete_count ==
-           expected_recursive_deletes + expected_counting_deletes);
+    assert(allocated_mask == (((1U << ALLOCATION_COUNT) - 1U) & ~mask));
+    assert(deleted_mask == allocated_mask);
 }
 
 int main(void)
 {
-    run_case(false, true, 1, 0);
-    run_case(true, false, 0, 1);
-    run_case(true, true, 0, 0);
+    /* Every nonempty combination of allocation failures, including each
+     * individual binary semaphore failure, must clean up exactly once. */
+    for (unsigned mask = 1; mask < (1U << ALLOCATION_COUNT); ++mask) {
+        run_case(mask);
+    }
     return 0;
 }

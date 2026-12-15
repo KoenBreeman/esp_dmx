@@ -1,0 +1,96 @@
+/* Exercise the actual timer.c ISR, not a copied state machine. Hardware is
+ * simulated; callbacks can be injected even after stop or before an alarm. */
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "dmx/include/service.h"
+#include "../src/dmx/hal/include/timer.h"
+static dmx_driver_t driver;
+dmx_driver_t *dmx_driver[DMX_NUM_MAX] = { &driver };
+static int64_t now;
+static uint64_t alarm_value, counter_value;
+static bool running;
+static unsigned invert_count, writes, notifications, start_events;
+static int event, waiter;
+static void *callback_arg;
+#if ESP_IDF_VERSION_MAJOR >= 5
+static bool (*callback)(gptimer_handle_t, const gptimer_alarm_event_data_t *, void *);
+esp_err_t gptimer_new_timer(const gptimer_config_t *c, gptimer_handle_t *h) { assert(c->resolution_hz == 1000000); *h = &driver; return ESP_OK; }
+esp_err_t gptimer_register_event_callbacks(gptimer_handle_t h, const gptimer_event_callbacks_t *c, void *arg) { (void)h; callback = c->on_alarm; callback_arg = arg; return ESP_OK; }
+esp_err_t gptimer_enable(gptimer_handle_t h) { (void)h; return ESP_OK; }
+esp_err_t gptimer_disable(gptimer_handle_t h) { (void)h; return ESP_OK; }
+esp_err_t gptimer_del_timer(gptimer_handle_t h) { (void)h; return ESP_OK; }
+esp_err_t gptimer_start(gptimer_handle_t h) { (void)h; running = true; return ESP_OK; }
+esp_err_t gptimer_stop(gptimer_handle_t h) { (void)h; running = false; return ESP_OK; }
+esp_err_t gptimer_set_raw_count(gptimer_handle_t h, uint64_t n) { (void)h; counter_value = n; return ESP_OK; }
+esp_err_t gptimer_set_alarm_action(gptimer_handle_t h, const gptimer_alarm_config_t *a) { (void)h; alarm_value = a->alarm_count; return ESP_OK; }
+static void interrupt_at(int64_t at) { now = at; gptimer_alarm_event_data_t data = {0}; callback(&driver, &data, callback_arg); }
+#else
+static bool (*callback)(void *);
+esp_err_t timer_init(timer_group_t g, timer_idx_t i, const timer_config_t *c) { (void)g; (void)i; assert(c->divider == 80); return ESP_OK; }
+esp_err_t timer_isr_callback_add(timer_group_t g, timer_idx_t i, bool (*cb)(void *), void *arg, int flags) { (void)g; (void)i; (void)flags; callback = cb; callback_arg = arg; return ESP_OK; }
+esp_err_t timer_isr_callback_remove(timer_group_t g, timer_idx_t i) { (void)g; (void)i; return ESP_OK; }
+esp_err_t timer_deinit(timer_group_t g, timer_idx_t i) { (void)g; (void)i; return ESP_OK; }
+void timer_group_set_counter_enable_in_isr(timer_group_t g, timer_idx_t i, int en) { (void)g; (void)i; running = en != 0; }
+esp_err_t timer_set_counter_value(timer_group_t g, timer_idx_t i, uint64_t n) { (void)g; (void)i; counter_value = n; return ESP_OK; }
+void timer_group_set_alarm_value_in_isr(timer_group_t g, timer_idx_t i, uint64_t n) { (void)g; (void)i; alarm_value = n; }
+esp_err_t timer_start(timer_group_t g, timer_idx_t i) { (void)g; (void)i; running = true; return ESP_OK; }
+static void interrupt_at(int64_t at) { now = at; callback(callback_arg); }
+#endif
+int64_t esp_timer_get_time(void) { return now; }
+bool dmx_uart_isr_quiesce(dmx_port_t p) { assert(p == 0); return true; }
+void dmx_uart_invert_tx(dmx_port_t p, int invert) { assert(p == 0 && invert == 0); ++invert_count; }
+void dmx_uart_write_txfifo(dmx_port_t p, const void *buf, int *size) { assert(p == 0 && buf == driver.dmx.data && *size == 26); ++writes; }
+void dmx_uart_enable_interrupt(dmx_port_t p, int mask) { (void)mask; assert(p == 0); }
+BaseType_t xTaskNotifyFromISR(TaskHandle_t t, uint32_t value, eNotifyAction a, BaseType_t *woken) { assert(t == &waiter && value == DMX_OK && a == eSetValueWithOverwrite); ++notifications; *woken = pdTRUE; return pdTRUE; }
+BaseType_t xSemaphoreGiveFromISR(SemaphoreHandle_t s, BaseType_t *woken) { assert(s == &event); ++start_events; *woken = pdTRUE; return pdTRUE; }
+static void arm(uint64_t counter, uint64_t alarm) { dmx_timer_set_counter(0, counter); dmx_timer_set_alarm(0, alarm, false); dmx_timer_start(0); assert(running); }
+int main(void) {
+  assert(dmx_timer_init(0, &driver, 0));
+  driver.rx_controller_start = &event;
+  driver.task_waiting = &waiter;
+  now = 1000;
+  driver.controller_start_deadline_us = 6000;
+  arm(0, 5000);
+  interrupt_at(1100);
+  assert(running && start_events == 0 && alarm_value == 4900);
+  interrupt_at(5999);
+  assert(running && start_events == 0 && alarm_value == 1);
+  interrupt_at(6000);
+  assert(!running && start_events == 1 && !driver.controller_start_deadline_us);
+  interrupt_at(6001);
+  assert(start_events == 1 && notifications == 0);
+  puts("PASS: controller start alarm ignores early/stopped callbacks");
+  now = 7000;
+  driver.dmx.status = DMX_STATUS_SENDING;
+  driver.dmx.progress = DMX_PROGRESS_IN_BREAK;
+  driver.tx_mab_len = 12;
+  driver.dmx.size = 26;
+  arm(0, 176);
+  interrupt_at(7001);
+  assert(driver.dmx.progress == DMX_PROGRESS_IN_BREAK && !invert_count);
+  interrupt_at(7176);
+  assert(driver.dmx.progress == DMX_PROGRESS_IN_MAB && invert_count == 1);
+  interrupt_at(7177);
+  assert(driver.dmx.progress == DMX_PROGRESS_IN_MAB && !writes);
+  interrupt_at(7188);
+  assert(driver.dmx.progress == DMX_PROGRESS_IN_DATA && writes == 1 && !running);
+  interrupt_at(7189);
+  assert(writes == 1);
+  puts("PASS: stale alarm cannot shorten BREAK or MAB");
+  driver.dmx.status = DMX_STATUS_IDLE;
+  now = 8000;
+  arm(100, 176);
+  interrupt_at(8001);
+  assert(!notifications && running);
+  interrupt_at(8076);
+  assert(notifications == 1 && !running);
+  interrupt_at(8077);
+  assert(notifications == 1);
+  puts("PASS: stale alarm cannot shorten responder turnaround");
+  assert(dmx_timer_deinit(0));
+  return 0;
+}

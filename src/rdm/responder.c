@@ -57,11 +57,6 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
      * or registering another pool lease.
      */
     if (driver->rx_pending_rdm_valid) {
-      if (!dmx_rdm_request_is_recent(&driver->rx_pending_rdm_lease)) {
-        dmx_pending_rdm_release(dmx_num, driver);
-        xSemaphoreGiveRecursive(driver->mux);
-        return false;
-      }
       if (driver->rx_pending_rdm_owner !=
           xTaskGetCurrentTaskHandle()) {
         xSemaphoreGiveRecursive(driver->mux);
@@ -115,10 +110,8 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
   bool is_rdm;
   rdm_header_t header = {0};
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  const bool current_request = driver->is_enabled &&
-      current_lease->metadata.completion_observed_us ==
-          driver->rx_request_observed_us &&
-      dmx_rdm_request_is_recent(current_lease);
+  const bool current_request =
+      dmx_rdm_request_is_current_locked(driver, current_lease);
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
   is_rdm = current_request &&
       current_lease->metadata.error == DMX_OK &&
@@ -127,6 +120,15 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
   if (!rdm_cc_is_valid(header.cc) ||
       !rdm_cc_is_request(header.cc)) {
     is_rdm = false;  // Only RDM requests belong in the responder path.
+  }
+  /* A broadcast SET needs no response. Do not expire it solely because
+   * application scheduling exceeded the response-transmission window.
+   * Never execute a late unicast handler or start a late response. */
+  if (is_rdm && !dmx_rdm_request_is_recent(current_lease) &&
+      !(header.cc == RDM_CC_SET_COMMAND &&
+        rdm_uid_is_broadcast(&header.dest_uid) &&
+        header.pid != RDM_PID_DISC_UNIQUE_BRANCH)) {
+    is_rdm = false;
   }
   const rdm_uid_t *this_uid = rdm_uid_get(dmx_num);
   if (is_rdm) {
@@ -261,7 +263,7 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
       // TX_DONE releases the bus, independently of task scheduling.
       response_sent = dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23));
       if (!response_sent) {
-        DMX_WARN("RDM response TX completion timed out");
+        DMX_WARN("%s", "RDM response TX completion timed out");
       }
     }
   }
@@ -297,6 +299,14 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
   }
 
+  /* Consume the request identity even when no response is transmitted.
+   * Never invalidate a newer request published during handler processing. */
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  if (dmx_rdm_request_is_current_locked(driver, current_lease)) {
+    driver->rx_request_sequence = 0;
+    driver->rx_request_observed_us = 0;
+  }
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
   driver->rx_responder_snapshot = NULL;
   xSemaphoreGiveRecursive(driver->mux);
   return response_sent;

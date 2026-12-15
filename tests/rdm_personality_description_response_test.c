@@ -114,6 +114,12 @@ size_t rdm_read_pd(dmx_port_t port, const dmx_rx_lease_t *lease,
   return sizeof(requested_personality);
 }
 
+/* Host-only compatibility bridge for the production lease-aware reader. */
+size_t rdm_read_pd_with_lease(dmx_port_t port, const dmx_rx_lease_t *lease,
+                              const char *format, void *destination, size_t size) {
+  return rdm_read_pd(port, lease, format, destination, size);
+}
+
 uint8_t dmx_get_personality_count(dmx_port_t port) {
   (void)port;
 

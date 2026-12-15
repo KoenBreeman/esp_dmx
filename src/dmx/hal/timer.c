@@ -14,7 +14,13 @@ static struct dmx_timer_t {
   timer_idx_t idx;      // The timer index to use for DMX functions.
 #endif
   bool is_running;
-} dmx_timer_context[DMX_NUM_MAX] = {};
+  /* Software lower bound for the currently armed interval. The timer may
+   * deliver an old pending IRQ after stop/rearm. Access under the port lock. */
+  uint64_t counter_at_set;
+  uint64_t alarm_count;
+  int64_t counter_set_us;
+  int64_t earliest_alarm_us;
+} dmx_timer_context[DMX_NUM_MAX] = {0};
 
 static bool DMX_ISR_ATTR dmx_timer_isr(
 #if ESP_IDF_VERSION_MAJOR >= 5
@@ -22,6 +28,10 @@ static bool DMX_ISR_ATTR dmx_timer_isr(
     const gptimer_alarm_event_data_t *event_data,
 #endif
     void *arg) {
+#if ESP_IDF_VERSION_MAJOR >= 5
+  (void)gptimer_handle;
+  (void)event_data;
+#endif
   dmx_driver_t *const driver = (dmx_driver_t *)arg;
   const dmx_port_t dmx_num = driver->dmx_num;
   int task_awoken = false;
@@ -29,13 +39,14 @@ static bool DMX_ISR_ATTR dmx_timer_isr(
   taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
   /* A stopped timer may still have a callback pending. It must not
    * advance TX or notify a waiter after cancellation. */
-  if (!dmx_timer_context[dmx_num].is_running) {
+  struct dmx_timer_t *timer = &dmx_timer_context[dmx_num];
+  if (!timer->is_running) {
     taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
     return false;
   }
+  const int64_t now = dmx_timer_get_micros_since_boot();
   if (driver->controller_start_deadline_us != 0) {
-    const int64_t remaining = driver->controller_start_deadline_us -
-                              dmx_timer_get_micros_since_boot();
+    const int64_t remaining = driver->controller_start_deadline_us - now;
     if (remaining > 0) {
       /* A pending alarm from an earlier timer phase must not expire SOP. */
       dmx_timer_set_counter(dmx_num, 0);
@@ -45,6 +56,12 @@ static bool DMX_ISR_ATTR dmx_timer_isr(
       driver->controller_start_deadline_us = 0;
       xSemaphoreGiveFromISR(driver->rx_controller_start, &task_awoken);
     }
+  } else if (now < timer->earliest_alarm_us) {
+    /* Do not advance BREAK/MAB or wake a turnaround waiter early. Re-arm
+     * only the remaining interval, without waiting or changing the phase. */
+    const uint64_t remaining = (uint64_t)(timer->earliest_alarm_us - now);
+    dmx_timer_set_counter(dmx_num, 0);
+    dmx_timer_set_alarm(dmx_num, remaining, false);
   } else if (driver->dmx.status == DMX_STATUS_SENDING) {
     if (driver->dmx.progress == DMX_PROGRESS_IN_BREAK) {
       dmx_uart_invert_tx(dmx_num, 0);
@@ -83,6 +100,7 @@ bool dmx_timer_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
 
   // Initialize hardware timer
 #if ESP_IDF_VERSION_MAJOR >= 5
+  (void)isr_flags;
   const gptimer_config_t timer_config = {
       .clk_src = GPTIMER_CLK_SRC_DEFAULT,
       .direction = GPTIMER_COUNT_UP,
@@ -124,6 +142,10 @@ bool dmx_timer_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
                          isr_flags);
 #endif
   timer->is_running = false;
+  timer->counter_at_set = 0;
+  timer->alarm_count = 0;
+  timer->counter_set_us = 0;
+  timer->earliest_alarm_us = 0;
 
   return true;
 }
@@ -182,6 +204,8 @@ void DMX_ISR_ATTR dmx_timer_stop(dmx_port_t dmx_num) {
 
 void DMX_ISR_ATTR dmx_timer_set_counter(dmx_port_t dmx_num, uint64_t counter) {
   struct dmx_timer_t *timer = &dmx_timer_context[dmx_num];
+  timer->counter_at_set = counter;
+  timer->counter_set_us = dmx_timer_get_micros_since_boot();
 #if ESP_IDF_VERSION_MAJOR >= 5
   gptimer_set_raw_count(timer->gptimer_handle, counter);
 #else
@@ -192,6 +216,12 @@ void DMX_ISR_ATTR dmx_timer_set_counter(dmx_port_t dmx_num, uint64_t counter) {
 void DMX_ISR_ATTR dmx_timer_set_alarm(dmx_port_t dmx_num, uint64_t alarm,
                                       bool auto_reload) {
   struct dmx_timer_t *timer = &dmx_timer_context[dmx_num];
+  timer->alarm_count = alarm;
+  if (timer->is_running) {
+    const uint64_t interval = alarm > timer->counter_at_set
+        ? alarm - timer->counter_at_set : 0;
+    timer->earliest_alarm_us = timer->counter_set_us + (int64_t)interval;
+  }
 #if ESP_IDF_VERSION_MAJOR >= 5
   const gptimer_alarm_config_t alarm_config = {
       .alarm_count = alarm,
@@ -199,6 +229,7 @@ void DMX_ISR_ATTR dmx_timer_set_alarm(dmx_port_t dmx_num, uint64_t alarm,
       .flags.auto_reload_on_alarm = auto_reload};
   gptimer_set_alarm_action(timer->gptimer_handle, &alarm_config);
 #else
+  (void)auto_reload;
   timer_group_set_alarm_value_in_isr(timer->group, timer->idx, alarm);
 #endif
 }
@@ -206,6 +237,10 @@ void DMX_ISR_ATTR dmx_timer_set_alarm(dmx_port_t dmx_num, uint64_t alarm,
 void DMX_ISR_ATTR dmx_timer_start(dmx_port_t dmx_num) {
   struct dmx_timer_t *timer = &dmx_timer_context[dmx_num];
   if (!timer->is_running) {
+    const uint64_t interval = timer->alarm_count > timer->counter_at_set
+        ? timer->alarm_count - timer->counter_at_set : 0;
+    timer->counter_set_us = dmx_timer_get_micros_since_boot();
+    timer->earliest_alarm_us = timer->counter_set_us + (int64_t)interval;
 #if ESP_IDF_VERSION_MAJOR >= 5
     gptimer_start(timer->gptimer_handle);
 #else

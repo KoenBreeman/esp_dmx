@@ -15,6 +15,7 @@ typedef struct rdm_queue_t {
   uint16_t tail;       // The tail of the deque.
   rdm_pid_t previous;  // The PID that was previously popped from the RDM queue.
   uint16_t max_size;   // The maximum size of the RDM queue.
+  uint16_t count;      // Live entries; head == tail can mean full or empty.
   rdm_pid_t data[];    // The buffer containing the RDM queue information.
 } rdm_queue_t;
 
@@ -86,15 +87,30 @@ bool rdm_register_queued_message(dmx_port_t dmx_num, uint32_t max_count,
 
   const rdm_pid_t pid = RDM_PID_QUEUED_MESSAGE;
 
-  // Add the parameter
-  const size_t size = sizeof(rdm_queue_t) + (sizeof(rdm_pid_t) * max_count);
-  if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
-                         DMX_PARAMETER_TYPE_DYNAMIC, NULL, size)) {
+  /* Serialize registration, including repeated registration. Parameter add
+   * returns success for an existing PID without resizing its storage. */
+  dmx_driver_t *const driver = _dmx_driver_guard.driver;
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  rdm_queue_t *queue = rdm_get_queue(dmx_num);
+  if (queue == NULL) {
+    const size_t size = sizeof(rdm_queue_t) + sizeof(rdm_pid_t) * max_count;
+    if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
+                           DMX_PARAMETER_TYPE_DYNAMIC, NULL, size)) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return false;
+    }
+    queue = rdm_get_queue(dmx_num);
+    if (queue == NULL) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return false;
+    }
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    queue->max_size = (uint16_t)max_count;
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  } else if (queue->max_size != max_count) {
+    xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
-  rdm_queue_t *queue = rdm_get_queue(dmx_num);
-  assert(queue != NULL);
-  queue->max_size = (uint16_t)max_count;
 
   // Define the parameter
   static const rdm_parameter_definition_t definition = {
@@ -110,9 +126,11 @@ bool rdm_register_queued_message(dmx_port_t dmx_num, uint32_t max_count,
       .units = RDM_UNITS_NONE,
       .prefix = RDM_PREFIX_NONE,
       .description = NULL};
-  rdm_definition_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition);
-
-  return rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
+  const bool success =
+      rdm_definition_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition) &&
+      rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
+  xSemaphoreGiveRecursive(driver->mux);
+  return success;
 }
 
 bool rdm_queue_push(dmx_port_t dmx_num, rdm_pid_t pid) {
@@ -130,24 +148,24 @@ bool rdm_queue_push(dmx_port_t dmx_num, rdm_pid_t pid) {
   bool already_queued = false;
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
   // Iterate the queue to ensure that the PID isn't already queued
-  for (int i = queue->tail; i != queue->head; ++i) {
-    if (i == queue->max_size) {
-      i = 0;
-    }
-    if (queue->data[i] == pid) {
+  uint16_t index = queue->tail;
+  for (uint32_t remaining = queue->count; remaining > 0; --remaining) {
+    if (queue->data[index] == pid) {
       already_queued = true;
       success = true;
       break;
     }
+    if (++index == queue->max_size) index = 0;
   }
 
   // Push the new PID and increment the queue head
-  if (!already_queued && (queue->head + 1) % queue->max_size != queue->tail) {
+  if (!already_queued && queue->count < queue->max_size) {
     queue->data[queue->head] = pid;
     ++queue->head;
     if (queue->head == queue->max_size) {
       queue->head = 0;
     }
+    ++queue->count;
     success = true;
   }
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
@@ -168,12 +186,13 @@ rdm_pid_t rdm_queue_pop(dmx_port_t dmx_num) {
   rdm_pid_t pid = 0;
 
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  if (queue->head != queue->tail) {
+  if (queue->count > 0) {
     pid = queue->data[queue->tail];
     ++queue->tail;
     if (queue->tail == queue->max_size) {
       queue->tail = 0;
     }
+    --queue->count;
     queue->previous = pid;
   }
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
@@ -191,17 +210,10 @@ uint8_t rdm_queue_size(dmx_port_t dmx_num) {
     return 0;
   }
 
-  // Get the queue size by comparing the head and tail
-  uint16_t head;
-  uint16_t tail;
+  // Read the live entry count atomically with push and pop.
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  head = queue->head;
-  tail = queue->tail;
+  uint16_t size = queue->count;
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-  int32_t size = -tail + head;
-  if (size < 0) {
-    size += queue->max_size;
-  }
 
   // Clamp the queue size to 255
   if (size > 255) {

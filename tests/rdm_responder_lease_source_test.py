@@ -6,18 +6,30 @@ CODE = SOURCE.read_text(encoding="utf-8")
 
 
 class ResponderLeaseSourceTests(unittest.TestCase):
-    def test_null_lease_checks_rx_semaphore(self):
-        self.assertIn("xSemaphoreTake(driver->rx_ready, 0)", CODE)
+    def test_null_lease_requires_previously_received_request(self):
+        pending = CODE.split("if (lease == NULL) {", 1)[1].split(
+            "/* Explicit lease: validate ownership", 1)[0]
+        self.assertIn("if (driver->rx_pending_rdm_valid)", pending)
+        self.assertIn("driver->rx_pending_rdm_owner", pending)
+        self.assertIn("xTaskGetCurrentTaskHandle()", pending)
+        self.assertIn("No matching receive", pending)
+        self.assertIn("return false", pending)
+        self.assertNotIn("dmx_rx_pool_acquire", pending)
+        self.assertNotIn("xSemaphoreTake(driver->rx_", pending)
 
-    def test_null_lease_acquires_rdm_frame(self):
-        self.assertIn(
-            "dmx_rx_pool_acquire(&driver->rx_pool, DMX_RX_FRAME_KIND_RDM",
-            CODE,
-        )
+    def test_pending_request_uses_private_data(self):
+        self.assertIn("local_lease = driver->rx_pending_rdm_lease", CODE)
+        self.assertIn("local_lease.data != driver->rx_pending_rdm_data", CODE)
+        self.assertIn("driver->rx_responder_snapshot = &local_lease", CODE)
+        self.assertIn("dmx_pending_rdm_release(dmx_num, driver)", CODE)
 
-    def test_failed_pool_acquire_returns_rx_token(self):
-        self.assertIn("if (!has_rdm_in_pool)", CODE)
-        self.assertIn("xSemaphoreGive(driver->rx_ready)", CODE)
+    def test_pending_request_releases_pool_before_dispatch(self):
+        io = (SOURCE.parents[1] / "dmx/io.c").read_text(encoding="utf-8")
+        store = io.split("static bool dmx_pending_rdm_store(", 2)[-1].split("\n}", 1)[0]
+        self.assertIn("memcpy(driver->rx_pending_rdm_data, view.data, size)", store)
+        self.assertLess(store.index("dmx_pool_release_lease(port, lease)"),
+                        store.index("driver->rx_pending_rdm_valid = true"))
+        self.assertIn("view.owner = NULL", store)
 
     def test_explicit_lease_checks_rdm_frame_kind(self):
         self.assertIn(
@@ -57,11 +69,11 @@ class ResponderLeaseSourceTests(unittest.TestCase):
         self.assertNotIn("dmx_rx_pool_release", explicit)
         self.assertIn("should_release = false", explicit)
 
-    def test_owned_lease_is_released(self):
-        self.assertIn(
-            "dmx_rx_pool_release(&driver->rx_pool, &local_lease)",
-            CODE,
-        )
+    def test_request_identity_is_rechecked_before_dispatch(self):
+        self.assertIn("dmx_rdm_request_is_current_locked(driver, current_lease)", CODE)
+        self.assertIn("rdm_read_header_with_lease(dmx_num, current_lease, &header)", CODE)
+        self.assertLess(CODE.index("dmx_rdm_request_is_current_locked(driver, current_lease)"),
+                        CODE.index("rdm_read_header_with_lease(dmx_num, current_lease, &header)"))
 
     def test_current_lease_is_cleared(self):
         self.assertIn(

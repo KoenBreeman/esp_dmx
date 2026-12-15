@@ -18,3 +18,4 @@ int64_t dmx_timer_get_micros_since_boot(void);
 void dmx_timer_set_counter(dmx_port_t port, uint64_t counter);
 void dmx_timer_set_alarm(dmx_port_t port, uint64_t alarm, bool auto_reload);
 void dmx_timer_start(dmx_port_t port);
+void dmx_timer_stop(dmx_port_t port);

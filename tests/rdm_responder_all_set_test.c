@@ -77,7 +77,7 @@ const rdm_uid_t *rdm_uid_get(dmx_port_t port) {
 }
 uint8_t rdm_queue_size(dmx_port_t port) { (void)port; return 0; }
 bool rdm_format_is_valid(const char *format) { (void)format; return true; }
-size_t rdm_read_pd(dmx_port_t port, const dmx_rx_lease_t *lease,
+size_t rdm_read_pd_with_lease(dmx_port_t port, const dmx_rx_lease_t *lease,
                    const char *format, void *destination, size_t size) {
   (void)port;
   (void)lease;

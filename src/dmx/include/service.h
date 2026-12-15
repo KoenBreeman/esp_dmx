@@ -158,6 +158,7 @@ typedef struct dmx_driver_t {
   uint8_t rx_active_index;  // Tracks active buffer during ISR frame reception (0-2 or 0xFF sentinel)
   int64_t rx_start_observed_us; /* Protected by port spinlock. */
   int64_t rx_request_observed_us; /* Protected by port spinlock. */
+  uint64_t rx_request_sequence; /* Published request identity; zero means none. */
   dmx_rx_lease_t rx_current_rdm_lease;
 
   /* Pending RDM request for the legacy receive/response API.
@@ -248,7 +249,17 @@ bool dmx_pool_release_lease(dmx_port_t port, dmx_rx_lease_t *lease);
  * Caller must hold a driver guard and the recursive driver mutex.
  */
 bool dmx_pending_rdm_release(dmx_port_t port, dmx_driver_t *driver);
-/* Preliminary age check using ISR observation time, not wire EOP. */
+/* Caller holds the port spinlock. Identity is independent of request age. */
+static inline bool dmx_rdm_request_is_current_locked(
+    const dmx_driver_t *driver, const dmx_rx_lease_t *lease) {
+  return driver->is_enabled && lease != NULL && lease->valid &&
+      lease->kind == DMX_RX_FRAME_KIND_RDM &&
+      lease->metadata.sequence != 0 &&
+      lease->metadata.sequence == driver->rx_request_sequence &&
+      lease->metadata.completion_observed_us > 0 &&
+      lease->metadata.completion_observed_us == driver->rx_request_observed_us;
+}
+/* Response transmission window, using ISR observation time, not wire EOP. */
 bool dmx_rdm_request_is_recent(const dmx_rx_lease_t *lease);
 bool dmx_sniffer_disable_for_delete(dmx_port_t port, dmx_driver_t *driver);
 

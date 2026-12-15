@@ -15,8 +15,7 @@ static void test_log(const char *tag, const char *format, ...) {
   (void)format;
 }
 #ifndef ESP_LOGW
-#define ESP_LOGW(tag, format, ...) \
-  test_log(tag, format, __VA_ARGS__)
+#define ESP_LOGW(...) test_log(__VA_ARGS__)
 #endif
 
 #define TEST_FREERTOS_SEMPHR_EXTERNAL_RECURSIVE_MOCKS 1
@@ -115,7 +114,7 @@ BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t mux) {
   (void)mux; return pdTRUE;
 }
 bool dmx_driver_is_installed(dmx_port_t port) { (void)port; return is_installed; }
-bool rdm_read_header(dmx_port_t port, const dmx_rx_lease_t *lease,
+bool rdm_read_header_with_lease(dmx_port_t port, const dmx_rx_lease_t *lease,
                      rdm_header_t *header) {
   (void)port; (void)lease; *header = request; return true;
 }
@@ -164,17 +163,43 @@ dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t port,
   (void)port; (void)device; (void)pid; return NULL;
 }
 size_t dmx_send_num(dmx_port_t port, size_t size) {
-  (void)port; (void)size; ++send_count; return true;
+  (void)port; ++send_count; return size;
 }
 bool dmx_wait_sent(dmx_port_t port, TickType_t ticks) {
   (void)port; (void)ticks; return true;
 }
 void dmx_uart_set_rts(dmx_port_t port, int level) { (void)port; (void)level; }
-int64_t dmx_timer_get_micros_since_boot(void) { return 0; }
+static int64_t fake_now_us = 1100;
+int64_t dmx_timer_get_micros_since_boot(void) { return fake_now_us; }
+bool dmx_rdm_request_is_recent(const dmx_rx_lease_t *lease) {
+  const int64_t observed = lease->metadata.completion_observed_us;
+  return observed > 0 && fake_now_us >= observed &&
+      fake_now_us - observed < RDM_TIMING_RESPONDER_MAX;
+}
+bool dmx_pending_rdm_release(dmx_port_t port, dmx_driver_t *d) {
+  (void)port;
+  memset(&d->rx_pending_rdm_lease, 0, sizeof(d->rx_pending_rdm_lease));
+  d->rx_pending_rdm_owner = NULL;
+  d->rx_pending_rdm_valid = false;
+  return true;
+}
+bool dmx_pool_release_lease(dmx_port_t port, dmx_rx_lease_t *lease) {
+  (void)port; (void)lease; return true;
+}
+bool rdm_read_header_from_data(const uint8_t *data, size_t size,
+                               rdm_header_t *header) {
+  (void)data; (void)size; *header = written_header; return true;
+}
 void rdm_set_boot_loader(dmx_port_t port) { (void)port; }
 
 static void reset_request(uint16_t subdevice, uint8_t cc, uint16_t pid,
                           bool broadcast) {
+  static uint64_t next_sequence = 1;
+  fake_now_us = 1100;
+  driver.rx_request_observed_us = 1000;
+  driver.rx_request_sequence = next_sequence++;
+  test_lease.metadata.completion_observed_us = 1000;
+  test_lease.metadata.sequence = driver.rx_request_sequence;
   memset(&request, 0, sizeof(request));
   request.dest_uid = broadcast ? RDM_UID_BROADCAST_ALL : driver.uid;
   request.src_uid = (rdm_uid_t){.man_id = 0x1234, .dev_id = 0x5678};
@@ -196,6 +221,7 @@ static void reset_request(uint16_t subdevice, uint8_t cc, uint16_t pid,
 int main(void) {
   memset(&driver, 0, sizeof(driver));
   driver.mux = (SemaphoreHandle_t)1;
+  driver.is_enabled = true;
   driver.uid = (rdm_uid_t){.man_id = 0x1111, .dev_id = 0x2222};
   test_lease.owner = &driver.rx_pool;
   test_lease.kind = DMX_RX_FRAME_KIND_RDM;
@@ -275,6 +301,28 @@ int main(void) {
   reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_GET_COMMAND, 0x1234, true);
   CHECK(!rdm_send_response_with_lease(0, &test_lease) && send_count == before,
         "broadcast GET ALL response is suppressed");
+
+  reset_request(RDM_SUB_DEVICE_ROOT, RDM_CC_SET_COMMAND, 0x1234, false);
+  before = send_count;
+  fake_now_us = 4000;
+  CHECK(!rdm_send_response_with_lease(0, &test_lease) &&
+        send_count == before && set_handler_calls == 0,
+        "expired unicast SET neither mutates nor transmits");
+
+  reset_request(RDM_SUB_DEVICE_ROOT, RDM_CC_SET_COMMAND, 0x1234, true);
+  fake_now_us = 4000;
+  CHECK(!rdm_send_response_with_lease(0, &test_lease) &&
+        send_count == before && set_handler_calls == 1,
+        "current broadcast SET executes without late transmission");
+  CHECK(!rdm_send_response_with_lease(0, &test_lease) &&
+        set_handler_calls == 1,
+        "consumed broadcast request cannot execute twice");
+
+  reset_request(RDM_SUB_DEVICE_ROOT, RDM_CC_GET_COMMAND, 0x1234, false);
+  ++driver.rx_request_sequence;
+  CHECK(!rdm_send_response_with_lease(0, &test_lease) &&
+        send_count == before && get_handler_calls == 0,
+        "equal timestamp does not authorize a replaced request sequence");
 
   printf("All production responder dispatch tests passed.\n");
   return 0;

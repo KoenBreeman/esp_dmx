@@ -19,6 +19,14 @@
 static bool dmx_pending_rdm_store(dmx_port_t port, dmx_driver_t *driver,
                                   dmx_rx_lease_t *lease);
 
+static bool dmx_rdm_request_is_current(dmx_driver_t *driver,
+                                       const dmx_rx_lease_t *lease) {
+  taskENTER_CRITICAL(DMX_SPINLOCK(driver->dmx_num));
+  const bool current = dmx_rdm_request_is_current_locked(driver, lease);
+  taskEXIT_CRITICAL(DMX_SPINLOCK(driver->dmx_num));
+  return current;
+}
+
 static bool dmx_receive_pool_next(dmx_port_t dmx_num,
                                   dmx_rx_lease_t *lease,
                                   TickType_t wait_ticks);
@@ -295,7 +303,7 @@ static size_t dmx_receive_mixed_now(dmx_port_t dmx_num,
     /* Do not replace a request owned by another consumer. */
     if (driver->rx_pending_rdm_valid &&
         driver->rx_pending_rdm_owner != this_task &&
-        dmx_rdm_request_is_recent(&driver->rx_pending_rdm_lease)) {
+        dmx_rdm_request_is_current(driver, &driver->rx_pending_rdm_lease)) {
       xSemaphoreGiveRecursive(driver->mux);
       return 0;
     }
@@ -452,6 +460,8 @@ bool rdm_receive_request(dmx_port_t dmx_num, TickType_t wait_ticks) {
 
   TimeOut_t timeout;
   TickType_t remaining = wait_ticks;
+  /* A zero-wait receive may inspect at most one pool worth of stale frames. */
+  unsigned drain_budget = DMX_RX_POOL_BUFFER_COUNT;
   vTaskSetTimeOutState(&timeout);
 
   for (;;) {
@@ -474,7 +484,7 @@ bool rdm_receive_request(dmx_port_t dmx_num, TickType_t wait_ticks) {
 
     if (driver->rx_pending_rdm_valid &&
         driver->rx_pending_rdm_owner != this_task &&
-        dmx_rdm_request_is_recent(&driver->rx_pending_rdm_lease)) {
+        dmx_rdm_request_is_current(driver, &driver->rx_pending_rdm_lease)) {
       xSemaphoreGiveRecursive(driver->mux);
       return false;
     }
@@ -494,7 +504,7 @@ bool rdm_receive_request(dmx_port_t dmx_num, TickType_t wait_ticks) {
 
         const bool valid =
             lease.metadata.error == DMX_OK &&
-            dmx_rdm_request_is_recent(&lease) &&
+            dmx_rdm_request_is_current(driver, &lease) &&
             rdm_read_header_with_lease(dmx_num, &lease, &header) &&
             rdm_cc_is_valid(header.cc) &&
             rdm_cc_is_request(header.cc);
@@ -516,6 +526,10 @@ bool rdm_receive_request(dmx_port_t dmx_num, TickType_t wait_ticks) {
 
     xSemaphoreGiveRecursive(driver->mux);
 
+    if (wait_ticks == 0) {
+      if (discarded && --drain_budget > 0) continue;
+      return false;
+    }
     if (remaining == 0 ||
         xTaskCheckForTimeOut(&timeout, &remaining) == pdTRUE) {
       return false;
@@ -770,7 +784,8 @@ bool dmx_pool_release_lease(dmx_port_t dmx_num, dmx_rx_lease_t *lease) {
 bool dmx_rdm_request_is_recent(const dmx_rx_lease_t *lease) {
   const int64_t observed = lease->metadata.completion_observed_us;
   const int64_t now = dmx_timer_get_micros_since_boot();
-  return observed > 0 && now >= observed && now - observed < 2000;
+  return observed > 0 && now >= observed &&
+      now - observed < RDM_TIMING_RESPONDER_MAX;
 }
 
 bool dmx_pending_rdm_release(dmx_port_t port, dmx_driver_t *driver) {
@@ -800,27 +815,6 @@ static bool dmx_pending_rdm_store(dmx_port_t port, dmx_driver_t *driver,
   driver->rx_pending_rdm_owner = xTaskGetCurrentTaskHandle();
   driver->rx_pending_rdm_valid = true;
   return true;
-}
-
-static size_t dmx_rx_lease_copy(dmx_port_t dmx_num,
-                         const dmx_rx_lease_t *lease, size_t offset,
-                         void *destination, size_t size) {
-  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
-  if (lease == NULL || destination == NULL || size == 0) return 0;
-  dmx_driver_t *const driver = _dmx_driver_guard.driver;
-
-  /* Keep validation and copying atomic with respect to lease release. */
-  size_t copied = 0;
-  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  if (dmx_rx_pool_lease_is_valid(&driver->rx_pool, lease) &&
-      offset < lease->metadata.size) {
-    copied = lease->metadata.size - offset;
-    if (copied > size) copied = size;
-    memcpy(destination, lease->data + offset, copied);
-  }
-  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-
-  return copied;
 }
 
 size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
@@ -969,8 +963,7 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
   if (!driver->is_enabled ||
       (response != NULL &&
        (is_controller ||
-        response->metadata.completion_observed_us !=
-            driver->rx_request_observed_us ||
+        !dmx_rdm_request_is_current_locked(driver, response) ||
         !dmx_rdm_request_is_recent(response) ||
         (dmx_uart_get_interrupt_status(dmx_num) & DMX_INTR_RX_ALL) != 0 ||
         dmx_uart_get_rxfifo_len(dmx_num) != 0))) {
@@ -979,6 +972,7 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
     return 0;
   }
   driver->rx_request_observed_us = 0;
+  driver->rx_request_sequence = 0;
   driver->is_controller = is_controller;
   driver->dmx.size = size;
   if (is_controller) {

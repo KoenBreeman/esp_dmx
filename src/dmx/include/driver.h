@@ -299,12 +299,12 @@ size_t dmx_receive_dmx(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
 /** ISR notification only. Must be nonblocking, ISR-safe and IRAM-safe
  * when the driver uses IRAM interrupts. Do not call driver APIs here.
  * Set *task_awoken to pdTRUE if a higher-priority task is awakened;
- * never clear it. Callback executes under the driver spinlock. */
+ * never clear it. Callback runs outside the port spinlock, but still in ISR context. */
 typedef void (*dmx_rx_ready_callback_t)(dmx_port_t port, void *context,
                                        BaseType_t *task_awoken);
 
 /** Register or unregister (NULL) a DMX-ready notification callback.
- * Task context only. Unregistration synchronizes with callback execution.
+ * Task context only. An active UART ISR makes registration return false.
  * After registration, check for already queued frames. */
 bool dmx_set_rx_ready_callback(dmx_port_t port,
                                dmx_rx_ready_callback_t callback,

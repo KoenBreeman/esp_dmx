@@ -199,3 +199,5 @@ add_test(NAME driver_semaphore_allocation_source_test
             ${CMAKE_CURRENT_SOURCE_DIR}/driver_semaphore_allocation_source_test.py)
 add_test(NAME driver_semaphore_allocation_test
     COMMAND driver_semaphore_allocation_test)
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/rx_runtime_tests.cmake")
