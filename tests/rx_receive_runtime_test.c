@@ -233,6 +233,43 @@ static void test_wakeup(void) {
   assert_balanced();
   puts("PASS: publication at wait boundary, no simulated tick delay");
 }
+/* A binary hint left by a previous direct receive may already be set.
+ * The consumer must recheck the queue, then wait for the next publication. */
+static void publish_mixed_burst_on_wait(void) {
+  publish(false, 13, 0x91, false);
+  publish(false, 24, 0x92, false);
+}
+static void test_mixed_stale_hint_and_burst(void) {
+  reset();
+  dmx_packet_t packet;
+  publish(false, 13, 0x90, false);
+  assert(dmx_receive(0, &packet, 20) == 13);
+  assert(mixed.count == 1 && dm.count == 0);
+  on_wait = publish_mixed_burst_on_wait;
+  assert(dmx_receive(0, &packet, 20) == 13);
+  assert(dmx_receive(0, &packet, 20) == 24);
+  assert(positive_waits == 2 && ticks == 0);
+  assert_balanced();
+  puts("PASS: stale mixed hint followed by coalesced burst at wait boundary");
+}
+static void publish_request_burst_on_wait(void) {
+  publish(true, 26, 0xa1, false);
+  publish(true, 26, 0xa2, false);
+  publish(true, 26, 0xa3, true);
+}
+static void test_request_stale_hint_and_burst(void) {
+  reset();
+  publish(true, 26, 0xa0, true);
+  assert(rdm_receive_request(0, 0));
+  assert(request.count == 1 && rd.count == 0);
+  on_wait = publish_request_burst_on_wait;
+  assert(rdm_receive_request(0, 20));
+  assert(driver.rx_pending_rdm_valid && driver.rx_pending_rdm_data[2] == 0xa3);
+  assert(positive_waits == 2 && ticks == 0 && rd.count == 0);
+  assert_balanced();
+  puts("PASS: stale RDM hint, coalesced request burst and queue-first drain");
+}
+
 static void test_stress(void) {
   reset();
   dmx_packet_t packet;
@@ -266,6 +303,8 @@ int main(void) {
   test_wakeup();
   test_rdm_burst();
   test_idle_timeout();
+  test_mixed_stale_hint_and_burst();
+  test_request_stale_hint_and_burst();
   test_stress();
   return 0;
 }

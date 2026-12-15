@@ -68,11 +68,16 @@ class DriverLifetimeSourceTests(unittest.TestCase):
     def test_lease_release_serializes_before_reading_lease_fields(self):
         source = (ROOT / "src/dmx/io.c").read_text(encoding="utf-8")
         body = source.split("bool dmx_pool_release_lease(", 1)[1]
-        body = body.split("size_t dmx_send_num(", 1)[0]
-        self.assertLess(body.index("xSemaphoreTakeRecursive(driver->mux, 0)"),
-                        body.index("dmx_rx_pool_release("))
-        self.assertIn("if (released) dmx_driver_lease_released(dmx_num)", body)
-        self.assertNotIn("lease->valid", body)
+        body = body.split("\n}", 1)[0]
+        enter = body.index("taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num))")
+        release = body.index("dmx_rx_pool_release(&driver->rx_pool, lease)")
+        leave = body.index("taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num))")
+        registry = body.index("if (released) dmx_driver_lease_released(dmx_num)")
+        self.assertLess(enter, release)
+        self.assertLess(release, leave)
+        self.assertLess(leave, registry)
+        self.assertNotIn("xSemaphoreTakeRecursive", body)
+        self.assertNotIn("lease->", body)
 
     def test_rdm_read_rejects_stale_or_foreign_lease(self):
         source = (ROOT / "src/dmx/rx_pool.c").read_text(encoding="utf-8")
@@ -121,50 +126,46 @@ class DriverLifetimeSourceTests(unittest.TestCase):
         source = (ROOT / "src/dmx/driver.c").read_text(encoding="utf-8")
         body = source.split("// Allocate mutex", 1)[1]
         body = body.split("// Driver configuration", 1)[0]
-
-        self.assertIn("xSemaphoreCreateRecursiveMutex()", body)
-        self.assertIn(
-            "xSemaphoreCreateCounting(DMX_RX_POOL_BUFFER_COUNT, 0)", body
-        )
-        self.assertIn("if (!mux_allocated || !rx_ready_allocated)", body)
-
-        # Either semaphore may have been created successfully.
-        self.assertIn("if (driver->rx_ready != NULL)", body)
-        self.assertIn("vSemaphoreDelete(driver->rx_ready)", body)
-        self.assertIn("if (driver->mux != NULL)", body)
-        self.assertIn("vSemaphoreDelete(driver->mux)", body)
-
-        # Remove registry visibility and release the guard before freeing.
-        self.assertLess(
-            body.index("dmx_driver[dmx_num] = NULL"),
-            body.index("heap_caps_free(driver)")
-        )
-        self.assertLess(
-            body.index("dmx_driver_guard_release(&failed_install)"),
-            body.index("heap_caps_free(driver)")
-        )
-
-        # Both partial allocations are cleaned before the driver is freed.
-        self.assertLess(
-            body.index("vSemaphoreDelete(driver->rx_ready)"),
-            body.index("heap_caps_free(driver)")
-        )
-        self.assertLess(
-            body.index("vSemaphoreDelete(driver->mux)"),
-            body.index("heap_caps_free(driver)")
-        )
+        allocation, cleanup = body.split("// Cleanup on mutex allocation failure", 1)
+        self.assertIn("driver->mux = xSemaphoreCreateRecursiveMutex()", allocation)
+        for name in ("rx_dmx_ready", "rx_rdm_ready"):
+            self.assertRegex(allocation, rf"driver->{name}\s*=\s*xSemaphoreCreateCounting\(DMX_RX_POOL_BUFFER_COUNT, 0\)")
+        for name in ("rx_mixed_ready", "rx_request_ready", "rx_controller_start"):
+            self.assertIn(f"driver->{name} = xSemaphoreCreateBinary()", allocation)
+        condition = allocation.split("if (!mux_allocated", 1)[1]
+        for name in ("rx_dmx_ready", "rx_rdm_ready"):
+            self.assertIn(f"const bool {name}_allocated = driver->{name} != NULL", allocation)
+            self.assertIn(f"!{name}_allocated", condition)
+        self.assertIn("const bool mux_allocated = driver->mux != NULL", allocation)
+        for name in ("rx_mixed_ready", "rx_request_ready", "rx_controller_start"):
+            self.assertIn(f"driver->{name} == NULL", condition)
+        free = cleanup.index("heap_caps_free(driver)")
+        for marker in ("dmx_driver[dmx_num] = NULL", "registry_installing[dmx_num] = false",
+                       "registry_installer[dmx_num] = NULL", "dmx_driver_guard_release(&failed_install)"):
+            self.assertLess(cleanup.index(marker), free)
+        for name in ("mux", "rx_dmx_ready", "rx_rdm_ready", "rx_mixed_ready", "rx_request_ready", "rx_controller_start"):
+            self.assertRegex(cleanup, rf"if \(driver->{name} != NULL\) \{{\s*vSemaphoreDelete\(driver->{name}\);")
+            self.assertLess(cleanup.index(f"vSemaphoreDelete(driver->{name})"), free)
+        self.assertNotIn("driver->", cleanup[free:])
 
     def test_external_leases_are_counted_on_acquire(self):
         source = (ROOT / "src/dmx/io.c").read_text(encoding="utf-8")
-        body = source.split("bool dmx_receive_pool_next(", 1)[1]
-        body = body.split("bool dmx_pool_release_lease(", 1)[0]
-        self.assertEqual(body.count("dmx_driver_lease_acquired(dmx_num)"), 1)
-        self.assertLess(
-            body.index("dmx_rx_pool_acquire_next("),
-            body.index("dmx_driver_lease_acquired(dmx_num)")
-        )
-        self.assertIn("dmx_rx_pool_acquire_next(&driver->rx_pool, lease)", body)
-
+        # Match definitions, not the forward declaration of the DMX helper.
+        for name, kind in (("dmx_receive_pool_next", "DMX"),
+                           ("dmx_rdm_pool_acquire", "RDM")):
+            with self.subTest(path=name):
+                match = re.search(rf"(?m)^(?:static )?bool {name}\([^;{{}}]+\)\s*\{{", source)
+                self.assertIsNotNone(match)
+                body = source[match.end():].split("\n}", 1)[0]
+                self.assertEqual(body.count("dmx_driver_lease_acquired(dmx_num)"), 1)
+                pool = re.search(rf"dmx_rx_pool_acquire\(&driver->rx_pool,\s*DMX_RX_FRAME_KIND_{kind}, lease\)", body)
+                self.assertIsNotNone(pool)
+                count = body.index("dmx_driver_lease_acquired(dmx_num)")
+                self.assertLess(pool.start(), count)
+                self.assertLess(body.index("if (!acquired)", pool.end()), count)
+                failure = body.split("if (!dmx_driver_lease_acquired(dmx_num))", 1)[1]
+                self.assertRegex(failure, r"taskENTER_CRITICAL\(DMX_SPINLOCK\(dmx_num\)\);\s*dmx_rx_pool_release\(&driver->rx_pool, lease\);\s*taskEXIT_CRITICAL\(DMX_SPINLOCK\(dmx_num\)\);")
+                self.assertIn("return false;", failure)
 
 if __name__ == "__main__":
     unittest.main()
