@@ -240,6 +240,8 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
     DMX_CHECK(false, false, "RX pool init error");
   }
 
+  /* Set the immutable RX policy before UART initialization. */
+  driver->rx_pool.dmx_only = config->rx_dmx_only;
   driver->mux = NULL;
   driver->rx_ready_callback = NULL;
   driver->rx_ready_context = NULL;

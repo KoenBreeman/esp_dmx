@@ -56,6 +56,7 @@ extern "C" {
         ESP_DMX_VERSION_ID,           /*software_version_id*/         \
         ESP_DMX_VERSION_LABEL,        /*software_version_label*/      \
         32,                           /*queue_size_max*/              \
+        false,                        /*rx_dmx_only*/                 \
   }
 
 #ifdef __cplusplus

@@ -186,13 +186,14 @@ void dmx_uart_set_rts(dmx_port_t port, int set)
     (void)set;
 }
 
-static void run_case(unsigned mask)
+static void run_case(unsigned mask, bool dmx_only)
 {
     dmx_config_t config = {0};
     failure_mask = mask;
     allocation_attempts = allocated_mask = deleted_mask = 0;
     free_count = 0;
 
+    config.rx_dmx_only = dmx_only;
     assert(!dmx_driver_install(DMX_NUM_0, &config, NULL, 0));
     assert(!dmx_driver_is_installed(DMX_NUM_0));
     assert(allocation_attempts == ALLOCATION_COUNT);
@@ -206,7 +207,8 @@ int main(void)
     /* Every nonempty combination of allocation failures, including each
      * individual binary semaphore failure, must clean up exactly once. */
     for (unsigned mask = 1; mask < (1U << ALLOCATION_COUNT); ++mask) {
-        run_case(mask);
+        run_case(mask, false);
+        run_case(mask, true);
     }
     return 0;
 }

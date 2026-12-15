@@ -76,6 +76,7 @@ typedef struct dmx_rx_pool_t {
   uint32_t dropped_total;
   uint32_t dropped_dmx;
   uint32_t dropped_rdm;
+  bool dmx_only; /* Set only during exclusive initialization, before RX. */
 } dmx_rx_pool_t;
 
 typedef struct {
@@ -104,8 +105,10 @@ typedef struct {
 bool dmx_rx_pool_init(dmx_rx_pool_t *pool, uint64_t epoch);
 
 /* RDM prefers reserved buffer 0, then falls back to general buffers 1 and 2.
- * Ordinary DMX can reserve only buffers 1 and 2. Buffer or generation-token
- * exhaustion increments drops; generation exhaustion lasts until reinit. */
+ * Ordinary DMX can reserve only buffers 1 and 2 by default. In DMX-only mode,
+ * all slots are available to DMX and RDM reservations are ignored, not counted
+ * as drops. Buffer or generation-token exhaustion increments drops;
+ * generation exhaustion lasts until reinit. */
 uint8_t dmx_rx_pool_reserve(dmx_rx_pool_t *pool,
                             dmx_rx_frame_kind_t kind);
 

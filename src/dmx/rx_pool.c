@@ -183,7 +183,11 @@ uint8_t dmx_rx_pool_reserve(
     return DMX_RX_POOL_INVALID_INDEX;
   }
 
-  if (kind == DMX_RX_FRAME_KIND_RDM &&
+  if (pool->dmx_only && kind == DMX_RX_FRAME_KIND_RDM) {
+    return DMX_RX_POOL_INVALID_INDEX;
+  }
+
+  if ((kind == DMX_RX_FRAME_KIND_RDM || pool->dmx_only) &&
       reserve_index(pool, 0, kind)) {
     return 0;
   }
@@ -209,7 +213,11 @@ DMX_RX_ISR_ATTR uint8_t dmx_rx_pool_reserve_isr(
     return DMX_RX_POOL_INVALID_INDEX;
   }
 
-  if (kind == DMX_RX_FRAME_KIND_RDM &&
+  if (pool->dmx_only && kind == DMX_RX_FRAME_KIND_RDM) {
+    return DMX_RX_POOL_INVALID_INDEX;
+  }
+
+  if ((kind == DMX_RX_FRAME_KIND_RDM || pool->dmx_only) &&
       reserve_index(pool, 0, kind)) {
     return 0;
   }

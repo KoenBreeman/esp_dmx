@@ -298,6 +298,18 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
             (driver->dmx.progress == DMX_PROGRESS_IN_BREAK ||
              driver->dmx.progress == DMX_PROGRESS_IN_MAB ||
              driver->dmx.progress == DMX_PROGRESS_IN_DATA)) {
+          /* In DMX-only mode discard RDM before reserving or parsing it.
+           * Stay stale until the next BREAK, including later RX error IRQs. */
+          if (dmx_head == 0 && read_len > 0 &&
+              dmx_rx_capture_ignores_start_code(&driver->rx_pool,
+                                               driver->rx_staging_data[0])) {
+            driver->dmx.status = DMX_STATUS_IDLE;
+            driver->dmx.progress = DMX_PROGRESS_STALE;
+            driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
+            dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
+            taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+            continue;
+          }
           driver->rx_active_index = dmx_rx_capture_chunk_isr(
               &driver->rx_pool, rx_index, (size_t)dmx_head,
               &driver->rx_staging_data[dmx_head], (size_t)read_len);

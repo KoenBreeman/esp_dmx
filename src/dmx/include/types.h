@@ -298,6 +298,10 @@ typedef struct dmx_config_t {
   /** @brief The maximum size of the RDM queue. Setting this value to 0 disables
    * the RDM queue.*/
   uint32_t queue_size_max;
+  /** @brief Ignore RDM start codes on RX and make all RX buffers available
+   * to DMX. Default false. Fixed at driver installation; reinstall to change.
+   * Do not use RDM controller or responder operations on a DMX-only port. */
+  bool rx_dmx_only;
 } dmx_config_t;
 
 /** @brief A struct which defines DMX personalities. Used to declare the

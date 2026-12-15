@@ -21,6 +21,25 @@ ALLOWED_UNGUARDED = {
 
 
 class DriverLifetimeSourceTests(unittest.TestCase):
+    def test_dmx_only_install_and_uart_filter_order(self):
+        driver = (ROOT / "src/dmx/driver.c").read_text(encoding="utf-8")
+        uart = (ROOT / "src/dmx/hal/uart.c").read_text(encoding="utf-8")
+        mode = driver.index("driver->rx_pool.dmx_only = config->rx_dmx_only;")
+        self.assertLess(driver.index("dmx_rx_pool_init(&driver->rx_pool"), mode)
+        self.assertLess(mode, driver.index("dmx_uart_init(dmx_num, driver"))
+        config = (ROOT / "src/dmx/include/types.h").read_text(encoding="utf-8")
+        default = (ROOT / "src/esp_dmx.h").read_text(encoding="utf-8")
+        self.assertIn("bool rx_dmx_only;", config)
+        self.assertRegex(default, r"false,\s*/\*rx_dmx_only\*/")
+        filt = uart.index("dmx_rx_capture_ignores_start_code(")
+        capture = uart.index("dmx_rx_capture_chunk_isr(")
+        self.assertLess(filt, capture)
+        block = uart[filt:capture]
+        for token in ("DMX_STATUS_IDLE", "DMX_PROGRESS_STALE", "DMX_HEAD_WAITING_FOR_BREAK",
+                      "dmx_uart_clear_interrupt", "taskEXIT_CRITICAL_ISR", "continue;"):
+            self.assertIn(token, block)
+        self.assertIn("dmx_head == 0 && read_len > 0", uart[filt - 160:filt])
+
     def test_public_task_apis_pin_driver(self):
         missing = []
         for path in SOURCES:
