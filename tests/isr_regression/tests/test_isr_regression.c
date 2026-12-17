@@ -74,9 +74,41 @@ static void t_b2_garbled_dub_response_is_reported(void) {
   for (int i = 0; i < 7; ++i) isr_byte(0xFE);
   isr_byte(0xAA); for (int i = 0; i < 16; ++i) isr_byte(0x11);   /* violates 0xAA/0x55 masks */
   /* A controller must be able to tell a collision from silence. */
-  REQUIRE_FIXED("B2", POOL.rdm_ready.count == 1 && hm_rd.count == 1);
+  CHECK(POOL.rdm_ready.count == 1 && hm_rd.count == 1);
+  CHECK(hm_dm.count == 0 && hm_request.count == 1);
+  CHECK(take(DMX_RX_FRAME_KIND_RDM));
+  CHECK(lease.metadata.error == DMX_ERR_IMPROPER_SLOT && lease.metadata.size == 24);
+  CHECK(lease.metadata.start_code == RDM_PREAMBLE && lease.metadata.completion_observed_us > 0);
+  done();
   for (int i = 0; i < 20; ++i) isr_byte(0x11);                   /* continued collision noise */
-  CHECK(POOL.dropped_rdm <= 1);                                  /* no per-byte drop accounting */
+  CHECK(POOL.rdm_ready.count == 0 && POOL.dropped_rdm == 0);
+  CHECK(hm_rd.count == 1 && hm_driver.rx_active_index == DMX_RX_POOL_INVALID_INDEX);
+}
+static void t_b2_bad_delimiter_and_checksum(void) {
+  static const uint8_t uid[6] = {0x05, 0xe0, 1, 2, 3, 4};
+  for (int mode = 0; mode < 4; ++mode) {
+    hm_reset(false);
+    uint8_t r[32]; size_t n = disc_response_build(r, 7, uid);
+    if (mode == 0) r[7] = 0x11;  /* invalid delimiter */
+    if (mode == 1) r[7] = 0xFE;  /* eight preambles */
+    if (mode == 2) r[n - 1] ^= 0x80; /* valid mask, invalid checksum */
+    if (mode == 3) { n = disc_response_build(r, 0, uid); r[n - 1] ^= 0x80; }
+    isr_tx_done(true); isr_bytes(r, n);
+    CHECK(POOL.rdm_ready.count == 1 && hm_rd.count == 1);
+    CHECK(take(DMX_RX_FRAME_KIND_RDM));
+    CHECK(lease.metadata.error == DMX_ERR_IMPROPER_SLOT);
+    CHECK(lease.metadata.completion_observed_us > 0 && POOL.dropped_total == 0);
+    done();
+    isr_bytes(r, n); /* no second publication until a new capture */
+    CHECK(POOL.rdm_ready.count == 0 && hm_rd.count == 1);
+  }
+}
+static void t_b2_corrupt_outside_dub_is_discarded(void) {
+  hm_reset(false); isr_break();
+  for (int i = 0; i < 7; ++i) isr_byte(0xFE);
+  isr_byte(0xAA); for (int i = 0; i < 16; ++i) isr_byte(0x11);
+  CHECK(POOL.rdm_ready.count == 0 && hm_rd.count == 0);
+  CHECK(POOL.dropped_rdm == 1 && hm_driver.rx_active_index == DMX_RX_POOL_INVALID_INDEX);
 }
 static void t_b2_collision_with_framing_error(void) {
   hm_reset(false); isr_tx_done(true);
@@ -285,6 +317,8 @@ int main(void) {
   TF_RUN(t_b1_shorter_next_frame);
   TF_RUN(t_b2_valid_dub_response);
   TF_RUN(t_b2_garbled_dub_response_is_reported);
+  TF_RUN(t_b2_bad_delimiter_and_checksum);
+  TF_RUN(t_b2_corrupt_outside_dub_is_discarded);
   TF_RUN(t_b2_collision_with_framing_error);
   TF_RUN(t_m1_identity_flips_on_next_break);
   TF_RUN(t_m2_truncated_rdm_not_published_as_ok);
@@ -305,5 +339,5 @@ int main(void) {
   TF_RUN(t_disabled_port_ignores_rx);
   TF_RUN(t_callback_only_for_dmx_frames);
   TF_RUN(t_isr_cost_informational);
-  return tf_finish(1, 1, 0);
+  return tf_finish(1, 0, 0);
 }

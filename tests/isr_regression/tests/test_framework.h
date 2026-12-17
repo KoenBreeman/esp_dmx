@@ -1,7 +1,7 @@
 /* Adapted from Claude's deterministic host test harness.
- * Only B1/B2/M1 remain deferred after fix 07. Exact per-suite counts are
+ * Only B1/M1 remain deferred after fix 08. Exact per-suite counts are
  * mandatory; a new failure, missing expected check or XPASS fails the job.
- * ESPDMX_STRICT=1 also fails on the six known deferred assertions.
+ * ESPDMX_STRICT=1 also fails on the four known deferred assertions.
  */
 #pragma once
 #include <stdio.h>

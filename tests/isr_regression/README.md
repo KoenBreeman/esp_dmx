@@ -1,4 +1,4 @@
-# Production ISR host regression (fix 07)
+# Production ISR host regression (fix 08)
 
 Adapted from the Claude review harness for fix 06 (7d40dca50cd45472cfacbd0610a576218d43828d).
 The extractor copies the current production `dmx_uart_isr()` at build time;
@@ -14,10 +14,10 @@ CC=clang sh tests/isr_regression/run_tests.sh .
 ESPDMX_STRICT=1 sh tests/isr_regression/run_tests.sh .
 ```
 
-The first two commands require all fix-07 assertions to pass, and exactly six
-explicit deferred assertions to XFAIL (B1 twice, B2 twice, M1 twice). Unexpected
+The first two commands require all fix-07/08 assertions to pass, and exactly four
+explicit deferred assertions to XFAIL (B1 twice, M1 twice). Unexpected
 failure, XPASS, or an unexpected/missing debt ID fails the job. The last command
-is expected to fail until fixes 08-10 are complete; the strict mode does not
+is expected to fail until fixes 09-10 are complete; the strict mode does not
 suppress build or sanitizer errors. Remove each XFAIL by changing it to CHECK
 and updating the corresponding debt counts when that defect is fixed.
 
@@ -28,7 +28,16 @@ learned size, never appears as a valid truncated frame, and recovers at BREAK.
 Both DMX-only and default paths, multi-byte FIFO overflow and maximum legal
 DMX frame are covered. Existing fix 05/06 checks remain.
 
-B1 short-frame completion, B2 collision reporting and M1 broadcast delivery
-are not fixed by this patch. The existing B1 tests are baseline characterization,
-not an idle-detection contract. Expand them when designing fix 10. Full discovery
-branch splitting and responder handler dispatch are not exercised by this suite.
+Fix 08: recognizable malformed DUB responses during an active controller DUB
+transaction are published once as error frames, with actual start code and data;
+no fabricated UID or ACK. Invalid delimiter, eight preambles, mask/checksum
+failure, no duplicate publication, unrelated RDM and out-of-range UID are
+covered. The controller test runs real rdm_send_request and ISR/decoder/pool
+with a mocked transport boundary; the RX suite separately uses real io.c.
+The original B2 XFAILs are hard checks. This is not complete collision detection:
+first-byte corruption outside the DUB prefix class, partial responses without
+BREAK/error, pool exhaustion, and actual electrical collisions still need
+separate review and hardware evidence. Full discovery tree traversal is not
+exercised. B1 short-frame completion and M1 broadcast delivery remain deferred.
+The B1 tests characterize the baseline, not an idle-detection contract. Expand
+them for fix 10; responder dispatch still needs end-to-end coverage.

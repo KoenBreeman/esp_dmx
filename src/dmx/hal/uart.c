@@ -424,43 +424,46 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
               break;
             }
           }
-          if (delimiter_idx > 8) {
-            rdm_type = RDM_TYPE_IS_NOT_RDM;
-            // Abort active pool buffer if one is reserved
-            taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-            uint8_t active_index = driver->rx_active_index;
-            if (active_index != DMX_RX_POOL_INVALID_INDEX) {
-              dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
-              driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
-            }
-            taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-            continue;
-          }
-
-          // Process RDM discovery response packet
-          if (dmx_head < delimiter_idx + 17) {
+          // A DUB delimiter is only legal at offsets 0 through 7.
+          const bool bad_delimiter = delimiter_idx > 7;
+          if (!bad_delimiter && dmx_head < delimiter_idx + 17) {
             packet_is_complete = false;
             break;
-          } else {
-            rdm_header_t temp_header;
-            if (!rdm_read_header_isr(dmx_num, (size_t)dmx_head, &temp_header)) {
-              rdm_type = RDM_TYPE_IS_NOT_RDM;
-              // Abort active pool buffer if one is reserved
-              taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+          }
+
+          rdm_header_t temp_header;
+          if (bad_delimiter ||
+              !rdm_read_header_isr(dmx_num, (size_t)dmx_head, &temp_header)) {
+            taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+            const bool expected_dub = driver->is_controller &&
+                driver->controller_owner != NULL &&
+                driver->dmx.last_controller_pid == RDM_PID_DISC_UNIQUE_BRANCH &&
+                driver->controller_tx_done_observed_us > 0 &&
+                driver->rx_start_observed_us >= driver->controller_tx_done_observed_us;
+            if (!expected_dub) {
+              // Preserve the old discard policy outside a DUB transaction.
               uint8_t active_index = driver->rx_active_index;
               if (active_index != DMX_RX_POOL_INVALID_INDEX) {
                 dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
                 driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
               }
-              taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-              continue;
-            } else {
-              driver->dmx.last_responder_pid = RDM_PID_DISC_UNIQUE_BRANCH;
-              driver->dmx.responder_sent_last = true;
+            }
+            taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+            if (expected_dub) {
+              /* Recognizable malformed DUB data is evidence of activity,
+               * not a valid UID and not proof of an electrical collision.
+               * Publish once via the usual RDM error/READY path. */
+              err = DMX_ERR_IMPROPER_SLOT;
               packet_is_complete = true;
               break;
             }
+            rdm_type = RDM_TYPE_IS_NOT_RDM;
+            continue;
           }
+          driver->dmx.last_responder_pid = RDM_PID_DISC_UNIQUE_BRANCH;
+          driver->dmx.responder_sent_last = true;
+          packet_is_complete = true;
+          break;
         } else if (rdm_type != RDM_TYPE_IS_NOT_RDM) {
           // Parse a standard RDM packet
           uint8_t msg_len;

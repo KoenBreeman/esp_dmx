@@ -40,6 +40,7 @@ run() {
 run test_isr_regression "$HERE/tests/test_isr_regression.c"
 run test_rx_consumer_io "$HERE/tests/test_rx_consumer_io.c" "$R/src/dmx/io.c"
 run test_controller_pdl "$HERE/tests/test_controller_pdl.c" "$R/src/rdm/controller/utils.c"
+run test_controller_dub "$HERE/tests/test_controller_dub.c" "$R/src/rdm/controller/utils.c"
 # Disable asserts only in the production controller TU; keep test assertions.
 if compile -DNDEBUG -include "$HERE/mocks/noassert.h" -c \
     "$R/src/rdm/controller/utils.c" -o "$B/utils_ndebug.o"; then

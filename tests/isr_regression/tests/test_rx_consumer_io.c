@@ -66,8 +66,13 @@ static void t_b2_collision_observable_to_consumer(void) {
   isr_byte(0xAA); for (int i = 0; i < 16; ++i) isr_byte(0x11);
   dmx_rx_lease_t l;
   const bool seen = dmx_rdm_pool_acquire(0, &l, 0);
-  REQUIRE_FIXED("B2", seen);
-  if (seen) { dmx_pool_release_lease(0, &l); }
+  CHECK(seen);
+  if (seen) {
+    CHECK(l.metadata.error == DMX_ERR_IMPROPER_SLOT && l.metadata.size == 24);
+    CHECK(dmx_pool_release_lease(0, &l));
+  }
+  CHECK(POOL.rdm_ready.count == 0 && hm_rd.count == 0);
+  CHECK(!dmx_rdm_pool_acquire(0, &l, 0));
   settle();
 }
 
@@ -106,5 +111,5 @@ int main(void) {
   TF_RUN(t_b2_collision_observable_to_consumer);
   TF_RUN(t_m2_truncated_rdm_consumer_error);
   TF_RUN(t_mixed_consumers_independent);
-  return tf_finish(1, 1, 2);
+  return tf_finish(1, 0, 2);
 }
