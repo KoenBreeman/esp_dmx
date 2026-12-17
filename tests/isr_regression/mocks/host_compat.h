@@ -4,6 +4,10 @@
 #ifndef ESP_LOGD
 #define ESP_LOGD(tag, ...) ((void)(tag))
 #endif
+/* Responder logging is an unused hardware edge in the host harness. */
+#ifndef ESP_LOGW
+#define ESP_LOGW(tag, ...) ((void)(tag))
+#endif
 #ifndef taskYIELD
 #define taskYIELD() ((void)0)
 #endif

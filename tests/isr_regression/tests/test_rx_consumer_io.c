@@ -66,6 +66,12 @@ static void t_b2_collision_observable_to_consumer(void) {
   for (int i = 0; i < 7; ++i) isr_byte(0xFE);
   isr_byte(0xAA); for (int i = 0; i < 16; ++i) isr_byte(0x11);
   dmx_rx_lease_t l;
+  /* TX_DONE helper uses a synthetic owner. Confirm the production consumer
+   * rejects a foreign task before testing the actual controller owner. */
+  CHECK(hm_driver.controller_owner != xTaskGetCurrentTaskHandle());
+  CHECK(!dmx_rdm_pool_acquire(0, &l, 0));
+  CHECK(POOL.rdm_ready.count == 1 && hm_rd.count == 1);
+  hm_driver.controller_owner = xTaskGetCurrentTaskHandle();
   const bool seen = dmx_rdm_pool_acquire(0, &l, 0);
   CHECK(seen);
   if (seen) {
@@ -74,6 +80,7 @@ static void t_b2_collision_observable_to_consumer(void) {
   }
   CHECK(POOL.rdm_ready.count == 0 && hm_rd.count == 0);
   CHECK(!dmx_rdm_pool_acquire(0, &l, 0));
+  hm_driver.controller_owner = NULL;
   settle();
 }
 

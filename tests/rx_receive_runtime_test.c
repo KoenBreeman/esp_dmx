@@ -98,13 +98,22 @@ bool dmx_driver_is_enabled(dmx_port_t p) { return p == 0 && driver.is_enabled; }
 int dmx_uart_get_rts(dmx_port_t p) { assert(p == 0); return rts; }
 void dmx_uart_set_rts(dmx_port_t p, int level) { assert(p == 0); rts = level; }
 int64_t dmx_timer_get_micros_since_boot(void) { return micros; }
-/* Header parsing is a stub here: exercise real receive/pool ownership only. */
+/* This fixture deliberately stores the command class at byte 1, not at
+ * the wire offset. Both entry points share that same synthetic decoder.
+ * Wire-format validation is covered by the production ISR regression suite. */
+bool rdm_read_header_from_data(const uint8_t *data, size_t size,
+                               rdm_header_t *header) {
+  if (data == NULL || header == NULL || size < 2 || data[0] != RDM_SC) {
+    return false;
+  }
+  memset(header, 0, sizeof(*header));
+  header->cc = data[1];
+  return true;
+}
 bool rdm_read_header_with_lease(dmx_port_t p, const dmx_rx_lease_t *lease,
                                 rdm_header_t *header) {
   assert(p == 0 && lease && lease->valid);
-  memset(header, 0, sizeof(*header));
-  header->cc = lease->data[1];
-  return true;
+  return rdm_read_header_from_data(lease->data, lease->metadata.size, header);
 }
 static void reset(void) {
   assert(!guards && !leases && !mutex_depth);
