@@ -1,0 +1,50 @@
+#!/bin/sh
+# Production ISR/consumer/controller host regression. Not a hardware test.
+set -eu
+HERE=$(cd "$(dirname "$0")" && pwd)
+R=$(cd "${1:-$HERE/../..}" && pwd)
+CC=${CC:-gcc}
+if [ -n "${BUILD_DIR:-}" ]; then
+  B=$BUILD_DIR
+  mkdir -p "$B"
+else
+  B=$(mktemp -d "${TMPDIR:-/tmp}/esp_dmx_isr_regression.XXXXXX")
+  trap 'rm -rf -- "$B"' EXIT
+fi
+B=$(cd "$B" && pwd)
+export ASAN_OPTIONS="${ASAN_OPTIONS:-halt_on_error=1}"
+export UBSAN_OPTIONS="${UBSAN_OPTIONS:-halt_on_error=1}"
+echo "esp_dmx @ $(git -C "$R" rev-parse HEAD) ($CC)"
+python3 "$HERE/tools/extract_isr.py" "$R" "$B/isr_extract.inc"
+compile() {
+  "$CC" -std=gnu11 -g -O1 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter \
+    -Wno-sign-compare -Wno-missing-field-initializers -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -fno-omit-frame-pointer \
+    -DDMX_RX_POOL_HOST_TEST=1 -DESP_IDF_VERSION_MAJOR=5 \
+    -I "$HERE/mocks" -I "$B" -I "$HERE/host" -I "$HERE/tests" \
+    -I "$R/tests/rx_runtime_mocks" -I "$R/tests" -I "$R/src" \
+    -I "$R/src/dmx/include" -I "$R/src/rdm/include" -I "$R" \
+    -include "$R/tests/assert.h" -include "$HERE/mocks/host_compat.h" "$@"
+}
+rc=0
+run() {
+  name=$1; shift
+  echo "== $name"
+  if compile "$@" "$HERE/host/host_mocks.c" "$R/src/dmx/rx_pool.c" \
+      "$R/src/rdm/driver.c" -o "$B/$name"; then
+    "$B/$name" || rc=1
+  else
+    rc=1
+  fi
+}
+run test_isr_regression "$HERE/tests/test_isr_regression.c"
+run test_rx_consumer_io "$HERE/tests/test_rx_consumer_io.c" "$R/src/dmx/io.c"
+run test_controller_pdl "$HERE/tests/test_controller_pdl.c" "$R/src/rdm/controller/utils.c"
+# Disable asserts only in the production controller TU; keep test assertions.
+if compile -DNDEBUG -include "$HERE/mocks/noassert.h" -c \
+    "$R/src/rdm/controller/utils.c" -o "$B/utils_ndebug.o"; then
+  run test_controller_pdl_ndebug "$HERE/tests/test_controller_pdl.c" "$B/utils_ndebug.o"
+else
+  rc=1
+fi
+exit "$rc"

@@ -39,7 +39,7 @@ extern "C" {
 #define RDM_ASCII_SIZE_MAX (33)
 
 /** @brief The maximum size for RDM parameter data.*/
-#define RDM_PD_SIZE_MAX (232)
+#define RDM_PD_SIZE_MAX (231)
 
 /** @brief The maximum RDM sensor number.*/
 #define RDM_SENSOR_NUM_MAX (0xff)

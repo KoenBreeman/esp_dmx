@@ -1,0 +1,309 @@
+/* Regression tests that drive the VERBATIM production dmx_uart_isr()
+ * (extracted from src/dmx/hal/uart.c at build time) together with the real
+ * rx_pool.c and rdm/driver.c (rdm_read_header_isr).
+ *
+ * Finding IDs refer to the review report. REQUIRE_FIXED(id, ...) marks a
+ * requirement that the reviewed commit is KNOWN to violate (XFAIL).
+ * Limits: deterministic single-thread host model; no real interrupts, no
+ * multicore, no wire timing. Not a hardware test. */
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <stdio.h>
+#include "isr_driver.h"
+#include "test_framework.h"
+
+static dmx_rx_lease_t lease;
+static bool take(dmx_rx_frame_kind_t k) { return dmx_rx_pool_acquire(&hm_driver.rx_pool, k, &lease); }
+static void done(void) { assert(dmx_rx_pool_release(&hm_driver.rx_pool, &lease)); }
+#define POOL (hm_driver.rx_pool)
+
+/* ---- B1: DMX frames are completed only by the next BREAK ---------------- */
+static void t_b1_frame_ready_without_next_break(void) {
+  hm_reset(false); isr_dmx_frame(24, 0x11);          /* 25 bytes incl. start code */
+  REQUIRE_FIXED("B1", POOL.dmx_ready.count == 1 && hm_dm.count == 1);
+  isr_break();                                       /* characterization: published here */
+  CHECK(POOL.dmx_ready.count == 1 && hm_dm.count == 1);
+  CHECK(take(DMX_RX_FRAME_KIND_DMX));
+  CHECK(lease.metadata.size == 25 && lease.metadata.error == DMX_OK && lease.data[0] == 0x00 && lease.data[24] == 0x11);
+  done();
+}
+/* Guard for any B1 fix: a LONGER frame after a shorter learned length must not
+ * be published prematurely (size-based completion must not truncate it). */
+static void t_b1_longer_next_frame_not_published_prematurely(void) {
+  hm_reset(false); isr_dmx_frame(24, 0x11); isr_break();      /* learns size 24 */
+  CHECK(hm_driver.dmx.size == 24);
+  assert(take(DMX_RX_FRAME_KIND_DMX)); done();
+  isr_byte(0x00);
+  for (int i = 1; i <= 40; ++i) {                              /* back-to-back slots, no idle */
+    isr_byte((uint8_t)i);
+    CHECK(POOL.dmx_ready.count == 0);                          /* nothing READY mid-frame */
+  }
+  isr_break();
+  CHECK(POOL.dmx_ready.count == 1);
+  CHECK(take(DMX_RX_FRAME_KIND_DMX));
+  CHECK(lease.metadata.size == 41 && lease.data[40] == 40 && lease.data[25] == 25);
+  done();
+}
+static void t_b1_shorter_next_frame(void) {
+  hm_reset(false); isr_dmx_frame(24, 0x11); isr_break();
+  assert(take(DMX_RX_FRAME_KIND_DMX)); done();
+  isr_byte(0x00); for (int i = 1; i <= 9; ++i) isr_byte((uint8_t)i);
+  isr_break();
+  CHECK(POOL.dmx_ready.count == 1 && take(DMX_RX_FRAME_KIND_DMX) && lease.metadata.size == 10);
+  done();
+}
+
+/* ---- B2: discovery responses ---------------------------------------- */
+static void t_b2_valid_dub_response(void) {
+  static const uint8_t uid[6] = {0x05, 0xe0, 1, 2, 3, 4};
+  for (int pre = 0; pre <= 7; pre += 7) {
+    hm_reset(false); uint8_t r[32]; const size_t n = disc_response_build(r, pre, uid);
+    isr_tx_done(true); isr_bytes(r, n);
+    CHECK(POOL.rdm_ready.count == 1 && hm_rd.count == 1 && hm_request.count == 1);
+    CHECK(take(DMX_RX_FRAME_KIND_RDM));
+    CHECK(lease.metadata.size == n && lease.metadata.error == DMX_OK);
+    CHECK(lease.metadata.completion_observed_us > 0 && memcmp(lease.data, r, n) == 0);
+    CHECK(POOL.dropped_total == 0);
+    done();
+  }
+}
+static void t_b2_garbled_dub_response_is_reported(void) {
+  hm_reset(false); isr_tx_done(true);
+  for (int i = 0; i < 7; ++i) isr_byte(0xFE);
+  isr_byte(0xAA); for (int i = 0; i < 16; ++i) isr_byte(0x11);   /* violates 0xAA/0x55 masks */
+  /* A controller must be able to tell a collision from silence. */
+  REQUIRE_FIXED("B2", POOL.rdm_ready.count == 1 && hm_rd.count == 1);
+  for (int i = 0; i < 20; ++i) isr_byte(0x11);                   /* continued collision noise */
+  CHECK(POOL.dropped_rdm <= 1);                                  /* no per-byte drop accounting */
+}
+static void t_b2_collision_with_framing_error(void) {
+  hm_reset(false); isr_tx_done(true);
+  for (int i = 0; i < 9; ++i) isr_byte(i < 7 ? 0xFE : 0xAA);
+  isr_error_byte(0x11, DMX_INTR_RX_FRAMING_ERR);
+  INFO_VAL("framing-error collision -> rdm_ready=%u dropped_rdm=%u dropped_dmx=%u",
+           (unsigned)POOL.rdm_ready.count, POOL.dropped_rdm, POOL.dropped_dmx);
+  /* Characterization (works today): a collision that also raises a UART error
+   * IRQ IS visible to the controller as an error-flagged frame. */
+  CHECK(POOL.rdm_ready.count == 1);
+  CHECK(take(DMX_RX_FRAME_KIND_RDM)); CHECK(lease.metadata.error != DMX_OK); done();
+}
+
+/* ---- M1: request identity (characterization of the mechanism) -------- */
+static void t_m1_identity_flips_on_next_break(void) {
+  hm_reset(false); uint8_t f[260]; const size_t n = rdm_build(f, 0, RDM_CC_SET_COMMAND, true, 0x00f0);
+  isr_break(); isr_bytes(f, n);
+  CHECK(POOL.rdm_ready.count == 1 && hm_driver.rx_request_sequence != 0);
+  assert(take(DMX_RX_FRAME_KIND_RDM));
+  CHECK(dmx_rdm_request_is_current_locked(&hm_driver, &lease));
+  isr_break();                                      /* controller starts its next packet */
+  CHECK(!dmx_rdm_request_is_current_locked(&hm_driver, &lease));
+  done();
+}
+
+/* ---- M2: truncated RDM frame --------------------------------------- */
+static void t_m2_truncated_rdm_not_published_as_ok(void) {
+  hm_reset(false);
+  isr_dmx_frame(24, 0x11); isr_break();
+  assert(take(DMX_RX_FRAME_KIND_DMX)); done();
+  CHECK(hm_driver.dmx.size == 24);
+  uint8_t f[260]; rdm_build(f, 16, RDM_CC_SET_COMMAND, false, 0x00f0);
+  isr_bytes(f, 30); isr_break();
+  CHECK(POOL.rdm_ready.count == 1 && hm_rd.count == 1);
+  assert(take(DMX_RX_FRAME_KIND_RDM));
+  CHECK(lease.metadata.size == 30);
+  CHECK(lease.metadata.error == DMX_ERR_NOT_ENOUGH_SLOTS);
+  CHECK(lease.metadata.completion_observed_us == 0);
+  CHECK(memcmp(lease.data, f, 30) == 0);
+  CHECK(hm_driver.dmx.err == DMX_ERR_NOT_ENOUGH_SLOTS);
+  CHECK(hm_driver.rx_request_sequence == 0);
+  CHECK(hm_driver.dmx.size == 24);
+  done();
+}
+
+/* ---- M3: corrupt RDM frame drop accounting -------------------------- */
+static void t_m3_bad_checksum_single_drop(void) {
+  hm_reset(false); uint8_t f[260]; const size_t n = rdm_build(f, 0, RDM_CC_SET_COMMAND, false, 0x00f0); f[n - 1] ^= 1;
+  isr_break(); isr_bytes(f, n);
+  const uint64_t seq_before = POOL.next_sequence;
+  for (int i = 0; i < 100; ++i) isr_byte(0x55);
+  CHECK(POOL.rdm_ready.count == 0 && POOL.dmx_ready.count == 0);
+  CHECK(POOL.dropped_rdm <= 1 && POOL.dropped_total <= 1);
+  CHECK(POOL.next_sequence == seq_before);                         /* no reserve churn */
+  CHECK(hm_driver.rx_active_index == DMX_RX_POOL_INVALID_INDEX);
+  isr_dmx_frame(5, 7); isr_break();                                 /* port recovers on next BREAK */
+  CHECK(POOL.dmx_ready.count == 1);
+}
+static void t_m3_garbage_after_valid_rdm_not_republished(void) {
+  hm_reset(false); uint8_t f[260]; const size_t n = rdm_build(f, 4, RDM_CC_GET_COMMAND, false, 0x0060);
+  isr_break(); isr_bytes(f, n); for (int i = 0; i < 50; ++i) isr_byte(0x77);
+  CHECK(POOL.rdm_ready.count == 1 && POOL.dropped_total == 0);
+}
+
+/* ---- start-code driven reservation ------------------------------------- */
+static void t_sc_break_alone_reserves_nothing(void) {
+  hm_reset(false); const uint64_t seq = POOL.next_sequence;
+  isr_break(); isr_break();
+  CHECK(hm_driver.rx_active_index == DMX_RX_POOL_INVALID_INDEX);
+  CHECK(POOL.dropped_total == 0 && POOL.next_sequence == seq);
+}
+static void t_sc_kind_from_first_byte(void) {
+  hm_reset(false); isr_break(); isr_byte(0x00);
+  uint8_t i = hm_driver.rx_active_index;
+  CHECK(i != DMX_RX_POOL_INVALID_INDEX && POOL.buffers[i].kind == DMX_RX_FRAME_KIND_DMX && i >= 1);
+  hm_reset(false); uint8_t f[260]; rdm_build(f, 0, RDM_CC_GET_COMMAND, false, 0x0060);
+  isr_break(); isr_byte(f[0]);
+  i = hm_driver.rx_active_index;
+  CHECK(i == 0 && POOL.buffers[i].kind == DMX_RX_FRAME_KIND_RDM);
+  for (int sc = 0; sc < 3; ++sc) {                                  /* 0xFE / 0xAA also RDM-class */
+    hm_reset(false); isr_break(); isr_byte(sc == 0 ? 0xFE : sc == 1 ? 0xAA : 0xCC);
+    CHECK(POOL.buffers[hm_driver.rx_active_index].kind == DMX_RX_FRAME_KIND_RDM);
+  }
+}
+static void t_sc_dmx_never_uses_rdm_buffer_and_never_overwrites(void) {
+  hm_reset(false);
+  isr_dmx_frame(4, 0xA1); isr_dmx_frame(4, 0xA2); isr_dmx_frame(4, 0xA3);  /* third BREAK publishes 2nd */
+  isr_break();
+  CHECK(POOL.dmx_ready.count == 2);                                /* buffers 1,2 only */
+  isr_dmx_frame(4, 0xA4); isr_break();                              /* both READY: must drop, not overwrite */
+  CHECK(POOL.dmx_ready.count == 2 && POOL.dropped_dmx >= 1);
+  CHECK(take(DMX_RX_FRAME_KIND_DMX)); CHECK(lease.data[1] == 0xA1); done();
+  CHECK(take(DMX_RX_FRAME_KIND_DMX)); CHECK(lease.data[1] == 0xA2); done();   /* FIFO order, intact */
+}
+static void t_sc_rdm_survives_full_dmx_pool(void) {
+  hm_reset(false); isr_dmx_frame(4, 1); isr_dmx_frame(4, 2); isr_break();      /* buffers 1,2 READY */
+  uint8_t f[260]; const size_t n = rdm_build(f, 0, RDM_CC_GET_COMMAND, false, 0x0060);
+  const uint32_t d0 = POOL.dropped_total;
+  isr_break(); isr_bytes(f, n);
+  CHECK(POOL.rdm_ready.count == 1 && POOL.dropped_total == d0);    /* buffer 0 reserved for RDM */
+}
+
+/* ---- DMX-only mode --------------------------------------------------- */
+static void t_dmx_only_ignores_rdm_without_reserve_or_drop(void) {
+  uint8_t f[260]; const size_t n = rdm_build(f, 0, RDM_CC_GET_COMMAND, false, 0x0060);
+  const uint8_t scs[3] = {0xCC, 0xFE, 0xAA};
+  for (int k = 0; k < 3; ++k) {
+    hm_reset(true); const uint64_t seq = POOL.next_sequence;
+    isr_break(); f[0] = scs[k]; isr_bytes(f, n);
+    CHECK(POOL.rdm_ready.count == 0 && POOL.dmx_ready.count == 0 && POOL.dropped_total == 0);
+    CHECK(POOL.next_sequence == seq && hm_driver.rx_active_index == DMX_RX_POOL_INVALID_INDEX);
+    CHECK(hm_driver.dmx.progress == DMX_PROGRESS_STALE && hm_driver.dmx.head == DMX_HEAD_WAITING_FOR_BREAK);
+    isr_dmx_frame(6, 9); isr_break();                                /* DMX recovers on next BREAK */
+    CHECK(POOL.dmx_ready.count == 1 && hm_dm.count == 1 && hm_rd.count == 0);
+  }
+}
+static void t_dmx_only_rdm_followed_by_rx_error(void) {
+  hm_reset(true); isr_break(); isr_byte(0xCC); isr_error_byte(0x00, DMX_INTR_RX_FRAMING_ERR);
+  CHECK(POOL.dmx_ready.count == 0 && POOL.rdm_ready.count == 0 && POOL.dropped_total == 0);
+}
+static void t_dmx_only_uses_all_buffers_no_overwrite(void) {
+  hm_reset(true);
+  for (uint8_t v = 1; v <= 4; ++v) isr_dmx_frame(3, v);
+  isr_break();
+  CHECK(POOL.dmx_ready.count == 3 && POOL.dropped_dmx == 1);
+  for (uint8_t v = 1; v <= 3; ++v) { CHECK(take(DMX_RX_FRAME_KIND_DMX)); CHECK(lease.data[1] == v); done(); }
+}
+static void t_default_mode_has_only_two_dmx_buffers(void) {
+  hm_reset(false);
+  for (uint8_t v = 1; v <= 4; ++v) isr_dmx_frame(3, v);
+  isr_break();
+  CHECK(POOL.dmx_ready.count == 2 && POOL.dropped_dmx == 2);
+}
+
+/* ---- error / overlength / lifecycle ----------------------------------- */
+static void t_rx_error_publishes_flagged_frame_once(void) {
+  hm_reset(false); isr_break(); isr_byte(0x00); for (int i = 1; i < 5; ++i) isr_byte((uint8_t)i);
+  isr_error_byte(0x55, DMX_INTR_RX_FRAMING_ERR);
+  for (int i = 0; i < 10; ++i) isr_byte(0x66);
+  isr_break();
+  CHECK(POOL.dmx_ready.count == 1 && take(DMX_RX_FRAME_KIND_DMX));
+  CHECK(lease.metadata.error == DMX_ERR_IMPROPER_SLOT && lease.metadata.size == 6);
+  done();
+}
+static void t_overlong_frame_memory_safe(void) {
+  for (int mode = 0; mode <= 1; ++mode) {
+    hm_reset(mode != 0);
+    isr_dmx_frame(24, 0x11); isr_break();
+    assert(take(DMX_RX_FRAME_KIND_DMX)); done();
+    CHECK(hm_driver.dmx.size == 24);
+    isr_byte(0x00);
+    for (int i = 0; i < 700; ++i) isr_byte((uint8_t)i);
+    CHECK(hm_driver.dmx.head == DMX_PACKET_SIZE_MAX + 1);
+    isr_break();
+    CHECK(POOL.dmx_ready.count == 0 && POOL.dropped_dmx == 1);
+    CHECK(hm_driver.dmx.size == 24);
+    CHECK(hm_driver.dmx.err == DMX_ERR_IMPROPER_SLOT);
+    isr_dmx_frame(3, 1); isr_break();
+    CHECK(POOL.dmx_ready.count == 1 && hm_driver.dmx.size == 3);
+    assert(take(DMX_RX_FRAME_KIND_DMX));
+    CHECK(lease.metadata.size == 4 && lease.metadata.error == DMX_OK); done();
+  }
+}
+static void t_overlong_same_fifo_chunk(void) {
+  hm_reset(false); isr_break(); isr_byte(0);
+  for (int i = 0; i < DMX_PACKET_SIZE_MAX - 2; ++i) isr_byte(1);
+  // One byte fits, two additional bytes do not. Inject one FIFO IRQ.
+  assert(hm_fifo_len == 0);
+  hm_fifo[0] = 2; hm_fifo[1] = 3; hm_fifo[2] = 4; hm_fifo_len = 3;
+  hm_hw_status |= DMX_INTR_RX_DATA;
+  dmx_uart_isr(&hm_driver);
+  CHECK(hm_driver.dmx.head == DMX_PACKET_SIZE_MAX + 1 && hm_fifo_len == 0);
+  isr_break();
+  CHECK(POOL.dmx_ready.count == 0 && POOL.dropped_dmx == 1);
+  CHECK(hm_driver.dmx.size <= DMX_PACKET_SIZE_MAX);
+}
+static void t_maximum_dmx_length_valid(void) {
+  hm_reset(false); isr_dmx_frame(DMX_PACKET_SIZE_MAX - 1, 0x33); isr_break();
+  CHECK(POOL.dmx_ready.count == 1 && POOL.dropped_total == 0);
+  assert(take(DMX_RX_FRAME_KIND_DMX));
+  CHECK(lease.metadata.size == DMX_PACKET_SIZE_MAX && lease.metadata.error == DMX_OK);
+  CHECK(lease.data[DMX_PACKET_SIZE_MAX - 1] == 0x33); done();
+  CHECK(hm_driver.dmx.size == DMX_PACKET_SIZE_MAX - 1);
+}
+static void t_disabled_port_ignores_rx(void) {
+  hm_reset(false); hm_driver.is_enabled = false; isr_dmx_frame(4, 1); isr_break();
+  CHECK(POOL.dmx_ready.count == 0 && POOL.dropped_total == 0 && !hm_driver.uart_isr_active);
+}
+static void cb(dmx_port_t p, void *ctx, BaseType_t *w) { (void)p; (void)w; ++*(unsigned *)ctx; }
+static void t_callback_only_for_dmx_frames(void) {
+  hm_reset(false); unsigned calls = 0; hm_driver.rx_ready_callback = cb; hm_driver.rx_ready_context = &calls;
+  isr_dmx_frame(3, 1); isr_break(); CHECK(calls == 1 && !hm_driver.uart_isr_active);
+  uint8_t f[260]; const size_t n = rdm_build(f, 0, RDM_CC_GET_COMMAND, false, 0x0060);
+  isr_break(); isr_bytes(f, n); CHECK(calls == 1);
+}
+static void t_isr_cost_informational(void) {      /* operation count, not time */
+  hm_reset(false); isr_break(); isr_byte(0); hm_crit_enters = 0;
+  for (int i = 0; i < 200; ++i) isr_byte(1);
+  INFO_VAL("critical-section entries per received DMX slot: %.2f (host operation count, not a latency measurement)",
+           hm_crit_enters / 200.0);
+}
+
+int main(void) {
+  TF_RUN(t_b1_frame_ready_without_next_break);
+  TF_RUN(t_b1_longer_next_frame_not_published_prematurely);
+  TF_RUN(t_b1_shorter_next_frame);
+  TF_RUN(t_b2_valid_dub_response);
+  TF_RUN(t_b2_garbled_dub_response_is_reported);
+  TF_RUN(t_b2_collision_with_framing_error);
+  TF_RUN(t_m1_identity_flips_on_next_break);
+  TF_RUN(t_m2_truncated_rdm_not_published_as_ok);
+  TF_RUN(t_m3_bad_checksum_single_drop);
+  TF_RUN(t_m3_garbage_after_valid_rdm_not_republished);
+  TF_RUN(t_sc_break_alone_reserves_nothing);
+  TF_RUN(t_sc_kind_from_first_byte);
+  TF_RUN(t_sc_dmx_never_uses_rdm_buffer_and_never_overwrites);
+  TF_RUN(t_sc_rdm_survives_full_dmx_pool);
+  TF_RUN(t_dmx_only_ignores_rdm_without_reserve_or_drop);
+  TF_RUN(t_dmx_only_rdm_followed_by_rx_error);
+  TF_RUN(t_dmx_only_uses_all_buffers_no_overwrite);
+  TF_RUN(t_default_mode_has_only_two_dmx_buffers);
+  TF_RUN(t_rx_error_publishes_flagged_frame_once);
+  TF_RUN(t_overlong_frame_memory_safe);
+  TF_RUN(t_overlong_same_fifo_chunk);
+  TF_RUN(t_maximum_dmx_length_valid);
+  TF_RUN(t_disabled_port_ignores_rx);
+  TF_RUN(t_callback_only_for_dmx_frames);
+  TF_RUN(t_isr_cost_informational);
+  return tf_finish(1, 1, 0);
+}

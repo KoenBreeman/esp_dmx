@@ -60,7 +60,11 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
 
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   assert(dmx_num < DMX_NUM_MAX);
-  assert(request != NULL);
+  // Validate the full size_t before building the uint8_t wire fields.
+  // This check must survive NDEBUG and run before ownership or TX access.
+  if (request == NULL || request->pdl > RDM_PD_SIZE_MAX) {
+    return 0;
+  }
   assert(request->dest_uid != NULL);
   assert(request->sub_device < RDM_SUB_DEVICE_MAX ||
          request->sub_device == RDM_SUB_DEVICE_ALL);
@@ -71,7 +75,6 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   assert(rdm_format_is_valid(request->format));
   assert(request->format != NULL || request->pd == NULL);
   assert(request->pd != NULL || request->pdl == 0);
-  assert(request->pdl <= RDM_PD_SIZE_MAX);
   assert(rdm_format_is_valid(format));
   assert(dmx_driver_is_installed(dmx_num));
 

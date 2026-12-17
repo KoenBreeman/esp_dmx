@@ -1,0 +1,15 @@
+name: ISR regression (host)
+on: [push, pull_request]
+jobs:
+  isr-regression:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Production ISR, RX and controller regressions
+        env:
+          CC: ${{ matrix.cc }}
+        run: sh tests/isr_regression/run_tests.sh "$GITHUB_WORKSPACE"

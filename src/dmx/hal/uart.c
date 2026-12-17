@@ -171,18 +171,25 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
           taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
 
-          // Update the learned frame size for next frame
-          driver->dmx.size = dmx_head - 1;
+          const uint8_t start_code = driver->rx_staging_data[0];
+          const dmx_err_t frame_error = dmx_head > DMX_PACKET_SIZE_MAX
+              ? DMX_ERR_IMPROPER_SLOT
+              : (dmx_rx_capture_is_rdm(start_code)
+                     ? DMX_ERR_NOT_ENOUGH_SLOTS : DMX_OK);
+
+          // Learn only valid DMX lengths, not truncated RDM or overlong frames.
+          if (frame_error == DMX_OK) {
+            driver->dmx.size = dmx_head - 1;
+          }
 
           // Publish the completed frame to the pool if one is reserved
           uint8_t active_index = driver->rx_active_index;
           if (active_index != DMX_RX_POOL_INVALID_INDEX) {
-            uint8_t start_code = driver->rx_staging_data[0];
 
             dmx_rx_frame_metadata_t metadata;
             metadata.size = dmx_head;  // Include start code
             metadata.start_code = start_code;
-            metadata.error = DMX_OK;
+            metadata.error = frame_error;
             /* BREAK publication does not establish the previous EOP. */
             metadata.start_observed_us = driver->rx_start_observed_us;
             metadata.completion_observed_us = 0;
@@ -198,10 +205,10 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           }
 
           // Set progress to complete and notify task
-          driver->dmx.err = DMX_OK;
+          driver->dmx.err = frame_error;
           driver->dmx.progress = DMX_PROGRESS_COMPLETE;
           if (driver->task_waiting) {
-            xTaskNotifyFromISR(driver->task_waiting, DMX_OK,
+            xTaskNotifyFromISR(driver->task_waiting, frame_error,
                                eSetValueWithOverwrite, &task_awoken);
           }
 
@@ -330,11 +337,18 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           }
         }
         dmx_head += read_len;
+        if (dmx_head == DMX_PACKET_SIZE_MAX &&
+            dmx_uart_get_rxfifo_len(dmx_num) > 0) {
+          // Excess bytes in the same FIFO chunk also invalidate the frame.
+          dmx_head = DMX_PACKET_SIZE_MAX + 1;
+          dmx_uart_rxfifo_reset(dmx_num);
+        }
         driver->dmx.head = dmx_head;
       } else {
-        if (dmx_head > 0) {
-          // Record the number of slots received for error reporting.
-          dmx_head += dmx_uart_get_rxfifo_len(dmx_num);
+        if (dmx_head > 0 && dmx_uart_get_rxfifo_len(dmx_num) > 0) {
+          // Saturate at one past capacity: enough to reject an overlong frame,
+          // without unbounded arithmetic or a false valid truncated length.
+          dmx_head = DMX_PACKET_SIZE_MAX + 1;
           driver->dmx.head = dmx_head;
         }
         dmx_uart_rxfifo_reset(dmx_num);
