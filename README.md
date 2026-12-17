@@ -27,17 +27,16 @@ This fork extends the original implementation with the following features and im
 - Configurable DMX and RDM timing.
 - Error detection and packet validation.
 
-### Lossless RX frame handling
-- Dedicated RX buffer pool for received frames.
-- Buffer reservation immediately upon BREAK detection.
-- Reception of the start code and initial data slots directly into the reserved buffer.
-- Frame classification after start-code detection.
-- Controlled buffer ownership and lifecycle management.
-- Buffer leasing to protect received data during processing.
-- Safe handling of concurrent interrupt and task-context operations.
-- Fallback to the original receive-buffer path when pool buffers are unavailable.
+### Buffered, event-driven RX frame handling
 
-The RX architecture is designed to prevent loss of the first bytes of a frame and to ensure that received data remains valid while it is being processed.
+- Three fixed 513-byte receive buffers per port, with separate DMX and RDM READY queues.
+- Reserve storage on the actual first received start code, not at BREAK. Capture the initial data in the same receive operation.
+- Protect READY and LEASED data from overwrite; release buffers after consumption.
+- Publish complete non-RDM universes at 513 bytes; shorter DMX frames normally complete at the next BREAK.
+- Independent DMX and RDM receive APIs and an ISR-safe DMX-ready notification callback.
+- Optional DMX-only receive policy (`rx_dmx_only`) that ignores RDM traffic and makes all three buffers available to DMX.
+
+The finite pool reduces avoidable frame loss but cannot guarantee lossless reception under arbitrary load. If no eligible buffer is available, the incoming frame is dropped; no legacy fallback delivers it. See [RX Buffer Pool Architecture](#rx-buffer-pool-architecture) and the [migration guide](MIGRATION.md).
 
 ### RDM functionality
 - RDM controller and responder functionality.
@@ -71,9 +70,9 @@ The implementation aims to preserve the original ESP-DMX public API and existing
 
 ## Testing and verification
 
-The project includes tests and verification work covering RX buffer pool behavior, frame reception, first-byte preservation, RDM buffer leasing and RDM sub-device functionality.
+**Development preview — planned v5.0.0, not released.** This documentation describes the functional baseline [9d942587](https://github.com/KoenBreeman/esp_dmx/commit/9d942587d342f1ab91ca9b5f462e1817d2d010fb). The version metadata still reports 4.1.0. See the [changelog](CHANGELOG.md) and [migration guide](MIGRATION.md) for changed receive semantics and remaining release work.
 
-Build validation and host-side tests do not replace physical hardware validation. In particular, UART timing, interrupt behavior and LP-UART operation should be verified on the corresponding ESP32 hardware.
+At that baseline all six GitHub Actions workflows passed. The host tests exercise the production receive, pool, RDM controller and responder logic using deterministic hardware/RTOS mocks. ESP-IDF and ESPHome builds passed for the targets listed under [Testing and Verification](#testing-and-verification-1). Two known short-frame expectations remain deferred. Hardware validation, particularly latency, concurrent DMX/RDM, cache-disabled interrupt operation and LP-UART, is still required.
 
 For installation instructions, API usage, DMX/RDM protocol background and code examples, see the sections below.
 
@@ -81,19 +80,17 @@ For installation instructions, API usage, DMX/RDM protocol background and code e
 
 ### Arduino
 
-This library requires the Arduino-ESP32 framework version 2.0.3 or newer. To install the correct framework, follow Espressif's instructions on the Arduino-ESP32 documentation page [here](https://docs.espressif.com/projects/arduino-esp32/en/latest/installing.html).
-
-This library can be installed by cloning this repository into your your `Arduino/libaries` folder or by searching for `esp_dmx` in the Arduino IDE Library Manager. Then simply include the library by adding `#include "esp_dmx.h"` at the top of your Arduino sketch.
+Use the matching Arduino-ESP32 framework and clone this fork into your Arduino `libraries` directory. Include `#include "esp_dmx.h"` in your sketch. The Arduino IDE Library Manager may provide a different upstream version; pin this fork when testing the new receive APIs. Follow Espressif's [Arduino-ESP32 installation instructions](https://docs.espressif.com/projects/arduino-esp32/en/latest/installing.html). The original library documented Arduino-ESP32 2.0.3 or newer; this is not a verified compatibility matrix for the development fork.
 
 ### ESP-IDF
 
-This library requires ESP-IDF version 4.4.1 or newer. Clone this repository into your project's `components` folder. The library can be linked by writing `#include "esp_dmx.h"` at the top of your `main.c` file.
+Clone this fork into your project's `components` directory and include `#include "esp_dmx.h"` in the application. Check out the exact revision you intend to use. The original library documented ESP-IDF 4.4.1 or newer. The current development baseline is build-verified on the ESP-IDF 5.3.2 matrix and the ESPHome integration on ESP-IDF 6.1.1; other combinations need separate verification.
 
 ### PlatformIO
 
-This library is compatible with the PlatformIO IDE. Search for this library in the PlatformIO library registry and add it to your project. The library can be included by writing `#include "esp_dmx.h"` at the top of your `main.c` or `main.cpp` file.
+Pin this fork in your project's `lib_deps` or install it in the appropriate component directory rather than relying on an unrelated registry release. Include `#include "esp_dmx.h"` in the application. The matching framework and target must be tested separately.
 
-This library includes a `Kconfig` file for configuring build options on the ESP32. When using the ESP-IDF framework, it is recommended to move library folders to a `components` folder located in your project's root directory rather than leaving PlatformIO installed libraries in their default location. This is not required but it can result in more a more performant driver. See [Using Flash or Disabling Cache](#using-flash-or-disabling-cache) for more information.
+This library includes a `Kconfig` file for configuring build options on ESP32. With ESP-IDF, using the project's `components` directory can allow configuration of the library's build options. See [Using Flash or Disabling Cache](#using-flash-or-disabling-cache).
 
 ## Quick-Start Guide
 
@@ -138,29 +135,24 @@ while (true) {
 }
 ```
 
-To read from the DMX bus, two additional functions are provided. The function `dmx_receive()` waits until a new packet has been received. The function `dmx_read()` reads the data from the driver buffer into an array so that it can be processed. If it is desired to process RDM requests, the function `rdm_send_response()` may be used.
+For new DMX receivers, use `dmx_receive_dmx()` to obtain a completed DMX frame, then read the driver-owned snapshot using `dmx_read()`. This path does not consume RDM frames. If the port will never use RDM, set `config.rx_dmx_only = true` before driver installation (see [Installing the Driver](#installing-the-driver)). Otherwise retain the default false and run a separate RDM request consumer if RDM responder operation is required.
 
 ```c
+// Run in a single DMX consumer task, after successful driver installation.
+uint8_t rx_data[DMX_PACKET_SIZE_MAX];
 dmx_packet_t packet;
 while (true) {
-  int size = dmx_receive(dmx_num, &packet, DMX_TIMEOUT_TICK);
-  if (size > 0) {
-    dmx_read(dmx_num, data, size);
-
-    // Optionally handle RDM requests
-    if (packet.is_rdm) {
-      rdm_send_response(dmx_num);
+  size_t n = dmx_receive_dmx(dmx_num, &packet, sizeof(rx_data), DMX_TIMEOUT_TICK);
+  if (n > 0 && packet.err == DMX_OK && packet.sc == 0) {
+    if (dmx_read(dmx_num, rx_data, n) == n) {
+      // Process the received slots 1 through n - 1.
     }
-
-    // Process data here...
   }
-
-  // Do other work here...
-
+  // Handle errors or application-level signal timeout as needed.
 }
 ```
 
-That's it! For more detailed information on how this library works including details on RDM, keep reading.
+For an event-driven application, pass zero wait ticks and register a DMX-ready callback instead of polling. For RDM response processing, use `rdm_receive_request()` followed promptly by `rdm_send_response()` in the same task. Existing single-task mixed receivers can still use `dmx_receive()`; do not combine mixed and independent receive models on one port. See [Reading DMX](#reading-dmx), [RDM Responder](#rdm-responder) and the [migration guide](MIGRATION.md).
 
 ## What is DMX?
 
@@ -262,7 +254,7 @@ Discovery should be performed periodically as discovered devices may be removed 
 
 ### Responses
 
-Responding devices shall respond to requests only if the request was a non-broadcast request. Responding devices may respond to requests with the following response types:
+Addressed non-broadcast requests normally require a response. UID broadcasts do not receive ordinary responses; the conditional discovery response to DISC_UNIQUE_BRANCH is the exception. Response types include:
 
 - `RDM_RESPONSE_TYPE_ACK` indicates that the responder has correctly received the controller message and is acting upon the request.
 - `RDM_RESPONSE_TYPE_ACK_OVERFLOW` indicates that the responder has correctly received the controller message and is acting upon the request, but there is more response data available than will fit in a single response packet. To receive the remaining information, controllers are able to send repeated requests to the same PID until the remaining information can fit in a single message.
@@ -311,6 +303,7 @@ The `dmx_config_t` sets permanent configuration values within the DMX driver. Th
 - `software_version_id` This field indicates the software version ID for the device. The software version ID is a 32-bit value determined by the manufacturer. The default value is based on the current version of *esp_dmx*.
 - `software_version_label` This RDM parameter is used to get a descriptive ASCII text label for the device's operating software version. The descriptive text returned by this parameter is intended for display to the user. The default value is a string based on the current version of *esp_dmx*.
 - `queue_size_max` The maximum size of the RDM queue. Setting this value to 0 disables the RDM queue. The default value is `32`.
+- `rx_dmx_only` Ignore RDM start codes on RX and make all three pool buffers available to DMX. Default `false`. Set before installation; reinstall to change. Do not use RDM controller or responder operations on a DMX-only port.
 
 The `dmx_personality_t` type is a struct which contains two fields: `footprint` and `description`. The `footprint` field is the DMX footprint of the personality. This is the number of DMX slots which this footprint uses. The `description` field is a string which describes the purpose of the DMX personality. This field is used for RDM responses and may be up to 33 characters long including a null-terminator.
 
@@ -323,7 +316,8 @@ dmx_config_t config = {
   .product_category = RDM_PRODUCT_CATEGORY_FIXTURE,
   .software_version_id = ESP_DMX_VERSION_ID,
   .software_version_label = ESP_DMX_VERSION_LABEL,
-  .queue_size_max = 32
+  .queue_size_max = 32,
+  .rx_dmx_only = false
 };
 dmx_driver_install(DMX_NUM_1, &config, personalities, personality_count);
 ```
@@ -357,78 +351,63 @@ DMX is a unidirectional protocol. This means that on the DMX bus only one device
 
 ### Reading DMX
 
-Reading may be performed synchronously or asynchronously from the DMX bus. It is typically desired to perform reads synchronously. This means that reads are only performed when a new DMX packet is received. This is ideal because it is not commonly desired to perform reads on the same data multiple times.
+Choose one receive model per port. New applications should use `dmx_receive_dmx()` for DMX and, when acting as an RDM responder, `rdm_receive_request()` followed by `rdm_send_response()` in a separate consumer task. Existing single-task receivers may use the mixed `dmx_receive()` or `dmx_receive_num()` API. Do not combine mixed reception with independent reception on the same port.
 
-To read synchronously from the DMX bus the DMX driver must wait for a new packet. The blocking function `dmx_receive()` can be used for this purpose.
+| API | Behaviour |
+| --- | --- |
+| `dmx_receive_dmx(port, &packet, size, wait_ticks)` | Consume the next queued DMX frame; never consume the RDM queue. |
+| `dmx_receive(port, &packet, wait_ticks)` | Mixed reception; eligible RDM frames take priority over queued DMX. Requests the full maximum copy length. |
+| `dmx_receive_num(port, &packet, size, wait_ticks)` | Mixed reception with a maximum snapshot copy length, not an early-completion threshold. |
+| `rdm_receive_request(port, wait_ticks)` | Receive a valid RDM request candidate, retaining a private pending request for same-task dispatch. Does not change the DMX snapshot. |
+| `dmx_set_rx_ready_callback(port, callback, context)` | Register an ISR notification after successful DMX publication. Not a data-access API. |
 
-```c
-dmx_packet_t packet;
-// Wait for a packet. Returns the size of the received packet or 0 on timeout.
-int packet_size = dmx_receive(DMX_NUM_1, &packet, DMX_TIMEOUT_TICK);
-```
+Receive calls check queued frames before waiting. `wait_ticks` is in FreeRTOS ticks; zero is non-blocking, and `DMX_TIMEOUT_TICK` is a conventional DMX wait interval. A zero return can mean no queued frame, timeout or inability to receive; it does not alone establish cable disconnection. Controller transactions use their own response handling and timing.
 
-The function `dmx_receive()` takes three arguments. The first argument is the `dmx_port_t` which identifies which DMX port to use. The second argument is a pointer to a `dmx_packet_t` struct. Data about the received packet is copied into the `dmx_packet_t` struct when a packet is received. This data includes:
+`size` is a maximum number of bytes to copy, including the start code. Use `DMX_PACKET_SIZE_MAX` (513) to avoid truncation. Do not pass zero as a copy limit. A shorter copy consumes the frame; a subsequent receive retrieves the next frame, not the remaining bytes. Mixed RDM reception retains the full pending request for dispatch even when the read snapshot is limited.
 
-- `err` reports any errors that occurred while receiving the packet (see: [Error Handling](#error-handling)).
-- `sc` is the start code of the packet.
-- `size` is the size of the packet in bytes, including the DMX start code. This value will never be higher than `DMX_PACKET_SIZE`.
-- `is_rdm` evaluates to true if the packet is an RDM packet and if the RDM checksum is valid.
+The optional `dmx_packet_t` reports:
 
-Using the `dmx_packet_t` struct is optional. If processing DMX or RDM packet data is not desired, users can pass `NULL` in place of a pointer to a `dmx_packet_t` struct.
-
-The `dmx_receive()` function only returns a non-zero value when new data is received. Data is considered "new" when a DMX break is received. DMX data may also be considered "new" when an `RDM_PID_DISC_UNIQUE_BRANCH` response is received since these RDM responses are not sent with a DMX break.
-
-The final argument to `dmx_receive()` is the amount of FreeRTOS ticks to block until the function times out. This library defines a constant, `DMX_TIMEOUT_TICK`, which is the length of time that must be waited until the DMX signal is considered lost according to DMX specification. According to DMX specification this constant is equivalent to 1250 milliseconds. If non-blocking behavior is desired, users should set this value to 0.
-
-After a packet is received, `dmx_read()` can be called to read the packet into a user buffer. It is recommended to check for DMX errors before reading data but it is not required.
+- `err`: reception error or `DMX_OK`; always check before treating data as valid.
+- `sc`: the received start code (slot zero).
+- `size`: copied snapshot length, including the start code, at most 513 bytes.
+- `is_rdm`: RDM traffic classification, not a guarantee of valid checksum or request eligibility.
 
 ```c
-uint8_t data[DMX_PACKET_SIZE];
-
+uint8_t data[DMX_PACKET_SIZE_MAX];
 dmx_packet_t packet;
-if (dmx_receive(DMX_NUM_1, &packet, DMX_TIMEOUT_TICK)) {
-
-  // Check that no errors occurred.
-  if (packet.err == DMX_OK) {
-    dmx_read(DMX_NUM_1, data, packet.size);
-  } else {
-    printf("An error occurred receiving DMX!");
-  }
-
-} else {
-  printf("Timed out waiting for DMX.");
+size_t n = dmx_receive_dmx(DMX_NUM_1, &packet, sizeof(data), DMX_TIMEOUT_TICK);
+if (n > 0 && packet.err == DMX_OK && packet.sc == 0) {
+  size_t copied = dmx_read(DMX_NUM_1, data, n);
+  // Process only the bytes actually copied.
+  (void)copied;
 }
 ```
 
-The function `dmx_receive_num()` is provided to receive a specified number of DMX slots before returning. This function is identical to `dmx_receive()` except that it provides an additional argument which sets the number of slots to receive. This value is ignored when receiving RDM packets so that `dmx_receive()` and `dmx_receive_num()` will always receive full RDM packets.
+#### Frame completion
+
+A complete, BREAK-armed, error-free non-RDM universe (start code plus 512 data slots) can become READY in the receive ISR at 513 bytes. Short DMX frames normally become READY at the next BREAK; previously learned frame length is not a completion threshold. The final short frame on an idle bus may therefore remain pending. A shorter legal DMX frame is not an error merely because the requested copy limit was larger.
+
+Overlength detected before publication is rejected. Excess bytes discovered in a later interrupt after full-frame publication are discarded and recorded internally; published data cannot be revoked and no duplicate frame is published. RDM has its own format, validation and completion rules. ISR observation time is not a precise wire-level timestamp.
+
+#### Reading the snapshot
+
+`dmx_read()`, `dmx_read_offset()` and `dmx_read_slot()` read the driver-owned snapshot from the previous successful snapshot update, not live UART data or an application-owned pool lease. Read only the received length; the next receive that updates this snapshot replaces it. Use one snapshot consumer per port.
 
 ```c
-dmx_packet_t packet;
-int num_slots_to_receive = 96;
-dmx_receive_num(DMX_NUM_1, &packet, num_slots_to_receive, DMX_TIMEOUT_TICK);
+uint8_t footprint[12];
+// After receiving a valid null-start-code frame, read slots 5 through 16.
+size_t copied = dmx_read_offset(DMX_NUM_1, 5, footprint, sizeof(footprint));
+if (copied == sizeof(footprint)) {
+  // The entire footprint was present in the snapshot.
+}
+int start_code = dmx_read_slot(DMX_NUM_1, 0);  // -1 when unavailable.
 ```
 
-The function `dmx_receive()` can be viewed as a wrapper for `dmx_receive_num()` where the number of slots to receive is equal to the packet size of the last DMX packet received. When the desired number of slots to receive is greater than the actual number of slots received (e.g. when waiting to receive 513 slots, but only 128 are received) the function will unblock upon receiving the DMX break for the subsequent packet and the `packet.err` will be set to `DMX_ERR_NOT_ENOUGH_SLOTS`.
+#### Event-driven reception
 
-There are two variations to the `dmx_read()` function. The function `dmx_read_offset()` is similar to `dmx_read()` but allows a small footprint of the entire DMX packet to be read.
+Register `dmx_set_rx_ready_callback()` from task context; registration may return false while the UART ISR is active. Retry safely while the driver remains valid. The callback runs outside the port spinlock but still in ISR context. It may only notify an application task or ISR-safe scheduler, must not call driver APIs or block, and must preserve a true `task_awoken` flag. For IRAM interrupts, the entire callback call path and accessed data must be cache-safe.
 
-```c
-const int size = 12;   // The size of this device's DMX footprint.
-const int offset = 5;  // The start address of this device.
-uint8_t data[size];
-
-// Read slots 5 through 17. Returns the number of slots that were read.
-int num_slots_read = dmx_read_offset(DMX_NUM_1, offset, data, size);
-```
-
-Lastly, `dmx_read_slot()` can be used to read a single slot of DMX data.
-
-```c
-const int slot_num = 0;  // The slot to read. Slot 0 is the DMX start code!
-
-// Read slot 0. Returns the value of the desired slot or -1 on error.
-int value = dmx_read_slot(DMX_NUM_1, slot_num);
-```
+After registration, check the existing queue. On a wake, drain using `dmx_receive_dmx(..., 0)` until empty, or apply a bounded drain and explicitly arrange another wake if the budget is reached. Notifications are wake hints and can coalesce. Unregister successfully before releasing callback context or destroying its task. See the [migration guide](MIGRATION.md#4-event-driven-reception-without-a-polling-loop) for an example and shutdown rules.
 
 ### DMX Sniffer
 
@@ -472,7 +451,7 @@ uint8_t data[DMX_PACKET_SIZE] = { 0, 1, 2, 3 };
 // Write the packet and send it out on the DMX bus.
 const int num_bytes_to_write = DMX_PACKET_SIZE;
 dmx_write(DMX_NUM_1, data, num_bytes_to_write);
-dmx_send(DMX_NUM_1,);
+dmx_send(DMX_NUM_1);
 ```
 
 It takes a typical DMX packet approximately 22 milliseconds to send. During this time, it is possible to write new data to the DMX driver with `dmx_write()` if non-RDM data is being sent. To do so would result in an asynchronous write which may not be desired. To write data synchronously it is required to wait until the DMX packet is finished being sent. The function `dmx_wait_sent()` is used for this purpose.
@@ -566,38 +545,11 @@ if (current_personality < personality_count) {
 
 ## Reading and Writing RDM
 
-Using only the functions listed above it is possible to send and receive RDM packets. When an RDM packet is written using `dmx_write()` the DMX driver will respond accordingly and ensure that RDM timing requirements are met. For example, calls to `dmx_send()` and `dmx_send_num()` typically send a DMX break and mark-after-break when sending a DMX packet with a null start code. When sending an RDM discovery response packet the DMX driver automatically removes the DMX break and mark-after-break which is required per the RDM standard. Sending RDM responses with `dmx_send()` or `dmx_send_num()` may also fail when the DMX driver has detected that the RDM response timeout has already elapsed. This is done to reduce the number of data collisions on the RDM bus and keeps the RDM bus operating properly.
+The library supports RDM controller and responder operation over the half-duplex DMX bus. Keep the default `rx_dmx_only = false` for RDM. Use the high-level functions in `rdm/controller.h` for controller transactions and `rdm/responder.h` for responder dispatch. These functions coordinate bus ownership, request identity, response validation and turnaround. Do not implement controller response reception by waiting on the independent DMX consumer or by mixing consumer APIs on one port.
 
-```c
-// This is a hard-coded discovery response packet.
-const uint8_t discovery_response[] = {
-  0xfe, 0xfe, 0xfe, 0xfe, 0xfe, 0xfe, 0xfe, 0xaa, 0xaf, 0x55, 0xea, 0xf5, 0xba, 
-  0x57, 0xbb, 0xdd, 0xbf, 0x55, 0xba, 0xdf, 0xaa, 0x5d, 0xbb, 0x7d 
-};
-dmx_write(DMX_NUM_1, discovery_response, sizeof(discovery_response));
+Standard RDM messages contain at most 231 bytes of parameter data (257 bytes total including checksum). Discovery responses have a different format and are sent without BREAK or mark-after-break. The controller checks response identity, type, checksum and, for discovery, the requested UID range. Recognizable malformed DUB data during an expected discovery response may be reported as invalid activity rather than silence. This is not a guarantee of detecting every electrical collision or malformed response.
 
-// This function will not send a DMX break or mark-after-break 
-dmx_send(DMX_NUM_1);
-```
-
-Likewise, the `dmx_receive()` functions behave contextually when receiving DMX or RDM packets. When receiving DMX, calls to `dmx_receive()` and `dmx_receive_num()` will timeout according to the timeout value provided, such as `DMX_TIMEOUT_TICK`. When receiving RDM packets, the DMX driver may timeout much more quickly than the provided timeout value as the RDM bus turnaround times are much shorter than DMX.
-
-```c
-// This is a hard-coded GET DEVICE_INFO request.
-const uint8_t get_device_info[] = {
-  0xcc, 0x01, 0x18, 0x3b, 0x10, 0x44, 0xc0, 0x6f, 0xbf, 0x05, 0xe0, 0x12, 0x99,
-  0x15, 0x9a, 0x14, 0x03, 0x00, 0x00, 0x00, 0x20, 0x00, 0x60, 0x00, 0x06, 0x38
-};
-dmx_write(DMX_NUM_1, get_device_info, sizeof(get_device_info));
-dmx_send(DMX_NUM_1, sizeof(get_device_info));
-
-dmx_packet_t packet;
-
-// This function will unblock early because it is expecting a reply!
-dmx_receive(DMX_NUM_1, &packet, DMX_TIMEOUT_TICK);  // Unblocks in 3ms
-```
-
-Because writing RDM requests and responses in this way can be cumbersome, this library provides functions for sending RDM requests and responses. They can be included by adding `#include "rdm/controller.h"` for requests and `#include "rdm/responder.h"` for responses.
+The responder validates request identity and response timing before transmission. Completion observations are tied to the RDM request, not continuously refreshed by following DMX slots. Application handlers must still run promptly; do not infer precise wire timing from task or ISR timestamps. See [RDM Responder](#rdm-responder).
 
 ### RDM Requests
 
@@ -707,33 +659,24 @@ if (ack.size > 0) {
 
 ### RDM Responder
 
-An RDM responder must respond to every non-discovery, non-broadcast packet addressed to it. When a responder receives a `RDM_PID_DISC_UNIQUE_BRANCH` packet, it must respond to the packet if the responder's UID falls within the request's address space and if the responder is un-muted.
-
-The DMX driver will parse RDM requests and send responses within the `rdm_send_response()` function. It is therefore required for all RDM responders to receive RDM requests with `dmx_receive()` or `dmx_receive_num()` and for responses to be sent with `rdm_send_response()`. If `rdm_send_response()` is not called, an RDM response will not be sent. If it is not desired for devices to respond to RDM requests the `rdm_send_response()` function may be omitted. To ensure responder devices are RDM compliant, users should call `rdm_send_response()` after receiving every RDM request.
+An RDM responder must process relevant addressed requests promptly. With independent reception, run the following in one RDM task after configuring the driver and registering parameters:
 
 ```c
-dmx_packet_t packet;
-if (dmx_receive(DMX_NUM_1, &packet, DMX_TIMEOUT_TICK)) {
-  if (packet.is_rdm) {
-    rdm_send_response(DMX_NUM_1);  // Only sends responses to relevant requests
+#include "rdm/responder.h"
+
+// Run after installation with rx_dmx_only == false.
+while (true) {
+  if (rdm_receive_request(DMX_NUM_1, DMX_TIMEOUT_TICK)) {
+    (void)rdm_send_response(DMX_NUM_1);
   }
 }
 ```
 
-RDM imposes strict timing requirements on RDM responders. Responders must typically respond to RDM requests within approximately 3 milliseconds. It is important to call `rdm_send_response()` quickly after receiving new RDM data. Users are discouraged from calling lengthy functions (such as printing to the terminal) between calls to `dmx_receive()` and `rdm_send_response()`.
+The request is copied to driver-owned pending storage and its pool slot is released before dispatch. The same task must call `rdm_send_response()` before receiving again; a new receive abandons an unprocessed pending request. It can coexist with one independent `dmx_receive_dmx()` consumer without replacing that consumer's snapshot. Alternatively, keep the legacy single-task pattern of `dmx_receive()` followed by `rdm_send_response()` for a received RDM request; do not mix the two receive models.
 
-```c
-dmx_packet_t packet;
-if (dmx_receive(DMX_NUM_1, &packet, DMX_TIMEOUT_TICK)) {
+`rdm_send_response()` returns true if a response was sent, not if every handler operation succeeded. A false return does not imply that no state change occurred. Eligible all-device or manufacturer UID broadcasts of SET, DISC_MUTE and DISC_UN_MUTE may be processed after a subsequent BREAK without sending a response. The driver claims their sequence before dispatch to prevent replay; finite buffers, ordering and task ownership still apply. Unicast requests and DUB remain subject to current request identity and response timing. `RDM_SUB_DEVICE_ALL` with a unicast UID is not a UID broadcast.
 
-  // Caution! Printing log messages may take too long!
-  printf("A DMX packet has been received!");
-
-  if (packet.is_rdm) {
-    rdm_send_response(DMX_NUM_1);  // Only sends responses to relevant requests
-  }
-}
-```
+RDM responders have a tight response-start window. Call the dispatch routine immediately, avoid logging and slow operations between receive and dispatch, and keep handlers short. The implementation uses a 2 ms response timing limit based on request completion observation, not an exact wire timestamp. Do not blindly retry a false response result. Custom handlers must use the supplied request lease with `rdm_read_pd_with_lease()` rather than live DMX data. The lease is borrowed during dispatch; do not keep or release it.
 
 RDM parameters can be registered with the DMX driver using functions prefixed with `rdm_register_`. The parameter `RDM_PID_DMX_START_ADDRESS` may therefore be registered with `rdm_register_dmx_start_address()`. Parameter data is owned and initialized by the DMX driver, but users may set the initial value for some parameters using the arguments to the `rdm_register_` functions.
 
@@ -801,66 +744,30 @@ if (!rdm_set_dmx_start_address(DMX_NUM_1, dmx_start_address)) {
 
 ## Error Handling
 
-On rare occasions, DMX packets can become corrupted. Errors are typically detected upon initially connecting to an active DMX bus but are resolved on receiving the next packet. Errors can be checked by reading the error code from the `dmx_packet_t` struct. The error types are as follows:
+Check both the receive result and `dmx_packet_t.err`. The driver may publish an error-marked frame or discard a malformed frame without delivering data. A timeout does not distinguish all causes of absent data (no traffic, a dropped frame, contention or driver state).
 
-- `DMX_OK` indicates data was read successfully.
-- `DMX_ERR_TIMEOUT` indicates that the driver timed out waiting for a packet.
-- `DMX_ERR_IMPROPER_SLOT` occurs when the DMX driver detects missing stop bits. If this condition occurs, the driver shall discard the improperly framed slot data and all following slots in the packet. When this error is reported the `dmx_packet_t` size can be read to determine at which slot the error occurred.
-- `DMX_ERR_UART_OVERFLOW` occurs when the ESP32 hardware overflows resulting in loss of data.
-- `DMX_ERR_NOT_ENOUGH_SLOTS` occurs when the number of slots received is less than the number desired in the call to `dmx_receive_num()`.
+- `DMX_OK`: no reception error was recorded for the published frame. Check start code and size separately.
+- `DMX_ERR_TIMEOUT`: no frame was obtained within the applicable wait or the receive path could not obtain a frame. A zero-wait empty queue is normal.
+- `DMX_ERR_IMPROPER_SLOT`: invalid UART slot/framing or malformed data such as a recognizable malformed DUB response. Do not assume the reported size identifies the exact corrupted byte.
+- `DMX_ERR_UART_OVERFLOW`: hardware FIFO overflow caused receive data loss.
+- `DMX_ERR_NOT_ENOUGH_SLOTS`: a truncated RDM frame can be reported with this error at BREAK. A legal short DMX frame is not an error simply because the copy limit was larger.
 
 ```c
-uint8_t data[DMX_PACKET_SIZE];
-
-int num_slots = DMX_PACKET_SIZE;
+uint8_t data[DMX_PACKET_SIZE_MAX];
 dmx_packet_t packet;
-while (true) {
-  if (dmx_receive_num(DMX_NUM_1, &packet, num_slots, DMX_TIMEOUT_TICK)) {
-    switch (packet.err) {
-      case DMX_OK:
-        printf("Received packet with start code: %02X and size: %i.\n",
-          packet.sc, packet.size);
-        // Data is OK. Now read the packet into the buffer.
-        dmx_read(DMX_NUM_1, data, packet.size);
-        break;
-      
-      case DMX_ERR_TIMEOUT:
-        printf("The driver timed out waiting for the packet.\n");
-        /* If the provided timeout was less than DMX_TIMEOUT_TICK, it may be
-          worthwhile to call dmx_receive() again to see if the packet could be
-          received. */
-        break;
-
-      case DMX_ERR_IMPROPER_SLOT:
-        printf("Received malformed byte at slot %i.\n", packet.size);
-        /* A slot in the packet is malformed. Data can be recovered up until 
-          packet.size. */
-        break;
-
-      case DMX_ERR_UART_OVERFLOW:
-        printf("The DMX port overflowed.\n");
-        /* The ESP32 UART overflowed. This could occur if the DMX ISR is being
-          constantly preempted. */
-        break;
-      
-      case DMX_ERR_NOT_ENOUGH_SLOTS:
-        printf("DMX packet size is too small. %i expected, %i received.\n",
-               num_slots, packet.size);
-        /* The packet was smaller than expected. This only occurs when receiving
-          DMX data. This error will not occur when receiving RDM packets.*/
-        num_slots = packet.size;  // Update expected packet size
-        break;
-    }
-  } else {
-    printf("Lost DMX signal.\n");
-    // A packet hasn't been received in DMX_TIMEOUT_TICK ticks.
-
-    // Handle packet timeout here...
+size_t n = dmx_receive_dmx(DMX_NUM_1, &packet, sizeof(data), DMX_TIMEOUT_TICK);
+if (n > 0 && packet.err == DMX_OK && packet.sc == 0) {
+  if (dmx_read(DMX_NUM_1, data, n) == n) {
+    // Update only channels present in the received frame.
   }
+} else {
+  // Apply the application's error/timeout policy. Do not publish stale data as fresh.
 }
 ```
 
-When reading RDM packets, the `packet.err` field is copied into the `rdm_ack_t` type. It should be noted that RDM packet errors are not reported as errors. The `err` field only reports errors in the processing of raw DMX data. If an invalid RDM packet is received, it will be reported in the `type` field of `rdm_ack_t`. Invalid RDM packets will be reported as `RDM_RESPONSE_TYPE_INVALID`.
+An overlong DMX frame detected before publication is discarded. If trailing bytes are detected only after a 513-byte frame has been published, they are ignored, the internal `rx_dmx_trailing_overlength` diagnostic is incremented once for that frame (saturating), and an internal protocol error is recorded. Already published metadata is not modified. The counter is internal, not a public receive diagnostic API. Pool drops are separate from this counter; there is no guarantee of an error packet for each dropped frame.
+
+For RDM controllers, inspect both the `rdm_ack_t.type` and `.err` fields. `RDM_RESPONSE_TYPE_NONE` represents no accepted response; `RDM_RESPONSE_TYPE_INVALID` represents invalid response activity, including recognizable malformed DUB data when expected. Invalid activity is not a valid UID and is not proof of an electrical collision. Application signal-loss timeouts should be based on the time since the last valid frame.
 
 ### Timing Macros
 
@@ -988,21 +895,9 @@ Incoming requests are validated against the addressed device and its registered 
 
 ### RDM Receive Buffer Management
 
-The receive implementation has been extended to improve reliability when processing incoming DMX and RDM frames.
+Received data is captured in a fixed RX pool. A responder's accepted request is copied into private pending storage, allowing the pool slot to be released before handler dispatch. This protects the request from subsequent receive traffic without holding a READY/LEASED slot during application work. Response-timed requests are additionally checked against current identity and completion observation. Eligible response-free broadcasts can survive a subsequent BREAK, subject to finite capacity, ownership and sequence validation.
 
-A dedicated RX buffer pool is used to reserve storage for incoming frames as soon as a DMX BREAK is detected. This allows the start code and initial data slots to be received directly into the reserved buffer, preventing the first bytes of a frame from being lost during buffer handover.
-
-After the start code has been received, the frame can be classified and processed accordingly.
-
-The implementation also provides:
-
-- Controlled RX buffer ownership and lifecycle management.
-- Buffer leasing to protect received frame data during processing.
-- Safe handling of concurrent interrupt and task-context operations.
-- Buffer cleanup on error and early-return paths.
-- Fallback to the original receive-buffer path when no pool buffer is available.
-
-Buffer leasing is particularly important for RDM responder operation, where received request data must remain valid while the request is being processed and a response is being prepared.
+See [RDM Responder](#rdm-responder), [RX Buffer Pool Architecture](#rx-buffer-pool-architecture) and the [migration guide](MIGRATION.md).
 
 ### Parameter Registration
 
@@ -1014,11 +909,7 @@ The driver validates parameter access against the addressed device and returns t
 
 ### Receive Buffer Management
 
-The receive implementation has also been extended to improve reliability when processing RDM requests.
-
-Received frames are stored in dedicated RX pool buffers when available. Buffer leasing protects received frame contents while RDM requests are processed, preventing the receive interrupt from overwriting data that is still in use.
-
-This is particularly important for RDM responder operation, where request processing and response generation must happen within strict protocol timing requirements.
+The independent DMX path publishes a driver-owned read snapshot, and the RDM request path retains a separate pending snapshot. Use the public receive/dispatch APIs rather than acquiring raw pool buffers from applications. Internal leases are generation-validated and must not outlive their ownership interval. See [Concurrency and Thread Safety](#concurrency-and-thread-safety).
 
 ### LP-UART Support
 
@@ -1045,56 +936,25 @@ The current CI verification covers conventional UART targets. Runtime testing of
 
 ### Testing and Verification
 
-The project includes host-side tests and ESP-IDF build checks to verify the DMX and RDM implementation.
+Verification at functional baseline [9d942587](https://github.com/KoenBreeman/esp_dmx/commit/9d942587d342f1ab91ca9b5f462e1817d2d010fb): all six driver workflows passed (RX Pool, RDM Lease, RDM Sub-device, RDM Controller Queue, ISR regression with GCC and Clang, ESP-IDF Build). See the [Actions runs](https://github.com/KoenBreeman/esp_dmx/actions) and [host regression guide](tests/isr_regression/README.md).
 
-**Host-side tests**
+The host harness exercises the production UART ISR and real receive, decoder, controller and responder sources with deterministic mocks. Two short-frame B1 assertions are expected failures; strict mode intentionally reports this debt. These tests are not hardware timing or true concurrent-task tests.
 
-The following test groups have passed:
+| Target | ESP-DMX ESP-IDF 5.3.2 build | ESPHome ESP-IDF 6.1.1 config/compile |
+| --- | --- | --- |
+| ESP32 | Passed | Passed |
+| ESP32-S3 | Passed | Passed |
+| ESP32-C3 | Passed | Passed |
+| ESP32-C6 | Passed | Not tested in this ESPHome matrix |
+| ESP32-H2 | Passed | Not tested in this ESPHome matrix |
 
-- RX buffer-pool tests.
-- RDM sub-device tests.
-- RDM controller queue tests.
-
-These tests cover important parts of buffer management, RDM sub-device handling and controller request processing.
-
-**ESP-IDF build verification**
-
-The following targets have successfully built with ESP-IDF 5.3.2:
-
-| Target | UART type | Build status |
-|---|---|---|
-| ESP32 | HP-UART | Passed |
-| ESP32-C3 | HP-UART | Passed |
-| ESP32-S3 | HP-UART | Passed |
-| ESP32-C6 | LP-UART | Hardware validation pending |
-| ESP32-H2 | LP-UART | Hardware validation pending |
-
-**Hardware validation**
-
-Successful host-side tests and firmware builds do not replace testing on physical hardware.
-
-In particular, the following aspects still require hardware validation on the corresponding targets:
-
-- DMX transmission and reception.
-- BREAK detection and timing.
-- Variable-length DMX frame reception.
-- RDM discovery and request/response handling.
-- LP-UART interrupt behavior on ESP32-C6 and ESP32-H2.
-
-This distinction ensures that software verification results are not presented as proof of physical hardware operation.
+The separate ESPHome integration used this exact driver SHA and ESPHome 2026.12.0-dev. Builds prove that the tested configuration compiles and links, not that every DMX/RDM path, target or UART variant works on hardware. Runtime validation of latency, loss under load, concurrent DMX/RDM, electrical timing, cache-disabled ISR execution and LP-UART remains pending.
 
 ### RDM Controller Improvements
 
-The RDM controller implementation includes improvements to request handling, response processing and queued message retrieval.
+Controller transactions claim logical ownership of the RDM response stream and serialize bus access. The controller releases the bus mutex while waiting for responses, retains transaction ownership and checks response sequence, type, UID and timing as applicable. Start observation and completion observation are distinct; software wait margins are not normative wire limits.
 
-The controller provides:
-
-- Request serialization to prevent concurrent access to the DMX driver during RDM communication.
-- Protocol-aware timing control before transmitting RDM requests.
-- Response validation, including checksum and response-type validation.
-- Extraction of response information such as source UID, PID, response type, message count and parameter data.
-- Restoration of the previous DMX driver buffer contents after RDM request processing.
-- Retry handling during RDM discovery to improve reliability when communicating with responders.
+The discovery controller distinguishes accepted responses, no response and recognizable invalid activity. Malformed discovery prefixes, incomplete replies, buffer exhaustion and true collision behaviour still require additional review and hardware testing. Controller and responder consumers must not compete for the same RDM frames.
 
 ### RDM Queued Message Retrieval
 
@@ -1143,103 +1003,49 @@ These measures help prevent invalid requests, incomplete packets and buffer-mana
 
 ### Backward Compatibility
 
-This fork aims to preserve compatibility with existing ESP-DMX applications while extending the internal implementation and adding new functionality.
+The public `dmx_receive()`, `dmx_receive_num()` and `rdm_send_response()` entry points remain available for existing single-task applications. Receive timing and copy-size semantics have changed; source compatibility does not guarantee identical behaviour. `rdm_send_response_with_lease()` is an internal function in this revision, not a public application API. Custom handler data access uses `rdm_read_pd_with_lease()`.
 
-The following compatibility considerations apply:
-
-- Existing applications using the root RDM device (`RDM_SUB_DEVICE_ROOT`) retain the original root-device model.
-- Existing parameter registration functions remain available.
-- Sub-device functionality is additive and does not require existing applications to use sub-devices.
-- The original `rdm_send_response()` API remains available.
-- The extended `rdm_send_response_with_lease()` function provides explicit RX buffer lease handling while retaining the original response API.
-
-The implementation is designed to minimize changes required by applications using the original ESP-DMX API.
-
-New functionality can be adopted independently where required.
+The new `rx_dmx_only` configuration member and internal layout changes require rebuilding with matching headers. Existing root-device parameter APIs and additive sub-device functionality remain available. See [Migration guide](MIGRATION.md) for concrete examples and migration checks.
 
 ### DMX Frame Reception
 
-The DMX receive implementation is designed to handle incoming frames without losing the initial bytes during buffer handover.
+BREAK arms reception. The UART ISR stages received bytes, identifies the actual first start code, reserves the appropriate pool buffer once and captures the received chunk. A failed reservation drops that frame rather than repeatedly reserving on later interrupts. RDM discovery can be armed without a BREAK in the appropriate controller transaction.
 
-When a DMX BREAK is detected, the driver attempts to reserve a buffer from the RX buffer pool. The start code and subsequent data slots can then be received directly into that buffer.
-
-After reception of the start code, the frame can be classified and handled according to its type, including standard DMX data and RDM-related traffic.
-
-The receive implementation supports:
-
-- Detection of DMX BREAK conditions.
-- Reception of the start code and subsequent data slots.
-- Handling of variable-length DMX frames.
-- Classification of received frames based on the start code.
-- Controlled transfer of completed frames to the processing context.
-- Cleanup of receive buffers when reception cannot be completed successfully.
-
-This approach helps prevent the loss of the first bytes of a frame when transitioning between receive buffers.
+Completed ordinary DMX frames at the 513-byte protocol capacity can be published immediately; short frames normally complete on the next BREAK. Neither the previous DMX frame length nor the application's requested read size establishes a frame boundary. See [Frame completion](#frame-completion).
 
 ### RX Buffer Pool Architecture
 
-This fork introduces a dedicated RX buffer pool to improve the reliability of incoming DMX and RDM frame handling.
+Each port contains three fixed 513-byte pool buffers (payload storage only; staging, read snapshots and metadata are additional storage). Buffer ownership transitions from FREE to ACTIVE to READY to LEASED and then back to FREE. Abort paths return ACTIVE buffers to FREE. Separate READY rings preserve FIFO order within each traffic class.
 
-Instead of relying exclusively on a conventional receive buffer, the driver can reserve a buffer as soon as a BREAK condition is detected. This makes storage available before the start code and initial data slots arrive.
+| Receive policy | DMX capacity | RDM capacity |
+| --- | --- | --- |
+| Default (`rx_dmx_only = false`) | Slots 1 and 2, when free | Prefers slot 0, can use slots 1 and 2 when free |
+| DMX-only (`rx_dmx_only = true`) | All three slots, when free | Ignored before reservation |
 
-The buffer pool provides the following functionality:
+READY and LEASED data are not overwritten by later frames. If the appropriate pool slots are unavailable, the incoming frame can be dropped, with internal accounting. There is no delivered fallback frame. This prevents overwrite, not arbitrary receive loss. A full pool or delayed consumer can still cause losses; keep consumers responsive and use DMX-only mode for ports that never need RDM.
 
-- **Early buffer reservation:** A buffer is reserved when a BREAK is detected.
-- **Direct frame reception:** Initial frame data is received into the reserved buffer.
-- **Buffer ownership:** Buffer ownership is managed throughout reception and processing.
-- **Buffer leasing:** A buffer can be leased to keep its contents valid while the data is being processed.
-- **Controlled release:** Buffers are returned to the pool when they are no longer needed.
-- **Fallback handling:** The driver can use the existing receive-buffer path when no pool buffer is available.
-
-Buffer leasing is particularly relevant to RDM responder operation. The received request must remain available while the responder processes it and prepares its response.
-
-The buffer pool is intended to reduce data loss and make receive-buffer lifecycle management more predictable.
+The public receive APIs copy data into driver-owned snapshots and release pool ownership internally. The callback is a readiness hint; counting semaphores and READY queues account for frames internally. Applications should not access the ISR staging buffer or depend on the layout of `dmx_driver_t`.
 
 ### Concurrency and Thread Safety
 
-DMX and RDM communication involves multiple execution contexts. UART interrupt handling and application-level processing may access receive data at different points in time.
+- One independent DMX consumer and one independent RDM request consumer per port, or one mixed consumer instead. Never mix those models.
+- `rdm_receive_request()` and `rdm_send_response()` must run on the same task. Call dispatch before the next request receive; that receive abandons an unprocessed pending request.
+- Do not consume a controller transaction's RDM response from another task. Bus ownership is distinct from pool ownership; DMX reception does not authorize concurrent transmission.
+- Do not call driver functions in the ISR-ready callback. Preserve callback context until successful unregistration, and use only ISR-safe/cache-safe wake mechanisms as applicable.
+- The DMX read snapshot is not a multi-consumer queue or a raw buffer lease. Read it before the next snapshot update. Internal lease copies do not extend buffer lifetime.
+- Coordinate shutdown with all consumer tasks and callbacks. Do not delete the driver while API calls or leases are outstanding; check return values and retry only when safe.
 
-The driver therefore uses controlled buffer ownership and synchronization to coordinate access to received data.
-
-Important design considerations include:
-
-- Protecting shared RX buffer state during interrupt and task-context operations.
-- Preventing a buffer from being reused while it is still leased.
-- Releasing acquired buffers on error and early-return paths.
-- Keeping received request data valid during RDM responder processing.
-- Managing access to shared driver resources during RDM communication.
-
-Applications should still follow the documented API usage rules. Internal buffer management does not automatically make every driver function safe to call concurrently from arbitrary tasks or interrupt contexts.
+Internal synchronization reduces races but does not make arbitrary concurrent use safe. Mutex contention, task scheduling and finite capacity still affect reliability and latency.
 
 ### Known Limitations
 
-The following limitations and verification considerations currently apply to this fork.
-
-**Hardware validation**
-
-Successful host-side tests and firmware builds do not replace testing on physical hardware.
-
-The following areas require validation on the corresponding ESP32 targets:
-
-- DMX transmission and reception.
-- BREAK detection and timing.
-- Variable-length DMX frame reception.
-- RDM discovery and request/response handling.
-- LP-UART interrupt behavior on ESP32-C6 and ESP32-H2.
-
-**LP-UART support**
-
-LP-UART support has been implemented for the ESP32-C6 and ESP32-H2. The implementation has been reviewed against the relevant ESP-IDF peripheral definitions and UART low-level interfaces.
-
-Physical hardware testing is still required to confirm runtime behavior on these targets.
-
-**ESP-IDF compatibility**
-
-The implementation is intended to support ESP-IDF 5 and ESP-IDF 6. Build verification results should be considered separately for each ESP-IDF version and target. Do not assume that compatibility has been confirmed for every combination unless it has been included in the build or test results.
-
-**Concurrency**
-
-Applications should follow the driver's API and buffer-lifecycle requirements. They should not assume that all public functions can be called concurrently or from interrupt context unless explicitly documented.
+- Short DMX frames normally require a following BREAK. The final short frame on an idle bus may remain pending; two host assertions remain expected failures. There is no speculative idle-based completion.
+- A valid-length prefix published at 513 bytes cannot be withdrawn if further bytes arrive later. The driver records trailing overlength internally and ignores further bytes until BREAK. It does not expose a public per-frame late-overlength notification.
+- Recognizable malformed DUB activity is distinguished from silence during an expected discovery transaction, but unknown-prefix corruption, incomplete responses, pool exhaustion and electrical collisions require further validation.
+- The finite pool and mutex contention can cause frame or RDM request loss; no absolute lossless or hard real-time guarantee is made.
+- ESP32/C3/S3/C6/H2 firmware build results do not prove physical timing, cache-disabled ISR behaviour or LP-UART operation on C6/H2. Hardware testing and final independent reviews remain open.
+- The tested framework/target combinations are listed above. Older Arduino/IDF versions and other combinations require independent verification.
+- Version 5.0.0 is planned but not yet released. The current functional baseline remains pinned for hardware tests while documentation is updated.
 
 ### Command Classes
 
@@ -1348,7 +1154,7 @@ Devices shall report a product category based on the product's primary function.
 
 ### Response Types
 
-Responding devices shall respond to requests only if the request was a non-broadcast request. Responding devices may respond to requests with the following response types:
+Ordinary responses are sent to addressed non-broadcast requests; the conditional DISC_UNIQUE_BRANCH discovery response is the exception to the UID broadcast rule. Response types include:
 
 - `RDM_RESPONSE_TYPE_ACK` indicates that the responder has correctly received the controller message and is acting upon the request.
 - `RDM_RESPONSE_TYPE_ACK_OVERFLOW` indicates that the responder has correctly received the controller message and is acting upon the request, but there is more response data available than will fit in a single response packet. To receive the remaining information, controllers are able to send repeated requests to the same PID until the remaining information can fit in a single message.

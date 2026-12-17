@@ -1,0 +1,57 @@
+# Changelog
+
+This changelog starts with the receive-architecture development series of the ESPHome fork. For earlier history, see the [repository commits](https://github.com/KoenBreeman/esp_dmx/commits/feature/lossless-rx-frames). Entries describe the implemented changes, not a claim that every target or protocol case has been validated on hardware.
+
+## Unreleased — planned 5.0.0
+
+Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github.com/KoenBreeman/esp_dmx/commit/9d942587d342f1ab91ca9b5f462e1817d2d010fb) (fix 10, 2026-12-17). The library still identifies itself as 4.1.0. No 5.0.0 release or tag is implied.
+
+### Added
+
+- Independent DMX and RDM receive paths: `dmx_receive_dmx()`, `rdm_receive_request()` and the existing same-task `rdm_send_response()` dispatch API.
+- ISR-safe DMX-ready notification registration with `dmx_set_rx_ready_callback()`, for event-driven application scheduling.
+- Installation-time `dmx_config_t.rx_dmx_only` policy. Default is false; enabling it ignores RDM receive traffic and allows DMX to use all three pool slots.
+- A fixed three-slot RX pool with separate DMX/RDM READY FIFOs, validated leases, sequence identities, internal drop accounting and driver-owned snapshots.
+- Deterministic host regressions covering the extracted production UART ISR and real receive, pool, RDM decoder, controller and responder paths, with mocked hardware/RTOS boundaries.
+
+### Changed
+
+- Reserve RX storage using the actual first received start code; BREAK alone does not reserve a pool slot. Do not retry allocation repeatedly for later chunks of a dropped frame.
+- `dmx_receive_num()` limits the snapshot copy size rather than completing a frame at an application-requested slot count. `dmx_receive()` requests the full 513-byte maximum. Legacy mixed reception remains available with a single consumer.
+- Publish completed, BREAK-armed, non-RDM DMX universes at 513 bytes without waiting for the following BREAK (fix 10). Short frames still normally complete at BREAK; no learned-length or idle-gap assumption.
+- RDM request identity and completion observation are separate from subsequent DMX traffic. Controller transactions own their response stream and release the bus mutex while waiting; stale or unrelated responses are filtered.
+- Preserve eligible response-free UID broadcasts across subsequent DMX frames or RDM requests (fix 09). Targeted SET, DISC_MUTE and DISC_UN_MUTE may be dispatched once without a response. Unicast and DUB remain subject to current request identity and timing.
+
+### Fixed
+
+- RX buffer ownership, first-byte capture, lifetime and cleanup races addressed in the receive-architecture series.
+- DMX starvation from unconsumed RDM frames on receive-only ports when DMX-only mode is selected (fix 06).
+- Reject RDM parameter-data lengths above 231 before narrowing or transmission; flag truncated RDM at BREAK and prevent invalid overlength DMX from updating learned size (fix 07, subject to the fix 10 publication contract below).
+- Preserve recognizable malformed DUB data during an expected controller discovery response as error-marked activity, rather than treating it as silence or a valid UID (fix 08).
+- Reject replay of consumed answerless broadcast sequences and protect pending requests from replacement by another task (fix 09).
+- Ignore excess bytes after an already published full DMX frame and record a separate internal trailing-overlength count; do not mutate a delivered frame or publish a duplicate (fix 10). Overlength detected before publication is still rejected.
+- Host harness controller-task ownership and missing mocks corrected after fixes 08/09.
+
+### Compatibility and migration
+
+- Existing `dmx_receive()` / `dmx_receive_num()` and `rdm_send_response()` remain public; the timing and size semantics of receive have changed. The new APIs are not interchangeable with mixed reception on the same port.
+- `dmx_config_t` has an additional field and internal driver layout has changed: rebuild from source against the matching headers.
+- Custom RDM handlers should read the supplied lease with `rdm_read_pd_with_lease()`. Use the public `rdm_send_response()` wrapper, not the internal lease dispatch routine.
+- See [Migration guide](MIGRATION.md) for examples, task ownership, event notification, shutdown and frame-error semantics.
+
+### Verification at the functional baseline
+
+- All six [GitHub Actions workflows](https://github.com/KoenBreeman/esp_dmx/actions) passed: RX Pool, RDM Lease, RDM Sub-device, RDM Controller Queue, ISR regression (GCC/Clang), ESP-IDF Build.
+- ESP-IDF 5.3.2 build matrix: ESP32, ESP32-S3, ESP32-C3, ESP32-C6, ESP32-H2 passed. A target build does not prove operation of every UART peripheral.
+- Separate ESPHome integration using this exact ESP-DMX SHA: ESPHome 2026.12.0-dev / ESP-IDF 6.1.1 configuration and compilation passed for ESP32, ESP32-S3, ESP32-C3. ESPHome test fixtures are not a complete RDM/hardware validation matrix.
+- Two expected short-frame (B1) assertions remain in the host harness; strict mode intentionally reports unresolved debt. See [regression harness](tests/isr_regression/README.md).
+
+### Before release
+
+- Complete independent final review and hardware testing, including receive latency, CPU usage, pool saturation, RDM response timing, simultaneous DMX/RDM activity, LP-UART and flash/cache-disabled ISR behavior.
+- Investigate safe short-frame completion, additional malformed/partial discovery-response cases, mutex contention and full RDM queued-message/ACK_TIMER/ACK_OVERFLOW integration coverage.
+- Decide whether any remaining limitations are acceptable and document them; update version metadata, publish a tag and roll out only after release approval.
+
+## Earlier releases
+
+Version 4.1.0 remains the version reported by the development tree at the baseline above. This file does not reconstruct historical release dates or claim a separately published fork release. Consult the commit/tag history and the [original ESP-DMX project](https://github.com/someweisguy/esp_dmx) for earlier releases.
