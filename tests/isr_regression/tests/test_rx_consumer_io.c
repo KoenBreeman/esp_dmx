@@ -32,7 +32,7 @@ static void t_m1_broadcast_set_survives_next_break(void) {
   isr_break(); isr_bytes(f, n);                  /* broadcast SET */
   isr_dmx_frame(8, 1);                           /* next packet begins before the task is scheduled */
   const bool got = rdm_receive_request(0, 0);
-  REQUIRE_FIXED("M1", got);
+  CHECK(got);
   settle();
 }
 /* Unicast request: late response is protocol-invalid, dropping is correct. */
@@ -54,8 +54,9 @@ static void t_rdm_request_delivered_when_current(void) {
 static void t_m1_two_queued_broadcasts_both_delivered(void) {
   hm_reset(false); uint8_t f[260]; const size_t n = rdm_build(f, 0, RDM_CC_SET_COMMAND, true, 0x00f0);
   isr_break(); isr_bytes(f, n); isr_break(); isr_bytes(f, n);
-  unsigned got = 0; while (rdm_receive_request(0, 0)) { ++got; hm_driver.rx_request_sequence = 0; if (got > 3) break; }
-  REQUIRE_FIXED("M1", got == 2);
+  unsigned got = 0;
+  while (rdm_receive_request(0, 0)) { ++got; if (got > 3) break; }
+  CHECK(got == 2);
   settle();
 }
 
@@ -111,5 +112,5 @@ int main(void) {
   TF_RUN(t_b2_collision_observable_to_consumer);
   TF_RUN(t_m2_truncated_rdm_consumer_error);
   TF_RUN(t_mixed_consumers_independent);
-  return tf_finish(1, 0, 2);
+  return tf_finish(1, 0, 0);
 }

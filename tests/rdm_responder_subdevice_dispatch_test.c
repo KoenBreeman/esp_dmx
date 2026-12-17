@@ -318,6 +318,38 @@ int main(void) {
         set_handler_calls == 1,
         "consumed broadcast request cannot execute twice");
 
+  reset_request(RDM_SUB_DEVICE_ROOT, RDM_CC_SET_COMMAND, 0x1234, true);
+  driver.rx_request_sequence = 0;
+  driver.rx_request_observed_us = 0;
+  fake_now_us = 4000;
+  CHECK(!rdm_send_response_with_lease(0, &test_lease) &&
+        set_handler_calls == 1 && send_count == before,
+        "broadcast SET survives BREAK and deadline");
+  CHECK(!rdm_send_response_with_lease(0, &test_lease) && set_handler_calls == 1,
+        "stale broadcast explicit lease cannot execute twice");
+
+  reset_request(RDM_SUB_DEVICE_ROOT, RDM_CC_SET_COMMAND, 0x1234, true);
+  request.dest_uid.man_id = driver.uid.man_id;
+  driver.rx_request_sequence = 0;
+  driver.rx_request_observed_us = 0;
+  CHECK(!rdm_send_response_with_lease(0, &test_lease) &&
+        set_handler_calls == 1 && send_count == before,
+        "matching manufacturer broadcast is dispatched without TX");
+
+  reset_request(RDM_SUB_DEVICE_ROOT, RDM_CC_SET_COMMAND, 0x1234, true);
+  request.dest_uid.man_id = 0x4321;
+  driver.rx_request_sequence = 0;
+  driver.rx_request_observed_us = 0;
+  CHECK(!rdm_send_response_with_lease(0, &test_lease) &&
+        set_handler_calls == 0 && send_count == before,
+        "foreign manufacturer broadcast is not dispatched");
+
+  reset_request(RDM_SUB_DEVICE_ROOT, RDM_CC_SET_COMMAND, 0x1234, true);
+  driver.rx_answerless_sequence_consumed = test_lease.metadata.sequence;
+  CHECK(!rdm_send_response_with_lease(0, &test_lease) &&
+        set_handler_calls == 0 && send_count == before,
+        "invalidated broadcast cannot use a still-current identity");
+
   reset_request(RDM_SUB_DEVICE_ROOT, RDM_CC_GET_COMMAND, 0x1234, false);
   ++driver.rx_request_sequence;
   CHECK(!rdm_send_response_with_lease(0, &test_lease) &&

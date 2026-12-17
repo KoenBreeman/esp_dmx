@@ -1,7 +1,7 @@
 /* Adapted from Claude's deterministic host test harness.
- * Only B1/M1 remain deferred after fix 08. Exact per-suite counts are
+ * Only B1 remains deferred after fix 09. Exact per-suite counts are
  * mandatory; a new failure, missing expected check or XPASS fails the job.
- * ESPDMX_STRICT=1 also fails on the four known deferred assertions.
+ * ESPDMX_STRICT=1 also fails on the two known deferred assertions.
  */
 #pragma once
 #include <stdio.h>
@@ -16,7 +16,6 @@ static const char *tf_test = "";
 static void tf_expected(const char *id, int ok, const char *expr) {
   if (strcmp(id, "B1") == 0) ++tf_b1;
   else if (strcmp(id, "B2") == 0) ++tf_b2;
-  else if (strcmp(id, "M1") == 0) ++tf_m1;
   else { ++tf_fail; printf("FAIL: unauthorized XFAIL %s\n", id); return; }
   if (ok) { ++tf_xpass; printf("XPASS [%s] %s: %s\n", tf_test, id, expr); }
   else { ++tf_xfail; printf("XFAIL [%s] %s: %s\n", tf_test, id, expr); }

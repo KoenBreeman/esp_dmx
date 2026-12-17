@@ -16,6 +16,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "rdm/responder/include/utils.h"
+#include "rdm/include/uid.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -159,6 +160,9 @@ typedef struct dmx_driver_t {
   int64_t rx_start_observed_us; /* Protected by port spinlock. */
   int64_t rx_request_observed_us; /* Protected by port spinlock. */
   uint64_t rx_request_sequence; /* Published request identity; zero means none. */
+  /* Highest answerless broadcast sequence consumed or invalidated. Protected
+   * by the recursive driver mutex; never reset by an ordinary BREAK. */
+  uint64_t rx_answerless_sequence_consumed;
   dmx_rx_lease_t rx_current_rdm_lease;
 
   /* Pending RDM request for the legacy receive/response API.
@@ -259,6 +263,32 @@ static inline bool dmx_rdm_request_is_current_locked(
       lease->metadata.completion_observed_us > 0 &&
       lease->metadata.completion_observed_us == driver->rx_request_observed_us;
 }
+/* Only state-changing, response-free broadcast requests bypass freshness.
+ * ALL subdevices is not a broadcast UID; DUB must remain response-timed. */
+static inline bool dmx_rdm_is_answerless_broadcast(const rdm_header_t *header) {
+  return rdm_uid_is_broadcast(&header->dest_uid) &&
+      header->pid != RDM_PID_DISC_UNIQUE_BRANCH &&
+      (header->cc == RDM_CC_SET_COMMAND ||
+       (header->cc == RDM_CC_DISC_COMMAND &&
+        (header->pid == RDM_PID_DISC_MUTE ||
+         header->pid == RDM_PID_DISC_UN_MUTE)));
+}
+
+/* Caller holds the driver mutex and has validated the header and lease.
+ * A sequence is reserved monotonically for the lifetime of the RX pool.
+ * The single responder consumer dispatches requests in FIFO order. */
+static inline bool dmx_rdm_answerless_is_eligible(
+    const dmx_driver_t *driver, const dmx_rx_lease_t *lease,
+    const rdm_header_t *header) {
+  return driver->is_enabled && lease != NULL && lease->valid &&
+      lease->kind == DMX_RX_FRAME_KIND_RDM &&
+      lease->metadata.error == DMX_OK &&
+      lease->metadata.completion_observed_us > 0 &&
+      lease->metadata.sequence > driver->rx_answerless_sequence_consumed &&
+      dmx_rdm_is_answerless_broadcast(header) &&
+      rdm_uid_is_target(&driver->uid, &header->dest_uid);
+}
+
 /* Response transmission window, using ISR observation time, not wire EOP. */
 bool dmx_rdm_request_is_recent(const dmx_rx_lease_t *lease);
 bool dmx_sniffer_disable_for_delete(dmx_port_t port, dmx_driver_t *driver);

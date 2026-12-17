@@ -113,22 +113,23 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
   const bool current_request =
       dmx_rdm_request_is_current_locked(driver, current_lease);
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-  is_rdm = current_request &&
-      current_lease->metadata.error == DMX_OK &&
-      rdm_read_header_with_lease(dmx_num, current_lease, &header);
+  is_rdm = current_lease->metadata.error == DMX_OK &&
+      rdm_read_header_with_lease(dmx_num, current_lease, &header) &&
+      rdm_cc_is_valid(header.cc) && rdm_cc_is_request(header.cc);
 
-  if (!rdm_cc_is_valid(header.cc) ||
-      !rdm_cc_is_request(header.cc)) {
-    is_rdm = false;  // Only RDM requests belong in the responder path.
-  }
-  /* A broadcast SET needs no response. Do not expire it solely because
-   * application scheduling exceeded the response-transmission window.
-   * Never execute a late unicast handler or start a late response. */
-  if (is_rdm && !dmx_rdm_request_is_recent(current_lease) &&
-      !(header.cc == RDM_CC_SET_COMMAND &&
-        rdm_uid_is_broadcast(&header.dest_uid) &&
-        header.pid != RDM_PID_DISC_UNIQUE_BRANCH)) {
-    is_rdm = false;
+  const bool answerless = is_rdm && dmx_rdm_is_answerless_broadcast(&header);
+  if (is_rdm) {
+    if (answerless) {
+      is_rdm = dmx_rdm_answerless_is_eligible(driver, current_lease, &header);
+    } else {
+      /* Do not extend the TX deadline or authorize stale unicast/DUB. A
+       * BREAK could have arrived while parsing the leased header. */
+      taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+      is_rdm = current_request &&
+          dmx_rdm_request_is_current_locked(driver, current_lease);
+      taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+      is_rdm = is_rdm && dmx_rdm_request_is_recent(current_lease);
+    }
   }
   const rdm_uid_t *this_uid = rdm_uid_get(dmx_num);
   if (is_rdm) {
@@ -158,6 +159,13 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     driver->rx_responder_snapshot = NULL;
     xSemaphoreGiveRecursive(driver->mux);
     return false;
+  }
+
+  /* Claim once before calling application handlers. A repeated explicit
+   * lease or an older sequence cannot replay a state-changing broadcast.
+   * Do not clear the current TX identity of a newer queued request. */
+  if (answerless) {
+    driver->rx_answerless_sequence_consumed = current_lease->metadata.sequence;
   }
 
   // Update PID of the last request to target this device

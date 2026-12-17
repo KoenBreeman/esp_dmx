@@ -1,8 +1,8 @@
-# Production ISR host regression (fix 08)
+# Production ISR host regression (fix 09)
 
 Adapted from the Claude review harness for fix 06 (7d40dca50cd45472cfacbd0610a576218d43828d).
 The extractor copies the current production `dmx_uart_isr()` at build time;
-real RX pool, capture, RDM decoder, IO and controller sources are compiled.
+real RX pool, capture, RDM decoder, IO, controller and responder sources are compiled.
 UART, FreeRTOS and timer/registry edges are deterministic single-thread mocks.
 No claim of wire timing, cache/IRAM, multicore or ESP-IDF hardware validation.
 
@@ -14,10 +14,10 @@ CC=clang sh tests/isr_regression/run_tests.sh .
 ESPDMX_STRICT=1 sh tests/isr_regression/run_tests.sh .
 ```
 
-The first two commands require all fix-07/08 assertions to pass, and exactly four
-explicit deferred assertions to XFAIL (B1 twice, M1 twice). Unexpected
+The first two commands require all fix-07/08/09 assertions to pass, and exactly two
+explicit deferred assertions to XFAIL (B1 twice). Unexpected
 failure, XPASS, or an unexpected/missing debt ID fails the job. The last command
-is expected to fail until fixes 09-10 are complete; the strict mode does not
+is expected to fail until the B1 contract is resolved; the strict mode does not
 suppress build or sanitizer errors. Remove each XFAIL by changing it to CHECK
 and updating the corresponding debt counts when that defect is fixed.
 
@@ -38,6 +38,20 @@ The original B2 XFAILs are hard checks. This is not complete collision detection
 first-byte corruption outside the DUB prefix class, partial responses without
 BREAK/error, pool exhaustion, and actual electrical collisions still need
 separate review and hardware evidence. Full discovery tree traversal is not
-exercised. B1 short-frame completion and M1 broadcast delivery remain deferred.
-The B1 tests characterize the baseline, not an idle-detection contract. Expand
-them for fix 10; responder dispatch still needs end-to-end coverage.
+exercised. B1 short-frame completion remains deferred.
+The B1 tests characterize the baseline, not an idle-detection contract.
+
+Fix 09 separates response-free state-changing broadcasts (SET, DISC_MUTE and
+DISC_UN_MUTE) from response-timed requests. The receiver and real responder
+use the same eligibility predicate. Dispatch claims each broadcast sequence
+once, and disable invalidates pre-disable broadcasts without invalidating
+caller-owned leases. DUB and unicast remain subject to current identity and
+response deadlines. A pending answerless request cannot be replaced by a
+second task. The owning task must still call rdm_send_response once per
+receive; a new receive by that owner intentionally abandons the old request.
+A false response return for a broadcast does not mean dispatch failed.
+The finite pool cannot guarantee delivery of arbitrarily long bursts.
+The dispatch suite uses real ISR, pool, IO and responder with mocked parameter
+handlers and transport/RTOS edges; it tests order, side effects, ownership,
+manufacturer targeting, stale DUB/unicast, and no response. Real hardware
+MUTE/UN_MUTE handlers, contention and electrical timing require further tests.

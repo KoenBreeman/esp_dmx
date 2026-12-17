@@ -27,6 +27,19 @@ static bool dmx_rdm_request_is_current(dmx_driver_t *driver,
   return current;
 }
 
+/* The private pending snapshot is stable under driver->mux. An answerless
+ * broadcast remains owned even after the next BREAK invalidates TX identity. */
+static bool dmx_pending_rdm_is_protected(dmx_driver_t *driver) {
+  const dmx_rx_lease_t *lease = &driver->rx_pending_rdm_lease;
+  if (dmx_rdm_request_is_current(driver, lease)) return true;
+  if (!lease->valid || lease->data != driver->rx_pending_rdm_data ||
+      lease->metadata.size == 0 ||
+      lease->metadata.size > sizeof(driver->rx_pending_rdm_data)) return false;
+  rdm_header_t header = {0};
+  return rdm_read_header_from_data(lease->data, lease->metadata.size, &header) &&
+      dmx_rdm_answerless_is_eligible(driver, lease, &header);
+}
+
 static bool dmx_receive_pool_next(dmx_port_t dmx_num,
                                   dmx_rx_lease_t *lease,
                                   TickType_t wait_ticks);
@@ -303,7 +316,7 @@ static size_t dmx_receive_mixed_now(dmx_port_t dmx_num,
     /* Do not replace a request owned by another consumer. */
     if (driver->rx_pending_rdm_valid &&
         driver->rx_pending_rdm_owner != this_task &&
-        dmx_rdm_request_is_current(driver, &driver->rx_pending_rdm_lease)) {
+        dmx_pending_rdm_is_protected(driver)) {
       xSemaphoreGiveRecursive(driver->mux);
       return 0;
     }
@@ -484,7 +497,7 @@ bool rdm_receive_request(dmx_port_t dmx_num, TickType_t wait_ticks) {
 
     if (driver->rx_pending_rdm_valid &&
         driver->rx_pending_rdm_owner != this_task &&
-        dmx_rdm_request_is_current(driver, &driver->rx_pending_rdm_lease)) {
+        dmx_pending_rdm_is_protected(driver)) {
       xSemaphoreGiveRecursive(driver->mux);
       return false;
     }
@@ -502,12 +515,15 @@ bool rdm_receive_request(dmx_port_t dmx_num, TickType_t wait_ticks) {
       if (dmx_rdm_pool_acquire(dmx_num, &lease, 0)) {
         rdm_header_t header = {0};
 
-        const bool valid =
+        const bool parsed =
             lease.metadata.error == DMX_OK &&
-            dmx_rdm_request_is_current(driver, &lease) &&
             rdm_read_header_with_lease(dmx_num, &lease, &header) &&
             rdm_cc_is_valid(header.cc) &&
             rdm_cc_is_request(header.cc);
+        const bool valid = parsed &&
+            (dmx_rdm_is_answerless_broadcast(&header)
+                 ? dmx_rdm_answerless_is_eligible(driver, &lease, &header)
+                 : dmx_rdm_request_is_current(driver, &lease));
 
         if (valid) {
           const bool stored = dmx_pending_rdm_store(dmx_num, driver, &lease);

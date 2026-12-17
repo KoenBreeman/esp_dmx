@@ -242,6 +242,7 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
 
   /* Set the immutable RX policy before UART initialization. */
   driver->rx_pool.dmx_only = config->rx_dmx_only;
+  driver->rx_answerless_sequence_consumed = 0;
   driver->mux = NULL;
   driver->rx_ready_callback = NULL;
   driver->rx_ready_context = NULL;
@@ -679,6 +680,11 @@ bool dmx_driver_disable(dmx_port_t dmx_num) {
     if (driver->rx_active_index != DMX_RX_POOL_INVALID_INDEX) {
       dmx_rx_pool_abort_active(&driver->rx_pool, driver->rx_active_index);
       driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
+    }
+    /* Do not execute pre-disable broadcasts after re-enable, even if a
+     * READY frame or a caller-owned lease remains valid. */
+    if (driver->rx_pool.next_sequence > 0) {
+      driver->rx_answerless_sequence_consumed = driver->rx_pool.next_sequence - 1;
     }
     /* Pending private requests cannot survive a bus disable. */
     driver->rx_pending_rdm_valid = false;
