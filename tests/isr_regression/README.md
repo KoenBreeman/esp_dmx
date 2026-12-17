@@ -1,4 +1,4 @@
-# Production ISR host regression (fix 11)
+# Production ISR host regression (fix 12)
 
 Adapted from the Claude review harness for fix 06 (7d40dca50cd45472cfacbd0610a576218d43828d).
 The extractor copies the current production `dmx_uart_isr()` at build time;
@@ -14,7 +14,7 @@ CC=clang sh tests/isr_regression/run_tests.sh .
 ESPDMX_STRICT=1 sh tests/isr_regression/run_tests.sh .
 ```
 
-The first two commands require all fix-07/08/09/10/11 assertions to pass, and exactly two
+The first two commands require all fix-07/08/09/10/11/12 assertions to pass, and exactly two
 explicit deferred assertions to XFAIL (B1 twice). Unexpected
 failure, XPASS, or an unexpected/missing debt ID fails the job. The last command
 is expected to fail until the B1 contract is resolved; the strict mode does not
@@ -77,3 +77,21 @@ The RX runtime test also checks 1000 empty polls, legitimate turnaround,
 owner/TX exclusions, busy mutex, timeout and injected state changes between
 probe and acquisition. This does not model actual multicore scheduling or
 prove all sources of responder mutex contention are eliminated.
+
+Fix 12: reject a non-RDM prefix in the controller's no-BREAK DUB capture
+before any DMX pool reservation. Keep the start/activity observation, but
+never manufacture a DMX frame or a discovery UID from these bytes. Arbitrary
+noise is not proof of collision; a controller can still report NONE for such
+an invalid prefix. Standard RDM prefix handling and BREAK-armed DMX are
+unchanged. This is intentionally not a new collision-detection policy.
+The real ISR/IO suite exercises wrong prefixes (including after ownership
+ends), normal BREAK recovery, both DMX slots occupied, all slots occupied
+with an RDM lease held, single-drop accounting, immutable queued/leased data,
+and partial DUB recovery at BREAK or the next DUB TX_DONE. Incomplete DUB
+capture can remain ACTIVE until a boundary; immediate timeout cleanup,
+complete discovery traversal and physical collision handling remain open.
+The runtime suite also injects disable after an RDM token take and registry
+failure for both controller and non-controller acquisition, plus an orphaned
+RDM token with no READY frame. These synthetic
+state changes test defensive accounting, not real concurrent disable.
+The two B1 short-frame XFAILs are unchanged.

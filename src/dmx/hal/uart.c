@@ -299,10 +299,24 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
         // Read into the private RX staging buffer.
         dmx_uart_read_rxfifo(dmx_num, &driver->rx_staging_data[dmx_head], &read_len);
 
+        /* TX_DONE arms DUB capture without BREAK (IDLE + IN_DATA).
+         * A non-RDM prefix there is not a DMX start code: accepting it
+         * would reserve a DMX slot and a subsequent BREAK could publish
+         * a fictitious DMX frame. This also covers late bytes after the
+         * transaction owner has timed out. Preserve the activity hint
+         * below, but do not infer a UID or collision from arbitrary noise. */
+        const bool invalid_dub_prefix =
+            dmx_head == 0 && read_len > 0 &&
+            driver->dmx.status == DMX_STATUS_IDLE &&
+            driver->dmx.progress == DMX_PROGRESS_IN_DATA &&
+            driver->is_controller &&
+            driver->dmx.last_controller_pid == RDM_PID_DISC_UNIQUE_BRANCH &&
+            !dmx_rx_capture_is_rdm(driver->rx_staging_data[0]);
+
         /* Reserve exactly once, for the actual start code, under this same
          * lock. A failed first reservation drops the whole frame; subsequent
          * chunks must not retry and count that frame again. */
-        if (driver->dmx.status != DMX_STATUS_SENDING &&
+        if (!invalid_dub_prefix && driver->dmx.status != DMX_STATUS_SENDING &&
             (driver->dmx.progress == DMX_PROGRESS_IN_BREAK ||
              driver->dmx.progress == DMX_PROGRESS_IN_MAB ||
              driver->dmx.progress == DMX_PROGRESS_IN_DATA)) {
@@ -336,6 +350,17 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
             }
             xSemaphoreGiveFromISR(driver->rx_controller_start, &task_awoken);
           }
+        }
+        if (invalid_dub_prefix) {
+          /* TX_DONE armed an empty capture; no pool slot was reserved.
+           * Stay stale until a new BREAK or a new DUB TX_DONE. */
+          driver->dmx.err = DMX_ERR_IMPROPER_SLOT;
+          driver->dmx.progress = DMX_PROGRESS_STALE;
+          driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
+          dmx_uart_rxfifo_reset(dmx_num);
+          dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
+          taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+          continue;
         }
         dmx_head += read_len;
         if (dmx_head == DMX_PACKET_SIZE_MAX &&

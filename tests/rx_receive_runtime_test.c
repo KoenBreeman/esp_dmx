@@ -72,7 +72,7 @@ BaseType_t xSemaphoreTake(SemaphoreHandle_t handle, TickType_t wait) {
   }
   if (!s->count) { ticks += wait; return pdFALSE; }
   --s->count;
-  if (disable_on_take && s == &dm) {
+  if (disable_on_take && (s == &dm || s == &rd)) {
     disable_on_take = false;
     driver.is_enabled = false;
   }
@@ -407,7 +407,54 @@ static void test_empty_dmx_turnaround_gate(void) {
   puts("PASS: empty DMX poll avoids bus mutex; turnaround revalidates ownership and direction");
 }
 
+/* Defensive fault injection at the exact token/acquire boundary. Real
+ * disable is serialized by driver.c; these are not real multicore schedules. */
+static void test_rdm_token_recovery(void) {
+  for (unsigned owner = 0; owner < 2; ++owner) {
+    reset();
+    if (owner) driver.controller_owner = xTaskGetCurrentTaskHandle();
+    publish(true, 26, 0x71, true);
+    dmx_rx_lease_t l;
+    disable_on_take = true;
+    assert(!dmx_rdm_pool_acquire(0, &l, 0));
+    assert(!driver.is_enabled && !disable_on_take && !l.valid);
+    assert(rd.count == 1 && driver.rx_pool.rdm_ready.count == 1);
+    assert_balanced();
+    driver.is_enabled = true;
+    assert(dmx_rdm_pool_acquire(0, &l, 0));
+    assert(l.metadata.size == 26 && l.data[2] == 0x71);
+    assert(dmx_pool_release_lease(0, &l));
+    assert(!rd.count && !driver.rx_pool.rdm_ready.count);
+    assert_balanced();
+
+    publish(true, 26, 0x72, true);
+    registry_fail = true;
+    assert(!dmx_rdm_pool_acquire(0, &l, 0));
+    assert(!l.valid && !rd.count && !driver.rx_pool.rdm_ready.count);
+    assert_balanced();
+    registry_fail = false;
+    publish(true, 26, 0x73, true);
+    assert(dmx_rdm_pool_acquire(0, &l, 0));
+    assert(l.data[2] == 0x73 && dmx_pool_release_lease(0, &l));
+    assert_balanced();
+  }
+  /* A deliberately inconsistent token without a READY frame must not be
+   * recycled indefinitely. A subsequent real publication still works. */
+  reset();
+  assert(xSemaphoreGive(&rd));
+  dmx_rx_lease_t l;
+  assert(!dmx_rdm_pool_acquire(0, &l, 0));
+  assert(!rd.count && !l.valid);
+  assert_balanced();
+  publish(true, 26, 0x74, true);
+  assert(dmx_rdm_pool_acquire(0, &l, 0));
+  assert(l.data[2] == 0x74 && dmx_pool_release_lease(0, &l));
+  assert_balanced();
+  puts("PASS: RDM token restoration, registry-failure and stale-token recovery");
+}
+
 int main(void) {
+  test_rdm_token_recovery();
   test_empty_dmx_turnaround_gate();
   test_burst_and_snapshot();
   test_mixed_priority();

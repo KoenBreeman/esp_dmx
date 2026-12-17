@@ -126,7 +126,163 @@ static void t_full_dmx_consumer_before_break(void) {
     settle();
   }
 }
+/* Fix 12: a non-RDM prefix in a no-BREAK DUB capture is not DMX.
+ * Check both active and already timed-out transactions; a real BREAK
+ * must still arm a normal DMX frame, including a zero start code. */
+static void t_dub_bad_prefix_not_dmx(void) {
+  const uint8_t bad[] = {0x00, 0x11};
+  for (unsigned late = 0; late < 2; ++late) {
+    for (unsigned i = 0; i < sizeof bad; ++i) {
+      hm_reset(false);
+      isr_tx_done(true);
+      if (late) hm_driver.controller_owner = NULL;
+      else {
+        hm_driver.controller_owner = xTaskGetCurrentTaskHandle();
+        hm_driver.controller_start_deadline_us = hm_now_us + 5000;
+      }
+      isr_byte(bad[i]);
+      CHECK(hm_driver.rx_active_index == DMX_RX_POOL_INVALID_INDEX);
+      CHECK(hm_driver.dmx.progress == DMX_PROGRESS_STALE);
+      CHECK(hm_driver.dmx.head == DMX_HEAD_WAITING_FOR_BREAK);
+      CHECK(hm_driver.dmx.err == DMX_ERR_IMPROPER_SLOT);
+      CHECK(hm_driver.dmx.last_controller_pid == RDM_PID_DISC_UNIQUE_BRANCH);
+      CHECK(hm_driver.rx_start_observed_us > 0);
+      if (!late) {
+        CHECK(hm_driver.controller_start_observed_us > 0);
+        CHECK(hm_driver.controller_start_deadline_us == 0 && hm_start.count == 1);
+      }
+      for (int j = 0; j < 20; ++j) isr_byte(0x11);
+      isr_break();
+      CHECK(POOL.dmx_ready.count == 0 && hm_dm.count == 0);
+      CHECK(POOL.rdm_ready.count == 0 && hm_rd.count == 0);
+      CHECK(POOL.dropped_total == 0);
+      hm_driver.controller_owner = NULL;
+      /* The BREAK above is a valid new DMX start. */
+      isr_byte(0); isr_byte(42); isr_break();
+      dmx_packet_t p = {0};
+      CHECK(dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 0) == 2);
+      CHECK(p.err == DMX_OK && p.sc == 0 && !p.is_rdm);
+      CHECK(dmx_read_slot(0, 1) == 42);
+      CHECK(hm_dm.count == 0 && POOL.dmx_ready.count == 0);
+      settle();
+    }
+  }
+}
+
+/* The two READY DMX frames may occupy their slots while a DUB response
+ * is captured in the reserved RDM slot. Exercise real IO consumers. */
+static void t_dub_with_full_dmx_queue(void) {
+  hm_reset(false);
+  isr_dmx_frame(10, 0x31); isr_dmx_frame(12, 0x32); isr_break();
+  CHECK(POOL.dmx_ready.count == 2 && hm_dm.count == 2);
+  uint8_t wire[32]; const uint8_t uid[6] = {0x05, 0xe0, 1, 2, 3, 4};
+  const size_t n = disc_response_build(wire, 7, uid);
+  isr_tx_done(true);
+  hm_driver.controller_owner = xTaskGetCurrentTaskHandle();
+  isr_bytes(wire, 8);
+  CHECK(hm_driver.rx_active_index == 0 && POOL.rdm_ready.count == 0);
+  dmx_packet_t p = {0};
+  CHECK(dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 0) == 11);
+  CHECK(dmx_read_slot(0, 10) == 0x31);
+  CHECK(dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 0) == 13);
+  CHECK(dmx_read_slot(0, 12) == 0x32);
+  CHECK(hm_driver.rx_active_index == 0 && hm_dm.count == 0);
+  isr_bytes(wire + 8, n - 8);
+  dmx_rx_lease_t l;
+  CHECK(POOL.rdm_ready.count == 1 && hm_rd.count == 1);
+  assert(dmx_rdm_pool_acquire(0, &l, 0));
+  CHECK(l.metadata.error == DMX_OK && l.metadata.size == n);
+  CHECK(memcmp(l.data, wire, n) == 0);
+  CHECK(dmx_pool_release_lease(0, &l));
+  CHECK(POOL.dropped_total == 0 && hm_rd.count == 0 && POOL.rdm_ready.count == 0);
+  hm_driver.controller_owner = NULL;
+  settle();
+}
+
+/* All three slots occupied (two READY DMX + caller-held RDM lease).
+ * No new token, no overwrite or retry of the failed reservation; recover
+ * when capacity is returned. The lease is deliberately retained by the test. */
+static void t_dub_all_slots_busy(void) {
+  hm_reset(false);
+  isr_dmx_frame(10, 0x31); isr_dmx_frame(12, 0x32); isr_break();
+  uint8_t old[260]; const size_t old_n = rdm_build(old, 0, RDM_CC_GET_COMMAND, false, 0x0060);
+  isr_bytes(old, old_n);
+  dmx_rx_lease_t held, response;
+  assert(dmx_rdm_pool_acquire(0, &held, 0));
+  CHECK(held.index == 0 && hm_leases == 1 && hm_dm.count == 2 && hm_rd.count == 0);
+  uint8_t wire[32]; const uint8_t uid[6] = {0x05, 0xe0, 1, 2, 3, 4};
+  const size_t n = disc_response_build(wire, 7, uid);
+  isr_tx_done(true);
+  hm_driver.controller_owner = xTaskGetCurrentTaskHandle();
+  isr_bytes(wire, n);
+  CHECK(POOL.dropped_rdm == 1 && POOL.dropped_total == 1);
+  CHECK(hm_driver.rx_active_index == DMX_RX_POOL_INVALID_INDEX);
+  CHECK(POOL.rdm_ready.count == 0 && hm_rd.count == 0);
+  CHECK(!dmx_rdm_pool_acquire(0, &response, 0));
+  CHECK(dmx_rx_pool_lease_is_valid(&POOL, &held) && memcmp(held.data, old, old_n) == 0);
+  CHECK(POOL.dmx_ready.count == 2 && hm_dm.count == 2);
+  CHECK(dmx_pool_release_lease(0, &held));
+  isr_tx_done(true);
+  hm_driver.controller_owner = xTaskGetCurrentTaskHandle();
+  isr_bytes(wire, n);
+  assert(dmx_rdm_pool_acquire(0, &response, 0));
+  CHECK(response.metadata.error == DMX_OK && response.metadata.size == n);
+  CHECK(memcmp(response.data, wire, n) == 0);
+  CHECK(dmx_pool_release_lease(0, &response));
+  dmx_packet_t p = {0};
+  CHECK(dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 0) == 11);
+  CHECK(dmx_read_slot(0, 10) == 0x31);
+  CHECK(dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 0) == 13);
+  CHECK(dmx_read_slot(0, 12) == 0x32);
+  CHECK(POOL.dropped_total == 1 && hm_dm.count == 0 && hm_rd.count == 0);
+  CHECK(POOL.dmx_ready.count == 0 && POOL.rdm_ready.count == 0);
+  hm_driver.controller_owner = NULL;
+  settle();
+}
+
+/* A recognizable incomplete DUB is not a valid UID. It can remain ACTIVE
+ * until a new capture boundary; test both existing recovery paths, not a
+ * claim of immediate timeout cleanup or complete collision detection. */
+static void t_dub_partial_recovery(void) {
+  uint8_t wire[32]; const uint8_t uid[6] = {0x05, 0xe0, 1, 2, 3, 4};
+  const size_t n = disc_response_build(wire, 7, uid);
+  for (unsigned next_break = 0; next_break < 2; ++next_break) {
+    hm_reset(false);
+    isr_tx_done(true);
+    hm_driver.controller_owner = xTaskGetCurrentTaskHandle();
+    isr_bytes(wire, 12);
+    CHECK(hm_driver.rx_active_index == 0 && hm_rd.count == 0);
+    dmx_rx_lease_t l;
+    CHECK(!dmx_rdm_pool_acquire(0, &l, 0));
+    if (next_break) {
+      isr_break();
+      assert(dmx_rdm_pool_acquire(0, &l, 0));
+      CHECK(l.metadata.error == DMX_ERR_NOT_ENOUGH_SLOTS);
+      CHECK(l.metadata.size == 12 && l.metadata.completion_observed_us == 0);
+      CHECK(dmx_pool_release_lease(0, &l));
+      CHECK(POOL.dropped_total == 0);
+    }
+    isr_tx_done(true);
+    hm_driver.controller_owner = xTaskGetCurrentTaskHandle();
+    CHECK(hm_driver.rx_active_index == DMX_RX_POOL_INVALID_INDEX);
+    CHECK(POOL.dropped_total == (next_break ? 0u : 1u));
+    isr_bytes(wire, n);
+    assert(dmx_rdm_pool_acquire(0, &l, 0));
+    CHECK(l.metadata.error == DMX_OK && l.metadata.size == n);
+    CHECK(memcmp(l.data, wire, n) == 0);
+    CHECK(dmx_pool_release_lease(0, &l));
+    CHECK(POOL.rdm_ready.count == 0 && hm_rd.count == 0);
+    CHECK(POOL.dmx_ready.count == 0 && hm_dm.count == 0);
+    hm_driver.controller_owner = NULL;
+    settle();
+  }
+}
+
 int main(void) {
+  TF_RUN(t_dub_bad_prefix_not_dmx);
+  TF_RUN(t_dub_with_full_dmx_queue);
+  TF_RUN(t_dub_all_slots_busy);
+  TF_RUN(t_dub_partial_recovery);
   TF_RUN(t_b1_dmx_receive_after_last_slot);
   TF_RUN(t_full_dmx_consumer_before_break);
   TF_RUN(t_m1_broadcast_set_survives_next_break);

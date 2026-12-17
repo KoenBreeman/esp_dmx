@@ -31,6 +31,8 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 - Reject replay of consumed answerless broadcast sequences and protect pending requests from replacement by another task (fix 09).
 - Ignore excess bytes after an already published full DMX frame and record a separate internal trailing-overlength count; do not mutate a delivered frame or publish a duplicate (fix 10). Overlength detected before publication is still rejected.
 - Host harness controller-task ownership and missing mocks corrected after fixes 08/09.
+- Avoid the bus mutex on an empty independent DMX receive when no physical turnaround is needed (fix 11). Recheck ownership and direction before any actual turnaround.
+- Reject non-RDM prefixes in the no-BREAK controller DUB capture before reserving a DMX slot (fix 12). Preserve the activity observation without claiming that arbitrary noise is a valid discovery response or proof of collision.
 
 ### Compatibility and migration
 
@@ -44,6 +46,7 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 - All six [GitHub Actions workflows](https://github.com/KoenBreeman/esp_dmx/actions) passed: RX Pool, RDM Lease, RDM Sub-device, RDM Controller Queue, ISR regression (GCC/Clang), ESP-IDF Build.
 - ESP-IDF 5.3.2 build matrix: ESP32, ESP32-S3, ESP32-C3, ESP32-C6, ESP32-H2 passed. A target build does not prove operation of every UART peripheral.
 - Separate ESPHome integration using this exact ESP-DMX SHA: ESPHome 2026.12.0-dev / ESP-IDF 6.1.1 configuration and compilation passed for ESP32, ESP32-S3, ESP32-C3. ESPHome test fixtures are not a complete RDM/hardware validation matrix.
+- The subsequent fix 11 commit `64c9c0965e6bfce83f8f5c7268d4f441f3965ca8` also passed all six workflows. Fix 12 is a separate development change; validation of the earlier hardware candidate is not validation of fix 12.
 - Two expected short-frame (B1) assertions remain in the host harness; strict mode intentionally reports unresolved debt. See [regression harness](tests/isr_regression/README.md).
 
 ### Before release
