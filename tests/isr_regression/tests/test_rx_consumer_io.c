@@ -110,8 +110,25 @@ static void t_mixed_consumers_independent(void) {
   CHECK(rdm_receive_request(0, 0));                                          /* RDM unaffected by DMX read */
   settle();
 }
+static void t_full_dmx_consumer_before_break(void) {
+  for (int mode = 0; mode <= 1; ++mode) {
+    hm_reset(mode != 0);
+    isr_dmx_frame(DMX_PACKET_SIZE_MAX - 1, 0x42);
+    dmx_packet_t p = {0};
+    CHECK(dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 0) == DMX_PACKET_SIZE_MAX);
+    CHECK(p.err == DMX_OK && p.size == DMX_PACKET_SIZE_MAX && !p.is_rdm);
+    CHECK(POOL.dmx_ready.count == 0 && hm_dm.count == 0);
+    isr_byte(0x99); isr_byte(0x88); isr_break();
+    CHECK(dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 0) == 0);
+    uint8_t out[DMX_PACKET_SIZE_MAX];
+    CHECK(dmx_read_offset(0, 0, out, sizeof out) == sizeof out && out[512] == 0x42);
+    CHECK(hm_driver.rx_dmx_trailing_overlength == 1);
+    settle();
+  }
+}
 int main(void) {
   TF_RUN(t_b1_dmx_receive_after_last_slot);
+  TF_RUN(t_full_dmx_consumer_before_break);
   TF_RUN(t_m1_broadcast_set_survives_next_break);
   TF_RUN(t_m1_unicast_request_stale_after_next_break_is_dropped);
   TF_RUN(t_rdm_request_delivered_when_current);

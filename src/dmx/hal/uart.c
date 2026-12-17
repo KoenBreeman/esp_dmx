@@ -161,6 +161,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
         int dmx_head;
         taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
         dmx_head = driver->dmx.head;
+        driver->rx_dmx_at_capacity = false;
         driver->rx_request_observed_us = 0;
         driver->rx_request_sequence = 0;
         taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
@@ -346,6 +347,18 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
         driver->dmx.head = dmx_head;
       } else {
         if (dmx_head > 0 && dmx_uart_get_rxfifo_len(dmx_num) > 0) {
+          /* A full DMX frame may already have been delivered. Never mutate
+           * READY/LEASED data or publish it again. Count trailing overlength
+           * separately from actual pool drops, once until the next BREAK. */
+          if (driver->rx_dmx_at_capacity && dmx_head == DMX_PACKET_SIZE_MAX &&
+              driver->dmx.progress == DMX_PROGRESS_COMPLETE &&
+              driver->dmx.status == DMX_STATUS_IDLE) {
+            if (driver->rx_dmx_trailing_overlength != UINT32_MAX) {
+              ++driver->rx_dmx_trailing_overlength;
+            }
+            driver->dmx.err = DMX_ERR_IMPROPER_SLOT;
+            driver->rx_dmx_at_capacity = false;
+          }
           // Saturate at one past capacity: enough to reject an overlong frame,
           // without unbounded arithmetic or a false valid truncated length.
           dmx_head = DMX_PACKET_SIZE_MAX + 1;
@@ -376,6 +389,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
       dmx_err_t err;
       int rdm_type;
       bool packet_is_complete;
+      bool dmx_full_frame = false;
       if (intr_flags & DMX_INTR_RX_ERR) {
         rdm_type = RDM_TYPE_IS_NOT_RDM;
         packet_is_complete = true;
@@ -544,10 +558,15 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
           driver->dmx.last_controller_pid = 0;
           driver->dmx.responder_sent_last = false;
+          /* A BREAK-armed, non-RDM frame has no further legal data slots at
+           * capacity. No size learning or short-idle heuristic. A malformed
+           * RDM prefix falling back here is not a DMX frame. A DUB window
+           * armed without BREAK has IDLE status, not RECEIVING. */
+          dmx_full_frame = dmx_head == DMX_PACKET_SIZE_MAX &&
+              driver->dmx.status == DMX_STATUS_RECEIVING &&
+              !dmx_rx_capture_is_rdm(driver->rx_staging_data[0]);
           taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-          // For standard DMX frames, completion is signaled by BREAK.
-          // Don't publish here; let BREAK handler complete the frame.
-          packet_is_complete = false;
+          packet_is_complete = dmx_full_frame;
           break;
         }
       }
@@ -589,6 +608,11 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
       }
 
       // Set driver flags and notify task
+      if (dmx_full_frame) {
+        // Same learned slot count as BREAK publication (excluding start code).
+        driver->dmx.size = dmx_head - 1;
+        driver->rx_dmx_at_capacity = true;
+      }
       driver->dmx.err = err;
       driver->dmx.progress = DMX_PROGRESS_COMPLETE;
       driver->dmx.status = DMX_STATUS_IDLE;
@@ -646,6 +670,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
       // Complete bus turnaround before publishing TX completion.
       taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+      driver->rx_dmx_at_capacity = false;
       if (driver->is_controller) {
         driver->dmx.controller_eop_timestamp = now;
       }

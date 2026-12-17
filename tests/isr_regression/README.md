@@ -1,4 +1,4 @@
-# Production ISR host regression (fix 09)
+# Production ISR host regression (fix 10)
 
 Adapted from the Claude review harness for fix 06 (7d40dca50cd45472cfacbd0610a576218d43828d).
 The extractor copies the current production `dmx_uart_isr()` at build time;
@@ -14,7 +14,7 @@ CC=clang sh tests/isr_regression/run_tests.sh .
 ESPDMX_STRICT=1 sh tests/isr_regression/run_tests.sh .
 ```
 
-The first two commands require all fix-07/08/09 assertions to pass, and exactly two
+The first two commands require all fix-07/08/09/10 assertions to pass, and exactly two
 explicit deferred assertions to XFAIL (B1 twice). Unexpected
 failure, XPASS, or an unexpected/missing debt ID fails the job. The last command
 is expected to fail until the B1 contract is resolved; the strict mode does not
@@ -23,8 +23,9 @@ and updating the corresponding debt counts when that defect is fixed.
 
 Fix 07 hard checks: PDL 0/1/230/231 reaches mocked TX; 232/233/255/256/300/SIZE_MAX
 rejected before TX buffer access with and without asserts; partial RDM frame
-published with error, not valid request; malformed overlength DMX never changes
-learned size, never appears as a valid truncated frame, and recovers at BREAK.
+published with error, not valid request; overlength DMX visible in the same FIFO
+chunk at capacity is rejected without changing learned size. Fix 10 explicitly
+changes the later-IRQ overlength contract, as described below.
 Both DMX-only and default paths, multi-byte FIFO overflow and maximum legal
 DMX frame are covered. Existing fix 05/06 checks remain.
 
@@ -55,3 +56,14 @@ The dispatch suite uses real ISR, pool, IO and responder with mocked parameter
 handlers and transport/RTOS edges; it tests order, side effects, ownership,
 manufacturer targeting, stale DUB/unicast, and no response. Real hardware
 MUTE/UN_MUTE handlers, contention and electrical timing require further tests.
+
+Fix 10 publishes a BREAK-armed non-RDM frame at exactly 513 bytes, including
+start code, without waiting for the next BREAK. A later extra byte is discarded
+and counted once in the internal saturating rx_dmx_trailing_overlength counter;
+it cannot retroactively invalidate a delivered immutable frame. An overflow
+already visible in the same FIFO read still rejects the frame. The distinction
+is intentional, and therefore depends on the UART observation boundary. There
+is no new buffer, timer, task, or polling. Short frames still require BREAK;
+the two B1 short-frame XFAILs remain. Tests cover both RX modes, full-length
+consumer delivery, pool exhaustion, late extra bytes while leased, recovery at
+BREAK and no duplicate publication. Hardware timing remains unverified.

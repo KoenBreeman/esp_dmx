@@ -243,6 +243,8 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   /* Set the immutable RX policy before UART initialization. */
   driver->rx_pool.dmx_only = config->rx_dmx_only;
   driver->rx_answerless_sequence_consumed = 0;
+  driver->rx_dmx_at_capacity = false;
+  driver->rx_dmx_trailing_overlength = 0;
   driver->mux = NULL;
   driver->rx_ready_callback = NULL;
   driver->rx_ready_context = NULL;
@@ -669,6 +671,7 @@ bool dmx_driver_disable(dmx_port_t dmx_num) {
     dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
 
     driver->is_enabled = false;
+    driver->rx_dmx_at_capacity = false;
     driver->rx_start_observed_us = 0;
     driver->rx_request_observed_us = 0;
     driver->rx_request_sequence = 0;
@@ -742,6 +745,7 @@ bool dmx_driver_enable(dmx_port_t dmx_num) {
   driver->rx_start_observed_us = 0;
   driver->rx_request_observed_us = 0;
   driver->rx_request_sequence = 0;
+  driver->rx_dmx_at_capacity = false;
   driver->is_enabled = true;
   dmx_uart_enable_interrupt(dmx_num, DMX_INTR_RX_ALL);
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));

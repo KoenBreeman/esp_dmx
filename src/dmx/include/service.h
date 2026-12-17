@@ -157,6 +157,10 @@ typedef struct dmx_driver_t {
   // RX frame pool
   dmx_rx_pool_t rx_pool;
   uint8_t rx_active_index;  // Tracks active buffer during ISR frame reception (0-2 or 0xFF sentinel)
+  /* Full DMX RX completed at the protocol capacity, before the next BREAK.
+   * Both fields protected by the port spinlock; no new pool buffers. */
+  bool rx_dmx_at_capacity;
+  uint32_t rx_dmx_trailing_overlength; /* Saturating count, once per frame. */
   int64_t rx_start_observed_us; /* Protected by port spinlock. */
   int64_t rx_request_observed_us; /* Protected by port spinlock. */
   uint64_t rx_request_sequence; /* Published request identity; zero means none. */

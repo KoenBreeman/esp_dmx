@@ -260,12 +260,23 @@ static void t_overlong_frame_memory_safe(void) {
     assert(take(DMX_RX_FRAME_KIND_DMX)); done();
     CHECK(hm_driver.dmx.size == 24);
     isr_byte(0x00);
-    for (int i = 0; i < 700; ++i) isr_byte((uint8_t)i);
+    for (int i = 0; i < DMX_PACKET_SIZE_MAX - 1; ++i) isr_byte((uint8_t)i);
+    CHECK(POOL.dmx_ready.count == 1 && hm_rd.count == 0);
+    assert(take(DMX_RX_FRAME_KIND_DMX));
+    CHECK(lease.metadata.size == DMX_PACKET_SIZE_MAX && lease.metadata.error == DMX_OK);
+    CHECK(lease.data[512] == 255);
+    const uint64_t sequence = lease.metadata.sequence;
+    for (int i = 512; i < 700; ++i) isr_byte((uint8_t)i);
     CHECK(hm_driver.dmx.head == DMX_PACKET_SIZE_MAX + 1);
-    isr_break();
-    CHECK(POOL.dmx_ready.count == 0 && POOL.dropped_dmx == 1);
-    CHECK(hm_driver.dmx.size == 24);
+    CHECK(hm_driver.rx_dmx_trailing_overlength == 1);
     CHECK(hm_driver.dmx.err == DMX_ERR_IMPROPER_SLOT);
+    CHECK(lease.data[512] == 255 && lease.metadata.sequence == sequence);
+    CHECK(lease.metadata.error == DMX_OK && lease.metadata.size == DMX_PACKET_SIZE_MAX);
+    CHECK(dmx_rx_pool_lease_is_valid(&POOL, &lease)); done();
+    isr_break();
+    CHECK(POOL.dmx_ready.count == 0 && POOL.dropped_dmx == 0);
+    CHECK(hm_driver.dmx.size == DMX_PACKET_SIZE_MAX - 1);
+    CHECK(hm_driver.rx_dmx_trailing_overlength == 1);
     isr_dmx_frame(3, 1); isr_break();
     CHECK(POOL.dmx_ready.count == 1 && hm_driver.dmx.size == 3);
     assert(take(DMX_RX_FRAME_KIND_DMX));
@@ -281,17 +292,44 @@ static void t_overlong_same_fifo_chunk(void) {
   hm_hw_status |= DMX_INTR_RX_DATA;
   dmx_uart_isr(&hm_driver);
   CHECK(hm_driver.dmx.head == DMX_PACKET_SIZE_MAX + 1 && hm_fifo_len == 0);
+  CHECK(POOL.dmx_ready.count == 0 && hm_driver.rx_dmx_trailing_overlength == 0);
   isr_break();
   CHECK(POOL.dmx_ready.count == 0 && POOL.dropped_dmx == 1);
-  CHECK(hm_driver.dmx.size <= DMX_PACKET_SIZE_MAX);
+  CHECK(hm_driver.dmx.err == DMX_ERR_IMPROPER_SLOT);
+  CHECK(hm_driver.dmx.size == DMX_PACKET_SIZE_MAX);
 }
 static void t_maximum_dmx_length_valid(void) {
-  hm_reset(false); isr_dmx_frame(DMX_PACKET_SIZE_MAX - 1, 0x33); isr_break();
-  CHECK(POOL.dmx_ready.count == 1 && POOL.dropped_total == 0);
-  assert(take(DMX_RX_FRAME_KIND_DMX));
-  CHECK(lease.metadata.size == DMX_PACKET_SIZE_MAX && lease.metadata.error == DMX_OK);
-  CHECK(lease.data[DMX_PACKET_SIZE_MAX - 1] == 0x33); done();
-  CHECK(hm_driver.dmx.size == DMX_PACKET_SIZE_MAX - 1);
+  for (int mode = 0; mode <= 1; ++mode) {
+    hm_reset(mode != 0);
+    isr_dmx_frame(DMX_PACKET_SIZE_MAX - 2, 0x33);
+    CHECK(POOL.dmx_ready.count == 0 && hm_dm.count == 0);
+    isr_byte(0x44); /* Exactly 513 bytes, no next BREAK. */
+    CHECK(POOL.dmx_ready.count == 1 && hm_dm.count == 1 && POOL.dropped_total == 0);
+    CHECK(hm_driver.rx_dmx_at_capacity && hm_driver.dmx.size == DMX_PACKET_SIZE_MAX - 1);
+    assert(take(DMX_RX_FRAME_KIND_DMX));
+    CHECK(lease.metadata.size == DMX_PACKET_SIZE_MAX && lease.metadata.error == DMX_OK);
+    CHECK(lease.metadata.completion_observed_us > 0);
+    CHECK(lease.data[DMX_PACKET_SIZE_MAX - 1] == 0x44); done();
+    isr_break();
+    CHECK(POOL.dmx_ready.count == 0 && !hm_driver.rx_dmx_at_capacity);
+    CHECK(hm_driver.rx_dmx_trailing_overlength == 0);
+  }
+}
+static void t_full_frame_pool_exhaustion(void) {
+  for (int mode = 0; mode <= 1; ++mode) {
+    hm_reset(mode != 0);
+    const unsigned capacity = mode ? 3 : 2;
+    for (unsigned i = 0; i < capacity; ++i) isr_dmx_frame(512, (uint8_t)(i + 1));
+    CHECK(POOL.dmx_ready.count == capacity && hm_dm.count == capacity);
+    isr_dmx_frame(512, 0x77);
+    CHECK(POOL.dmx_ready.count == capacity && POOL.dropped_dmx == 1);
+    isr_byte(0x88); isr_byte(0x99); isr_break();
+    CHECK(POOL.dropped_dmx == 1 && hm_driver.rx_dmx_trailing_overlength == 1);
+    for (unsigned i = 0; i < capacity; ++i) {
+      assert(take(DMX_RX_FRAME_KIND_DMX));
+      CHECK(lease.data[512] == i + 1 && lease.metadata.error == DMX_OK); done();
+    }
+  }
 }
 static void t_disabled_port_ignores_rx(void) {
   hm_reset(false); hm_driver.is_enabled = false; isr_dmx_frame(4, 1); isr_break();
@@ -336,6 +374,7 @@ int main(void) {
   TF_RUN(t_overlong_frame_memory_safe);
   TF_RUN(t_overlong_same_fifo_chunk);
   TF_RUN(t_maximum_dmx_length_valid);
+  TF_RUN(t_full_frame_pool_exhaustion);
   TF_RUN(t_disabled_port_ignores_rx);
   TF_RUN(t_callback_only_for_dmx_frames);
   TF_RUN(t_isr_cost_informational);

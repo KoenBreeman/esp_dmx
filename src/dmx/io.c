@@ -610,6 +610,7 @@ static bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
           driver->discovery_owner == NULL &&
           driver->dmx.status != DMX_STATUS_SENDING &&
           dmx_uart_get_rts(dmx_num) == 0) {
+        driver->rx_dmx_at_capacity = false;
         driver->dmx.progress = DMX_PROGRESS_STALE;
         driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
         dmx_uart_set_rts(dmx_num, 1);
@@ -989,6 +990,7 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
   }
   driver->rx_request_observed_us = 0;
   driver->rx_request_sequence = 0;
+  driver->rx_dmx_at_capacity = false;
   driver->is_controller = is_controller;
   driver->dmx.size = size;
   if (is_controller) {
