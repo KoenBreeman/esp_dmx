@@ -15,6 +15,7 @@ int64_t hm_now_us = 1000;
 TickType_t hm_ticks;
 unsigned hm_crit_enters, hm_timer_stops, hm_callbacks;
 void (*hm_on_wait)(void);
+void (*hm_on_mutex_acquired)(void);
 uint32_t hm_hw_status; uint8_t hm_fifo[1024]; int hm_fifo_len, hm_rts = 1;
 
 void hm_reset(bool dmx_only) {
@@ -35,6 +36,7 @@ void hm_reset(bool dmx_only) {
   hm_driver.dmx.size = DMX_PACKET_SIZE_MAX;
   hm_hw_status = 0; hm_fifo_len = 0; hm_rts = 1; hm_now_us = 1000; hm_ticks = 0;
   hm_crit_enters = hm_timer_stops = hm_callbacks = 0; hm_mutex_busy = false; hm_on_wait = NULL;
+  hm_on_mutex_acquired = NULL;
 }
 
 /* ---- FreeRTOS ---- */
@@ -49,7 +51,13 @@ BaseType_t xTaskCheckForTimeOut(TimeOut_t *s, TickType_t *rem) {
 BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t m, TickType_t w) {
   assert(m == &hm_mutex_depth); (void)w;
   if (hm_mutex_busy) return pdFALSE;
-  ++hm_mutex_depth; return pdTRUE;
+  ++hm_mutex_depth;
+  if (hm_on_mutex_acquired) {
+    void (*hook)(void) = hm_on_mutex_acquired;
+    hm_on_mutex_acquired = NULL;
+    hook();
+  }
+  return pdTRUE;
 }
 BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t m) {
   assert(m == &hm_mutex_depth && hm_mutex_depth > 0); --hm_mutex_depth; return pdTRUE;

@@ -602,8 +602,20 @@ static bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
       break;
     }
 
-    /* Never interrupt an active controller transaction or transmission. */
-    if (xSemaphoreTakeRecursive(driver->mux, 0)) {
+    /* An empty queue normally needs no bus control. Taking the mutex while
+     * already in RX can make the responder's zero-wait take fail. Probe
+     * under the port spinlock, release it before taking the mutex, then
+     * revalidate everything under both locks before changing direction. */
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    const bool needs_turnaround =
+        driver->is_enabled &&
+        driver->controller_owner == NULL &&
+        driver->discovery_owner == NULL &&
+        driver->dmx.status != DMX_STATUS_SENDING &&
+        dmx_uart_get_rts(dmx_num) == 0;
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+    if (needs_turnaround && xSemaphoreTakeRecursive(driver->mux, 0)) {
       taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
       if (driver->is_enabled &&
           driver->controller_owner == NULL &&

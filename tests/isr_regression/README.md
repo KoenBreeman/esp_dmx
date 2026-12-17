@@ -1,4 +1,4 @@
-# Production ISR host regression (fix 10)
+# Production ISR host regression (fix 11)
 
 Adapted from the Claude review harness for fix 06 (7d40dca50cd45472cfacbd0610a576218d43828d).
 The extractor copies the current production `dmx_uart_isr()` at build time;
@@ -14,7 +14,7 @@ CC=clang sh tests/isr_regression/run_tests.sh .
 ESPDMX_STRICT=1 sh tests/isr_regression/run_tests.sh .
 ```
 
-The first two commands require all fix-07/08/09/10 assertions to pass, and exactly two
+The first two commands require all fix-07/08/09/10/11 assertions to pass, and exactly two
 explicit deferred assertions to XFAIL (B1 twice). Unexpected
 failure, XPASS, or an unexpected/missing debt ID fails the job. The last command
 is expected to fail until the B1 contract is resolved; the strict mode does not
@@ -67,3 +67,13 @@ is no new buffer, timer, task, or polling. Short frames still require BREAK;
 the two B1 short-frame XFAILs remain. Tests cover both RX modes, full-length
 consumer delivery, pool exhaustion, late extra bytes while leased, recovery at
 BREAK and no duplicate publication. Hardware timing remains unverified.
+
+Fix 11: the independent DMX consumer probes bus direction and ownership
+under the spinlock before attempting the driver mutex on an empty queue.
+It revalidates under both locks before a physical TX-to-RX turnaround.
+The production broadcast-dispatch harness injects a responder attempt at
+the mutex-acquisition edge; the old empty RX poll suppresses dispatch.
+The RX runtime test also checks 1000 empty polls, legitimate turnaround,
+owner/TX exclusions, busy mutex, timeout and injected state changes between
+probe and acquisition. This does not model actual multicore scheduling or
+prove all sources of responder mutex contention are eliminated.

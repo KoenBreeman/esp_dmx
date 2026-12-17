@@ -16,7 +16,8 @@ const char *TAG = "rx-runtime";
 static struct sem { unsigned count, max; } dm, rd, mixed, request;
 static int mutex_depth, guards, leases, task_id, other_task;
 static bool mutex_busy, registry_fail, disable_on_take;
-static unsigned positive_waits;
+static unsigned positive_waits, mutex_attempts;
+static void (*on_mutex_acquired)(void);
 static TickType_t ticks;
 static int64_t micros;
 static int rts;
@@ -35,8 +36,14 @@ BaseType_t xTaskCheckForTimeOut(TimeOut_t *state, TickType_t *remaining) {
 BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t mux, TickType_t wait) {
   assert(mux == &mutex_depth);
   (void)wait;
+  ++mutex_attempts;
   if (mutex_busy) return pdFALSE;
   ++mutex_depth;
+  if (on_mutex_acquired) {
+    void (*hook)(void) = on_mutex_acquired;
+    on_mutex_acquired = NULL;
+    hook();
+  }
   return pdTRUE;
 }
 BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t mux) {
@@ -128,7 +135,8 @@ static void reset(void) {
   driver.rx_request_ready = &request;
   driver.is_enabled = true;
   mutex_busy = registry_fail = disable_on_take = false;
-  ticks = positive_waits = 0;
+  ticks = positive_waits = mutex_attempts = 0;
+  on_mutex_acquired = NULL;
   micros = 10000;
   rts = 1;
   on_wait = NULL;
@@ -304,7 +312,103 @@ static void test_idle_timeout(void) {
   assert_balanced();
   puts("PASS: zero-wait is nonblocking; empty mixed receive respects timeout");
 }
+/* Deterministic state changes at the probe/take boundary, not real cores. */
+static void turnaround_becomes_rx(void) { rts = 1; }
+static void turnaround_starts_tx(void) { driver.dmx.status = DMX_STATUS_SENDING; }
+static void turnaround_claims_controller(void) { driver.controller_owner = &other_task; }
+static void turnaround_claims_discovery(void) { driver.discovery_owner = &other_task; }
+static void turnaround_disables(void) { driver.is_enabled = false; }
+
+static void test_empty_dmx_turnaround_gate(void) {
+  dmx_packet_t packet;
+  reset();
+  driver.dmx.head = 24;
+  driver.dmx.progress = DMX_PROGRESS_IN_DATA;
+  for (unsigned i = 0; i < 1000; ++i) {
+    assert(dmx_receive_dmx(0, &packet, 513, 0) == 0);
+  }
+  assert(mutex_attempts == 0 && !positive_waits && !ticks);
+  assert(driver.dmx.head == 24 && driver.dmx.progress == DMX_PROGRESS_IN_DATA);
+  assert(rts == 1);
+  /* A pending RDM request must survive an empty DMX poll. */
+  publish(true, 26, 0x71, true);
+  assert(rdm_receive_request(0, 0));
+  const uint64_t sequence = driver.rx_pending_rdm_lease.metadata.sequence;
+  mutex_attempts = 0;
+  assert(dmx_receive_dmx(0, &packet, 513, 0) == 0);
+  assert(mutex_attempts == 0 && driver.rx_pending_rdm_valid);
+  assert(driver.rx_pending_rdm_lease.metadata.sequence == sequence);
+  assert_balanced();
+
+  /* A physical TX-to-RX transition still needs both locks. */
+  reset();
+  rts = 0;
+  driver.dmx.status = DMX_STATUS_IDLE;
+  driver.dmx.head = 24;
+  driver.dmx.progress = DMX_PROGRESS_COMPLETE;
+  driver.rx_dmx_at_capacity = true;
+  assert(dmx_receive_dmx(0, &packet, 513, 0) == 0);
+  assert(mutex_attempts == 1 && rts == 1);
+  assert(!driver.rx_dmx_at_capacity && driver.dmx.progress == DMX_PROGRESS_STALE);
+  assert(driver.dmx.head == DMX_HEAD_WAITING_FOR_BREAK);
+  assert_balanced();
+
+  /* No turnaround or mutex attempt when ownership or active TX forbids it. */
+  for (unsigned mode = 0; mode < 3; ++mode) {
+    reset();
+    rts = 0;
+    driver.dmx.status = DMX_STATUS_IDLE;
+    if (mode == 0) driver.controller_owner = &other_task;
+    if (mode == 1) driver.discovery_owner = &other_task;
+    if (mode == 2) driver.dmx.status = DMX_STATUS_SENDING;
+    assert(dmx_receive_dmx(0, &packet, 513, 0) == 0);
+    assert(mutex_attempts == 0 && rts == 0);
+    assert_balanced();
+  }
+
+  /* A failed mutex take must not change direction; next poll can retry. */
+  reset();
+  rts = 0;
+  driver.dmx.status = DMX_STATUS_IDLE;
+  mutex_busy = true;
+  assert(dmx_receive_dmx(0, &packet, 513, 0) == 0);
+  assert(mutex_attempts == 1 && rts == 0);
+  mutex_busy = false;
+  assert(dmx_receive_dmx(0, &packet, 513, 0) == 0);
+  assert(mutex_attempts == 2 && rts == 1);
+  assert_balanced();
+
+  /* Revalidation after acquisition is mandatory. Inject each change after
+   * the initial probe and before the production code's second check. */
+  void (*const changes[])(void) = {
+      turnaround_becomes_rx, turnaround_starts_tx, turnaround_claims_controller,
+      turnaround_claims_discovery, turnaround_disables};
+  for (unsigned i = 0; i < sizeof(changes) / sizeof(changes[0]); ++i) {
+    reset();
+    rts = 0;
+    driver.dmx.status = DMX_STATUS_IDLE;
+    driver.dmx.head = 24;
+    driver.dmx.progress = DMX_PROGRESS_COMPLETE;
+    driver.rx_dmx_at_capacity = true;
+    on_mutex_acquired = changes[i];
+    assert(dmx_receive_dmx(0, &packet, 513, 0) == 0);
+    assert(mutex_attempts == 1 && on_mutex_acquired == NULL);
+    assert(rts == (i == 0 ? 1 : 0));
+    assert(driver.dmx.head == 24 && driver.dmx.progress == DMX_PROGRESS_COMPLETE);
+    assert(driver.rx_dmx_at_capacity);
+    assert_balanced();
+  }
+
+  /* Blocking DMX receive still respects one timeout budget. */
+  reset();
+  assert(dmx_receive_dmx(0, &packet, 513, 1) == 0);
+  assert(ticks == 1 && positive_waits == 1 && mutex_attempts == 0);
+  assert_balanced();
+  puts("PASS: empty DMX poll avoids bus mutex; turnaround revalidates ownership and direction");
+}
+
 int main(void) {
+  test_empty_dmx_turnaround_gate();
   test_burst_and_snapshot();
   test_mixed_priority();
   test_controller_isolation();

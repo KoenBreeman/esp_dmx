@@ -14,6 +14,7 @@ extern dmx_driver_t hm_driver;
 extern struct hm_sem hm_dm, hm_rd, hm_mixed, hm_request, hm_start;
 extern int hm_mutex_depth, hm_guards, hm_leases;
 extern bool hm_mutex_busy;
+extern void (*hm_on_mutex_acquired)(void); /* one-shot hook after mutex take */
 extern int64_t hm_now_us;
 extern TickType_t hm_ticks;
 extern unsigned hm_crit_enters;          /* counted ISR critical sections */

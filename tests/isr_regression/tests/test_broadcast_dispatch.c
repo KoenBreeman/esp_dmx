@@ -140,7 +140,38 @@ static void t_old_broadcast_does_not_consume_new_identity(void) {
   CHECK(rdm_receive_request(0, 0));
   isr_break(); CHECK(!rdm_send_response(0) && calls == 1);
 }
+/* Model a foreign responder attempt at the exact mutex acquisition edge.
+ * This is deterministic fault injection, not a FreeRTOS multicore test. */
+static bool responder_attempted;
+static void respond_while_poll_owns_mutex(void) {
+  responder_attempted = true;
+  assert(hm_mutex_depth == 1);
+  hm_mutex_busy = true;
+  CHECK(!rdm_send_response(0));
+  hm_mutex_busy = false;
+}
+static void t_empty_dmx_poll_does_not_block_pending_broadcast(void) {
+  reset();
+  inject(RDM_CC_SET_COMMAND, RDM_PID_DMX_START_ADDRESS, 0xffff, true, 0, 123);
+  assert(rdm_receive_request(0, 0));
+  assert(hm_rts == 1 && hm_dm.count == 0);
+  responder_attempted = false;
+  hm_on_mutex_acquired = respond_while_poll_owns_mutex;
+  dmx_packet_t packet = {0};
+  CHECK(dmx_receive_dmx(0, &packet, DMX_PACKET_SIZE_MAX, 0) == 0);
+  CHECK(!responder_attempted); /* The old empty-poll path fails here. */
+  hm_on_mutex_acquired = NULL;
+  if (!responder_attempted) {
+    CHECK(!rdm_send_response(0)); /* Broadcast has no wire response. */
+  }
+  CHECK(calls == 1 && address == 123);
+  CHECK(!hm_driver.rx_pending_rdm_valid && hm_driver.rx_responder_snapshot == NULL);
+  CHECK(!rdm_send_response(0) && calls == 1);
+  CHECK(hm_guards == 0 && hm_leases == 0 && hm_mutex_depth == 0);
+}
+
 int main(void) {
+  TF_RUN(t_empty_dmx_poll_does_not_block_pending_broadcast);
   TF_RUN(t_fifo_handlers);
   TF_RUN(t_pending_other_owner);
   TF_RUN(t_stale_and_foreign);
