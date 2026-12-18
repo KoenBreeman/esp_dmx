@@ -27,7 +27,6 @@ typedef struct {
 typedef struct rdm_deferred {
   struct rdm_deferred *next;
   uint64_t token;
-  int64_t deadline;
   rdm_queue_entry_t entry;
 } rdm_deferred_t;
 
@@ -46,6 +45,59 @@ typedef struct rdm_queue_t {
 static inline uint16_t rdm_queue_index(const rdm_queue_t *queue, size_t offset) {
   return (queue->tail + offset) % queue->max_size;
 }
+/* Stable priority order: higher values first, FIFO within equal priority.
+ * Shift only when inserting, never when responding to a queue poll. */
+static inline bool rdm_queue_insert(rdm_queue_t *queue, rdm_queue_entry_t entry) {
+  if (queue->count + queue->reserved >= queue->max_size || queue->busy) return false;
+  size_t offset = queue->count;
+  while (offset > 0) {
+    size_t prev = rdm_queue_index(queue, offset - 1);
+    if (queue->data[prev].priority >= entry.priority) break;
+    queue->data[rdm_queue_index(queue, offset)] = queue->data[prev];
+    --offset;
+  }
+  queue->data[rdm_queue_index(queue, offset)] = entry;
+  ++queue->count;
+  return true;
+}
+
+static inline bool rdm_publish_locked(rdm_queue_t *q, rdm_deferred_t **link,
+                               rdm_response_type_t type, const void *pd, size_t pdl) {
+  rdm_deferred_t *item = *link;
+  if (pdl) memcpy(item->entry.pd, pd, pdl);
+  item->entry.pdl = (uint8_t)pdl;
+  item->entry.type = type;
+  --q->reserved;
+  if (!rdm_queue_insert(q, item->entry)) {
+    ++q->reserved;
+    return false;
+  }
+  *link = item->next;
+  free(item); // ready queue owns the preallocated PD
+  return true;
+}
+
+/* Under driver->mux, close only unfinished requests for this device.
+ * The reserved slot and PD guarantee admission even at full capacity.
+ * Never remove an active handler's target or disturb a staged queue poll. */
+static inline bool rdm_queue_device_removed_locked(rdm_queue_t *q,
+                                                    rdm_sub_device_t sd) {
+  if (!q) return true;
+  if ((q->active_request && q->active_request->sub_device == sd) ||
+      (q->provisional && q->provisional->entry.sub_device == sd)) return false;
+  const uint8_t reason[] = {0, RDM_NR_SUB_DEVICE_OUT_OF_RANGE};
+  rdm_deferred_t **link = &q->waiting;
+  while (*link) {
+    if ((*link)->entry.sub_device != sd) {
+      link = &(*link)->next;
+      continue;
+    }
+    if (q->busy || !rdm_publish_locked(q, link, RDM_RESPONSE_TYPE_NACK_REASON,
+                                      reason, sizeof(reason))) return false;
+  }
+  return true;
+}
+
 static inline void rdm_queue_remove_head(rdm_queue_t *queue) {
   if (!queue->count) return;
   rdm_queue_entry_t *entry = &queue->data[queue->tail];
@@ -61,12 +113,11 @@ static inline void rdm_discard_deferred(rdm_deferred_t *item) {
   free(item);
 }
 
-static inline void rdm_timer_finish_locked(rdm_queue_t *q, bool sent, int64_t now) {
+static inline void rdm_timer_finish_locked(rdm_queue_t *q, bool sent) {
   rdm_deferred_t *item = q->provisional;
   if (!item) return;
   q->provisional = NULL;
   if (sent) {
-    item->deadline += now;
     item->next = q->waiting;
     q->waiting = item;
   } else {
@@ -94,7 +145,7 @@ static inline void rdm_queue_reset_locked(dmx_driver_t *driver) {
   rdm_queue_t *queue = driver->rdm.queue;
   if (!queue) return;
   queue->active_request = NULL;
-  rdm_timer_finish_locked(queue, false, 0);
+  rdm_timer_finish_locked(queue, false);
   while (queue->waiting) {
     rdm_deferred_t *item = queue->waiting;
     queue->waiting = item->next;

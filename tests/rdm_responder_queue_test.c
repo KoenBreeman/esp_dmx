@@ -16,7 +16,6 @@
 #include "rdm/responder/include/queue_internal.h"
 #include "rdm/lease_access.h"
 
-int64_t dmx_timer_get_micros_since_boot(void) { return 1000; }
 static dmx_driver_t drivers[DMX_NUM_MAX];
 dmx_driver_t *dmx_driver[DMX_NUM_MAX];
 static void *storage[DMX_NUM_MAX];

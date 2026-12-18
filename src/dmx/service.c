@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "dmx/include/driver.h"
+#include "rdm/responder/include/queue_internal.h"
 
 static bool dmx_parameter_data_is_owned(uint8_t type) {
   return type == DMX_PARAMETER_TYPE_DYNAMIC ||
@@ -182,7 +183,8 @@ bool dmx_device_remove(dmx_port_t dmx_num, dmx_device_num_t device_num) {
     previous = previous->next;
   }
 
-  if (previous->next == NULL) {
+  if (previous->next == NULL ||
+      !rdm_queue_device_removed_locked(driver->rdm.queue, device_num)) {
     xSemaphoreGiveRecursive(driver->mux);
     return false;
   }

@@ -7,10 +7,6 @@
 #include "rdm/responder/include/utils.h"
 #include "rdm/responder/include/queue_internal.h"
 
-// Keep the host queue test independent of the platform HAL headers.
-extern int64_t dmx_timer_get_micros_since_boot(void);
-static void rdm_expire_locked(rdm_queue_t *queue);
-
 static uint8_t rdm_queue_count_wire(const rdm_queue_t *queue, bool pop) {
   const size_t count = queue->count - (pop && queue->count > 0);
   return count > UINT8_MAX ? UINT8_MAX : count;
@@ -87,7 +83,6 @@ static size_t rdm_rhd_get_queued_message(
   dmx_driver_t *driver = dmx_driver[dmx_num];
   rdm_queue_t *queue = driver->rdm.queue;
   if (!queue || queue->busy) return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
-  rdm_expire_locked(queue);
   queue->busy = true;
   queue->staged = queue->staged_pop = false;
 
@@ -206,53 +201,9 @@ bool rdm_register_queued_message(dmx_port_t dmx_num, uint32_t max_count,
   return success;
 }
 
-/* Stable priority order: higher values first, FIFO within equal priority.
- * Shift only when inserting, never when responding to a queue poll. */
-static bool rdm_queue_insert(rdm_queue_t *queue, rdm_queue_entry_t entry) {
-  if (queue->count + queue->reserved >= queue->max_size || queue->busy) return false;
-  size_t offset = queue->count;
-  while (offset > 0) {
-    size_t prev = rdm_queue_index(queue, offset - 1);
-    if (queue->data[prev].priority >= entry.priority) break;
-    queue->data[rdm_queue_index(queue, offset)] = queue->data[prev];
-    --offset;
-  }
-  queue->data[rdm_queue_index(queue, offset)] = entry;
-  ++queue->count;
-  return true;
-}
-
 /* Each port serializes its own sequence with the driver mutex. Keep it
  * across reinstall. A nonzero low byte identifies the port. */
 static uint64_t timer_sequence[DMX_NUM_MAX];
-
-static bool rdm_publish_locked(rdm_queue_t *q, rdm_deferred_t **link,
-                               rdm_response_type_t type, const void *pd, size_t pdl) {
-  rdm_deferred_t *item = *link;
-  if (pdl) memcpy(item->entry.pd, pd, pdl);
-  item->entry.pdl = (uint8_t)pdl;
-  item->entry.type = type;
-  --q->reserved;
-  if (!rdm_queue_insert(q, item->entry)) {
-    ++q->reserved;
-    return false;
-  }
-  *link = item->next;
-  free(item); // ready queue owns the preallocated PD
-  return true;
-}
-
-static void rdm_expire_locked(rdm_queue_t *q) {
-  if (!q->waiting) return;
-  const int64_t now = dmx_timer_get_micros_since_boot();
-  const uint8_t fault[] = {0, RDM_NR_HARDWARE_FAULT};
-  rdm_deferred_t **link = &q->waiting;
-  while (*link) {
-    if (now >= (*link)->deadline &&
-        rdm_publish_locked(q, link, RDM_RESPONSE_TYPE_NACK_REASON, fault, 2)) continue;
-    link = &(*link)->next;
-  }
-}
 
 size_t rdm_defer_response(dmx_port_t dmx_num, const rdm_header_t *header,
                           uint32_t delay_ms, uint64_t *token) {
@@ -268,7 +219,6 @@ size_t rdm_defer_response(dmx_port_t dmx_num, const rdm_header_t *header,
       q->active_request == header && header->pid &&
       header->pid != RDM_PID_QUEUED_MESSAGE && header->pid != RDM_PID_STATUS_MESSAGE &&
       timer_sequence[dmx_num] < (UINT64_MAX >> 8)) {
-    rdm_expire_locked(q);
     if (q->count + q->reserved < q->max_size) {
       rdm_deferred_t *item = calloc(1, sizeof(*item));
       if (item && (item->entry.pd = malloc(RDM_PD_SIZE_MAX)) != NULL) {
@@ -277,7 +227,6 @@ size_t rdm_defer_response(dmx_port_t dmx_num, const rdm_header_t *header,
         item->entry.cc = header->cc | 1;
         item->entry.sub_device = header->sub_device;
         item->entry.priority = UINT8_MAX;
-        item->deadline = (int64_t)units * 100000;
         item->token = (++timer_sequence[dmx_num] << 8) | (dmx_num + 1u);
         q->provisional = item;
         ++q->reserved;
@@ -291,7 +240,7 @@ size_t rdm_defer_response(dmx_port_t dmx_num, const rdm_header_t *header,
           memcpy(q->timer_frame, driver->dmx.data, written);
           *token = item->token;
         } else {
-          rdm_timer_finish_locked(q, false, 0);
+          rdm_timer_finish_locked(q, false);
         }
       } else {
         free(item);
@@ -300,6 +249,19 @@ size_t rdm_defer_response(dmx_port_t dmx_num, const rdm_header_t *header,
   }
   xSemaphoreGiveRecursive(driver->mux);
   return written;
+}
+
+bool rdm_response_pending(dmx_port_t dmx_num, uint64_t token) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
+  if (!token) return false;
+  dmx_driver_t *driver = _dmx_driver_guard.driver;
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  const rdm_queue_t *q = driver->rdm.queue;
+  const rdm_deferred_t *item = q && driver->is_enabled ? q->waiting : NULL;
+  while (item && item->token != token) item = item->next;
+  const bool pending = item != NULL;
+  xSemaphoreGiveRecursive(driver->mux);
+  return pending;
 }
 
 bool rdm_complete_response(dmx_port_t dmx_num, uint64_t token,
@@ -313,7 +275,6 @@ bool rdm_complete_response(dmx_port_t dmx_num, uint64_t token,
   rdm_queue_t *q = driver->rdm.queue;
   bool ok = false;
   if (q && !q->busy && driver->is_enabled) {
-    rdm_expire_locked(q);
     rdm_deferred_t **link = &q->waiting;
     while (*link && (*link)->token != token) link = &(*link)->next;
     if (*link) ok = rdm_publish_locked(q, link, type, pd, pdl);
@@ -388,7 +349,6 @@ uint8_t rdm_queue_size(dmx_port_t dmx_num) {
   dmx_driver_t *driver = _dmx_driver_guard.driver;
   if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return 0;
   rdm_queue_t *queue = driver->rdm.queue;
-  if (queue && !queue->busy) rdm_expire_locked(queue);
   uint8_t count = queue ? rdm_queue_count_wire(queue, false) : 0;
   xSemaphoreGiveRecursive(driver->mux);
   return count;

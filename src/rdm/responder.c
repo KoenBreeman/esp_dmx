@@ -250,7 +250,7 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
           if (q->provisional &&
               (packet_size != sizeof(q->timer_frame) ||
                memcmp(q->timer_frame, driver->dmx.data, sizeof(q->timer_frame)) != 0)) {
-            rdm_timer_finish_locked(q, false, 0);
+            rdm_timer_finish_locked(q, false);
             packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_HARDWARE_FAULT);
           }
         }
@@ -316,7 +316,7 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
   }
   driver->rdm.supported.staged = false;
   if (driver->rdm.queue && driver->rdm.queue->provisional)
-    rdm_timer_finish_locked(driver->rdm.queue, response_sent, dmx_timer_get_micros_since_boot());
+    rdm_timer_finish_locked(driver->rdm.queue, response_sent);
   rdm_queue_finish_locked(driver, response_sent);
 
   // ALL SET handlers may update multiple devices, so there is no single device

@@ -43,9 +43,11 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 
 - Responder QUEUED_MESSAGE ready-response storage (fix 17A): preserve PID, command class, sub-device, response type and raw parameter data; priority ordering with FIFO ties, TX-confirmed dequeue and last-response replay. Legacy PID notifications remain supported for root GET handlers without input data. Deferred ACK_TIMER reservation/completion is not included.
 
-- Add opt-in responder ACK_TIMER reservations (fix 17B). Commit only on confirmed transmission, then complete by token through QUEUED_MESSAGE. Expired reservations produce a queued HARDWARE_FAULT on demand. Update source regression checks for the TX-confirmed dequeue introduced in 17A.
+- Add opt-in responder ACK_TIMER reservations (fix 17B). Commit only on confirmed transmission, then complete by token through QUEUED_MESSAGE. The original expiry policy is superseded by fix 17C. Update source regression checks for the TX-confirmed dequeue introduced in 17A.
 
 - Enforce controller BREAK spacing on short DMX packets and transitions to RDM requests (fix 18). Use the later of the existing turnaround limit and 1204 us plus one microsecond of clock margin since the previous local controller BREAK. Preserve responder timing and no-BREAK discovery responses.
+
+- Treat ACK_TIMER as an estimate (fix 17C). Add rdm_response_pending() to check confirmed tokens. Applications must explicitly complete work, including failures. Removing a target sub-device queues SUB_DEVICE_OUT_OF_RANGE for its unfinished requests and invalidates their tokens.
 
 ### Compatibility and migration
 

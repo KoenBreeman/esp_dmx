@@ -147,20 +147,33 @@ In a unicast GET/SET handler, call rdm_defer_response(port, header, ms, &token)
 using the original header. Return its nonzero encoded size directly. If it
 returns zero, send an appropriate NACK (e.g. BUFFER_FULL for capacity).
 Keep a separate token per operation and copy required input before returning.
-Start application work after rdm_send_response succeeds and the timer was
-actually sent. The existing parameter callback alone does not confirm TX.
-Call rdm_complete_response(port, token, type, raw_pd, pdl) in task context.
-Completion publishes once at priority 255. No driver worker or timer is added.
+After rdm_send_response succeeds, check rdm_response_pending(port, token)
+before starting work. A replacement NACK can also be sent successfully.
+The check is a snapshot. The application owns the work and must handle
+invalidation even after a successful check. Finish every accepted operation
+with rdm_complete_response(port, token, type, raw_pd, pdl) in task context.
+Use an explicit two-byte NACK_REASON on failure. Completion publishes once
+at priority 255. No driver worker or timer is added.
 
-The delay rounds up to 100 ms units and doubles as an application deadline
-starting at confirmed TX. A poll, queue size query, new reservation or
-completion processes elapsed deadlines. Late work is rejected and an
-expired request becomes a queued HARDWARE_FAULT. Reserved slots do not
-count as ready. Each outstanding operation allocates metadata and 231 PD
-bytes before encoding. The payload remains allocated until dequeue/reset.
-Disable and delete discard reservations. Tests exercise concurrent tickets,
-out-of-order completion, GET/SET identity, delay bounds, early polls, full
-queue, failed TX, replaced responses, expiry, reset and duplicate completion.
+Fix 17C treats the rounded 100 ms units as an estimate. A poll at 120 ms
+after a 100 ms estimate can still return an empty status. Completion at
+150 ms publishes the real response, which remains available for replay
+after dequeue. Only ready responses contribute to Message Count.
+There is no automatic timeout. Applications must implement their own
+watchdog if needed. Abandoned work holds a slot and memory until completion,
+target removal, disable or delete. Each outstanding operation allocates
+metadata and 231 PD bytes before encoding. The payload is retained through
+dequeue or reset. Only one reservation per port is provisional during TX.
+Multiple confirmed tokens can wait and finish in any order.
+
+Local removal policy: pending requests for the removed sub-device become
+queued NACKs with NR_SUB_DEVICE_OUT_OF_RANGE (0x0009). This is a driver
+policy for target removal after ACK_TIMER. It does not claim that E1.20
+explicitly mandates this particular sequence. Previously published replies
+stay immutable. Re-registering the same number does not revive old tokens.
+Reentrant removal of the active target is refused. Tests also cover a full
+queue, unrelated tokens, failed TX, replaced responses and disable/enable.
+STATUS_NONE handling is unchanged.
 
 Fix 18 uses the production dmx_send_num and extracted UART TX_DONE path.
 The host supplies deterministic timer wakeups, completion times and a mock
