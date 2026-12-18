@@ -266,3 +266,29 @@ Use external timing for all variants, including depth zero. Count missing
 responses separately and compare request-end to response-start percentiles
 for matched requests. Do not infer this distribution from failure warnings
 or TX_DONE. Record buffer overwrites and check trace overhead before tuning.
+
+### Fix 22A — optional common SUPPORTED_PARAMETERS list
+
+For a responder with the same manufacturer PID list on every sub-device,
+register the prototype PIDs on root, retain the built-in root definition and
+assign that definition to SUPPORTED_PARAMETERS on each participating
+sub-device. During setup, before serving requests, check the return value of
+`rdm_set_shared_subdevice_pid_range(port, 0x8001, 0x8200)`. This inclusive
+range covers 512 channel IDs. Only registered entries are listed. The root
+GET and local root getter omit those prototypes. Sub-device GETs use only
+the matching root entries. Individual parameter handlers and address
+validation remain the application's responsibility. Do not select this mode
+when sub-devices require additional, different PID lists. A custom handler
+does not automatically acquire this behavior.
+
+The default (0, 0) keeps per-device enumeration. Changing either bound
+resets any continuation. Reapplying the same bounds preserves it. Disable
+and enable retain the selection. The shared list uses the existing 115-word
+page buffer and TX-confirmed cursor. No per-sub-device copy is allocated.
+The two PID bounds add four bytes of fields per port before alignment.
+
+The host regression registers 512 sub-devices with a dynamic address each,
+checks root exclusions and a trailing unrelated PID, then retrieves all
+512 prototypes on sub-device 512 in five pages. It covers interrupted TX,
+sub-device changes, range changes, invalid bounds and default restoration.
+Host stubs do not establish device heap limits or response timing.

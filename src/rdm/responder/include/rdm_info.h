@@ -32,6 +32,25 @@ extern "C" {
 bool rdm_register_supported_parameters(dmx_port_t dmx_num, rdm_callback_t cb,
                                        void *context);
 
+/**
+ * @brief Select a common SUPPORTED_PARAMETERS list for homogeneous sub-devices.
+ *
+ * The built-in handler advertises registered root PIDs in [first, last] on
+ * each sub-device using that handler. Its root response and the local root
+ * getter omit those prototypes. This replaces per-sub-device enumeration.
+ * Only use for a common list without other reportable local PIDs. This does
+ * not register PIDs, install definitions on sub-devices or change dispatch.
+ * Assign the built-in root definition to each participating sub-device.
+ *
+ * Set both bounds to zero for the default per-device behavior. Otherwise
+ * both must be manufacturer-specific PIDs in ascending or equal order.
+ * Call during setup outside dispatch. Changing the range resets pagination.
+ * Settings survive disable/enable and are cleared on driver reinstall.
+ * @return false for invalid bounds, unavailable driver, busy port or dispatch.
+ */
+bool rdm_set_shared_subdevice_pid_range(dmx_port_t dmx_num, rdm_pid_t first,
+                                        rdm_pid_t last);
+
 /** Return the total byte count of reportable root PIDs, in registry order.
  * Copy at most size / sizeof(uint16_t) whole entries into pids.
  * NULL or zero capacity queries the required size without writing.

@@ -197,7 +197,68 @@ static void t_boundary(void) {
   CHECK(!rdm_definition_set(0,0,RDM_PID_SUPPORTED_PARAMETERS,&bad_def));
   cleanup();
 }
+static void shared_device(uint16_t sd) {
+  add(sd, RDM_PID_SUPPORTED_PARAMETERS);
+  assert(rdm_definition_set(0, sd, RDM_PID_SUPPORTED_PARAMETERS, normal_def));
+}
+
+static void t_shared(void) {
+  reset(0);
+  uint16_t addresses[512];
+  hm_driver.device.parameter_count.sub_devices = 8;
+  add(0, RDM_PID_DEVICE_LABEL);
+  for (unsigned sd = 1; sd <= 512; ++sd) {
+    addresses[sd - 1] = sd;
+    const rdm_pid_t pid = 0x8000 + sd;
+    CHECK(dmx_parameter_add(0, sd, pid, DMX_PARAMETER_TYPE_DYNAMIC,
+                            &addresses[sd - 1], sizeof(uint16_t)));
+    shared_device(sd);
+    add(0, pid);
+  }
+  add(0, 0x8201);  /* Excluded trailing entry must not cause another page. */
+  CHECK(!rdm_set_shared_subdevice_pid_range(0, 0x8001, 0x8000));
+  CHECK(!rdm_set_shared_subdevice_pid_range(0, 0, 0x8200));
+  CHECK(!rdm_set_shared_subdevice_pid_range(0, 0x8000, 0xffe0));
+  hm_mutex_busy = true;
+  CHECK(!rdm_set_shared_subdevice_pid_range(0, 0x8001, 0x8200));
+  hm_mutex_busy = false;
+  dmx_rx_lease_t active = {0};
+  hm_driver.rx_responder_snapshot = &active;
+  CHECK(!rdm_set_shared_subdevice_pid_range(0, 0x8001, 0x8200));
+  hm_driver.rx_responder_snapshot = NULL;
+  CHECK(rdm_get_supported_parameters(0, NULL, 0) == 514 * 2);
+  CHECK(rdm_set_shared_subdevice_pid_range(0, 0x8001, 0x8200));
+  uint16_t root[2] = {0};
+  CHECK(rdm_get_supported_parameters(0, root, sizeof root) == 4);
+  CHECK(root[0] == RDM_PID_DEVICE_LABEL && root[1] == 0x8201);
+  CHECK(request(RDM_PID_SUPPORTED_PARAMETERS, 0, 9, 1, 0));
+  CHECK(hm_driver.dmx.data[23] == 4 && hm_driver.dmx.data[24] == 0 &&
+        hm_driver.dmx.data[25] == RDM_PID_DEVICE_LABEL &&
+        hm_driver.dmx.data[26] == 0x82 && hm_driver.dmx.data[27] == 1);
+  page(1, 9, 1, 0, 115, true);
+  page(512, 9, 1, 0, 115, true);
+  fail_done = true;
+  CHECK(!request(RDM_PID_SUPPORTED_PARAMETERS, 512, 9, 1, 0));
+  fail_done = false;
+  CHECK(rdm_set_shared_subdevice_pid_range(0, 0x8001, 0x8200));
+  page(512, 9, 1, 115, 115, true);
+  page(512, 9, 1, 230, 115, true);
+  page(512, 9, 1, 345, 115, true);
+  page(512, 9, 1, 460, 52, false);
+  page(512, 9, 1, 0, 115, true);
+  CHECK(rdm_set_shared_subdevice_pid_range(0, 0x8001, 0x8073));
+  page(512, 9, 1, 0, 115, false);
+  CHECK(rdm_set_shared_subdevice_pid_range(0, 0x8001, 0x8074));
+  page(512, 9, 1, 0, 115, true);
+  page(512, 9, 1, 115, 1, false);
+  CHECK(rdm_set_shared_subdevice_pid_range(0, 0, 0));
+  page(512, 9, 1, 511, 1, false);
+  CHECK(!hm_guards && !hm_mutex_depth && !hm_leases);
+  cleanup();
+}
+
 int main(void) {
+  TF_RUN(t_shared);
   TF_RUN(t_pages); TF_RUN(t_interrupt); TF_RUN(t_failure); TF_RUN(t_lifecycle); TF_RUN(t_boundary);
   return tf_finish(0,0,0);
 }

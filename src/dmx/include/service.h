@@ -240,6 +240,9 @@ typedef struct dmx_driver_t {
       size_t limit; /* Stable registry-prefix length for this transfer. */
       size_t staged_next;
       size_t staged_limit;
+      /* Inclusive manufacturer range. Zero keeps per-device enumeration. */
+      rdm_pid_t shared_first;
+      rdm_pid_t shared_last;
       bool staged;
     } supported;
     struct rdm_queue_t *queue;  /* Owned by root QUEUED_MESSAGE parameter. */

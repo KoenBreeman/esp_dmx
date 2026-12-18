@@ -24,6 +24,38 @@ static bool rdm_pid_is_reported(rdm_pid_t pid) {
   }
 }
 
+bool rdm_set_shared_subdevice_pid_range(dmx_port_t dmx_num, rdm_pid_t first,
+                                        rdm_pid_t last) {
+  if ((unsigned)dmx_num >= DMX_NUM_MAX) return false;
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
+  if ((first || last) &&
+      (first < RDM_PID_MANUFACTURER_SPECIFIC_BEGIN ||
+       last > RDM_PID_MANUFACTURER_SPECIFIC_END || first > last)) return false;
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, 0)) return false;
+  const bool allowed = driver->rx_responder_snapshot == NULL;
+  if (allowed && (driver->rdm.supported.shared_first != first ||
+                  driver->rdm.supported.shared_last != last)) {
+    driver->rdm.supported.shared_first = first;
+    driver->rdm.supported.shared_last = last;
+    driver->rdm.supported.next = 0;
+    driver->rdm.supported.staged = false;
+  }
+  xSemaphoreGiveRecursive(driver->mux);
+  return allowed;
+}
+
+/* Caller holds the port mutex. Shared mode scans the append-only root
+ * registry for both views, while the request keeps its original address. */
+static bool supported_visible(const dmx_driver_t *driver, rdm_pid_t pid,
+                              bool sub_device) {
+  if (!rdm_pid_is_reported(pid)) return false;
+  if (!driver->rdm.supported.shared_first) return true;
+  const bool shared = pid >= driver->rdm.supported.shared_first &&
+                      pid <= driver->rdm.supported.shared_last;
+  return shared == sub_device;
+}
+
 static size_t rdm_rhd_get_supported_parameters(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
     const rdm_header_t *header, const dmx_rx_lease_t *lease) {
@@ -41,6 +73,9 @@ static size_t rdm_rhd_get_supported_parameters(
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
   }
 
+  const bool sub_device = header->sub_device != RDM_SUB_DEVICE_ROOT;
+  if (driver->rdm.supported.shared_first) device = &driver->device.root;
+
   uint16_t pids[RDM_PD_SIZE_MAX / sizeof(uint16_t)];
   size_t count = 0;
   size_t i = driver->rdm.supported.next;
@@ -50,7 +85,7 @@ static size_t rdm_rhd_get_supported_parameters(
   // Look ahead to the next *reportable* PID, not merely a registry slot.
   for (; i < limit; ++i) {
     const rdm_pid_t pid = device->parameters[i]->pid;
-    if (!rdm_pid_is_reported(pid)) continue;
+    if (!supported_visible(driver, pid, sub_device)) continue;
     if (count == sizeof(pids) / sizeof(pids[0])) break;
     pids[count++] = pid;
   }
@@ -161,7 +196,7 @@ size_t rdm_get_supported_parameters(dmx_port_t dmx_num, uint16_t *pids,
   const size_t capacity = pids == NULL ? 0 : size / sizeof(*pids);
   for (size_t i = 0; i < device->parameter_count; ++i) {
     const rdm_pid_t pid = device->parameters[i]->pid;
-    if (!rdm_pid_is_reported(pid)) continue;
+    if (!supported_visible(driver, pid, false)) continue;
     if (count < capacity) pids[count] = pid;
     ++count;
   }
