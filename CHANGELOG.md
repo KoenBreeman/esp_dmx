@@ -34,11 +34,14 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 - Avoid the bus mutex on an empty independent DMX receive when no physical turnaround is needed (fix 11). Recheck ownership and direction before any actual turnaround.
 - Reject non-RDM prefixes in the no-BREAK controller DUB capture before reserving a DMX slot (fix 12). Preserve the activity observation without claiming that arbitrary noise is a valid discovery response or proof of collision.
 
+- Correct controller ACK_TIMER conversion to 100 ms units (fix 13). Accept a different response PID/command class/sub-device for GET QUEUED_MESSAGE while retaining transaction number and both UID checks. Retrieve the actual raw parameter data, including an empty STATUS_MESSAGE ACK, instead of treating it as a PID word.
+
 ### Compatibility and migration
 
 - Existing `dmx_receive()` / `dmx_receive_num()` and `rdm_send_response()` remain public; the timing and size semantics of receive have changed. The new APIs are not interchangeable with mixed reception on the same port.
 - `dmx_config_t` has an additional field and internal driver layout has changed: rebuild from source against the matching headers.
 - Custom RDM handlers should read the supplied lease with `rdm_read_pd_with_lease()`. Use the public `rdm_send_response()` wrapper, not the internal lease dispatch routine.
+- `rdm_ack_t` now exposes the actual response command class and sub-device. `rdm_queued_message_t` contains the response metadata and raw PD (up to 231 bytes); rebuild callers and use its PDL, not the return value, to distinguish a zero-length ACK. ACK_OVERFLOW continuation and deferred responder messages are not automatically implemented.
 - See [Migration guide](MIGRATION.md) for examples, task ownership, event notification, shutdown and frame-error semantics.
 
 ### Verification at the functional baseline
@@ -47,6 +50,7 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 - ESP-IDF 5.3.2 build matrix: ESP32, ESP32-S3, ESP32-C3, ESP32-C6, ESP32-H2 passed. A target build does not prove operation of every UART peripheral.
 - Separate ESPHome integration using this exact ESP-DMX SHA: ESPHome 2026.12.0-dev / ESP-IDF 6.1.1 configuration and compilation passed for ESP32, ESP32-S3, ESP32-C3. ESPHome test fixtures are not a complete RDM/hardware validation matrix.
 - The subsequent fix 11 commit `64c9c0965e6bfce83f8f5c7268d4f441f3965ca8` also passed all six workflows. Fix 12 is a separate development change; validation of the earlier hardware candidate is not validation of fix 12.
+- Fix 12 (`4333d7a23dcd57265d99caa483c478392519e331`) passed all six workflows. Fix 13 adds controller-side response regressions; full integration CI for this change is pending.
 - Two expected short-frame (B1) assertions remain in the host harness; strict mode intentionally reports unresolved debt. See [regression harness](tests/isr_regression/README.md).
 
 ### Before release

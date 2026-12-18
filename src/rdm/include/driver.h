@@ -29,8 +29,7 @@ bool rdm_uid_copy(dmx_port_t dmx_num, rdm_uid_t *uid);
  * This task-context API pins the driver for the duration of the read.
  *
  * @param dmx_num The DMX port number.
- * @param[in] lease Optional RDM lease from pool. If provided, reads from lease data.
- *                  If NULL, falls back to driver buffer.
+ * @param[in] lease Required valid RDM RX lease; NULL is rejected.
  * @param[out] header A pointer which stores RDM header information.
  * @return true if the packet is a valid RDM packet.
  * @return false if the packet is not a valid RDM packet.
@@ -80,8 +79,7 @@ bool rdm_read_header_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
  * RDM_PID_DMX_START_ADDRESS: "w$"
  *
  * @param dmx_num The DMX port number.
- * @param[in] lease Optional RDM lease from pool. If provided, reads from lease data.
- *                  If NULL, falls back to driver buffer.
+ * @param[in] lease Required valid RDM RX lease; NULL is rejected.
  * @param[in] format The format string of the RDM parameter data.
  * @param[out] destination A pointer to a destination buffer into which to copy
  * parameter data.

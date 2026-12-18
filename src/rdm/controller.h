@@ -41,6 +41,10 @@ typedef struct rdm_ack_t {
        RDM_RESPONSE_TYPE_NACK_REASON.*/
     rdm_nr_t nack_reason;
   };
+  /** @brief Actual response command class (may differ for queued responses). */
+  rdm_cc_t cc;
+  /** @brief Actual response sub-device (may differ for queued responses). */
+  rdm_sub_device_t sub_device;
 } rdm_ack_t;
 
 #ifdef __cplusplus

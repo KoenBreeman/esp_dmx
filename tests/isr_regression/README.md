@@ -1,4 +1,4 @@
-# Production ISR host regression (fix 12)
+# Production ISR host regression (fix 13)
 
 Adapted from the Claude review harness for fix 06 (7d40dca50cd45472cfacbd0610a576218d43828d).
 The extractor copies the current production `dmx_uart_isr()` at build time;
@@ -14,7 +14,7 @@ CC=clang sh tests/isr_regression/run_tests.sh .
 ESPDMX_STRICT=1 sh tests/isr_regression/run_tests.sh .
 ```
 
-The first two commands require all fix-07/08/09/10/11/12 assertions to pass, and exactly two
+The first two commands require all fix-07/08/09/10/11/12/13 assertions to pass, and exactly two
 explicit deferred assertions to XFAIL (B1 twice). Unexpected
 failure, XPASS, or an unexpected/missing debt ID fails the job. The last command
 is expected to fail until the B1 contract is resolved; the strict mode does not
@@ -95,3 +95,11 @@ failure for both controller and non-controller acquisition, plus an orphaned
 RDM token with no READY frame. These synthetic
 state changes test defensive accounting, not real concurrent disable.
 The two B1 short-frame XFAILs are unchanged.
+
+Fix 13: normal RDM and queued-response controller tests inject complete wire
+frames through the production ISR and use the real request and queue APIs.
+They exercise ACK_TIMER (100 ms units), invalid timer PDL, NACK, overflow
+chunk data, actual queued PID/CC/sub-device and raw payload, empty STATUS
+ACK, wrong TN/UID and rejection of a wrong PID for ordinary GET. They do
+not test deferred responder scheduling, exact last-message replay or
+complete multi-packet assembly. Those require additional implementation.

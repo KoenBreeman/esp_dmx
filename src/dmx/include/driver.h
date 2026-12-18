@@ -269,30 +269,28 @@ size_t dmx_write(dmx_port_t dmx_num, const void *source, size_t size);
 int dmx_write_slot(dmx_port_t dmx_num, size_t slot_num, uint8_t value);
 
 /**
- * @brief Receives a DMX packet of a specified size from the DMX bus. This is a
- * blocking function. This function first blocks until the DMX driver is idle
- * and then it blocks using a timeout until a new packet is received. A packet
- * is considered complete when the number of slots received is equal to or
- * greater than the number of bytes specified by the size argument, or when a
- * complete RDM packet is received. This function will timeout early according
- * to RDM specification if an RDM packet is expected.
+ * @brief Receive a completed DMX or RDM frame, with RDM priority.
  *
- * @note This function uses FreeRTOS direct-to-task notifications to block and
- * unblock. Using task notifications on the same task that calls this function
- * can lead to undesired behavior and program instability.
- *
- * @param dmx_num The DMX port number.
- * @param[out] packet An optional pointer to a dmx_packet_t which contains
- * information about the received DMX packet.
- * @param size The number of bytes to receive before this function returns. This
- * value is ignored when receiving RDM packets.
- * @param wait_ticks The number of ticks to wait before this function times out.
- * @return The size of the received DMX packet or 0 if no packet was received.
+ * Size limits the snapshot copy, not wire frame completion. A full non-RDM
+ * frame completes at 513 bytes including start code; a shorter frame normally
+ * completes at the following BREAK. RDM has its own completion rules.
+ * Uses READY counters and a mixed receive wake hint. Zero wait is nonblocking.
+ * Use one mixed consumer per port; do not combine with independent consumers.
+ * @param dmx_num DMX port.
+ * @param[out] packet Optional received frame metadata.
+ * @param size Maximum number of bytes copied into the read snapshot.
+ * @param wait_ticks Maximum receive wait in RTOS ticks.
+ * @return Number of copied bytes, or zero on failure/timeout.
  */
 size_t dmx_receive_num(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
                        TickType_t wait_ticks);
 
-/** Receive only DMX frames, without consuming RDM frames. */
+/** Receive completed non-RDM frames without consuming RDM frames.
+ * The size argument limits the read snapshot copy, not frame completion.
+ * Zero wait is nonblocking. An empty poll takes the bus mutex only if a
+ * physical TX-to-RX turnaround may be needed. One DMX consumer per port;
+ * independent rdm_receive_request() is supported, mixed receive is not.
+ * Returns copied bytes or zero. Read the snapshot with dmx_read(). */
 size_t dmx_receive_dmx(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
                        TickType_t wait_ticks);
 

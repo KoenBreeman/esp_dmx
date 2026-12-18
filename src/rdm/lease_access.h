@@ -1,12 +1,9 @@
 /**
  * @file rdm/lease_access.h
- * @brief Shared RDM data access via lease or driver buffer.
- * 
- * This header provides the common lease-selection logic used by both
- * rdm_read_header() and rdm_read_pd() to safely access RX data:
- * - Prefer RX lease if available and valid RDM type
- * - Fall back to driver->dmx.data for legacy compatibility
- * - Shared by production code and host tests (single source of truth)
+ * @brief Shared RDM RX data access via an explicit lease.
+ *
+ * RX decoding requires a valid RDM lease; NULL is not a TX-buffer fallback.
+ * The calling decoder is responsible for validating lifetime and ownership.
  */
 
 #pragma once
@@ -25,18 +22,12 @@ bool rdm_read_header_from_data(const uint8_t *data, size_t frame_size,
                                rdm_header_t *header);
 
 /**
- * @brief Get RX data pointer, using passed-in lease or legacy driver buffer.
- * 
- * This is the shared lease-selection logic used by rdm_read_header
- * and rdm_read_pd. It encapsulates the concurrent-safety check:
- * - If a valid RDM lease is passed in and not NULL, use it exclusively
- * - Otherwise, fall back to driver->dmx.data for legacy compatibility
- * 
- * By accepting an explicit lease parameter, we avoid race conditions where
- * concurrent ISR writes or other tasks could overwrite a shared lease.
- * Callers must pass the lease they acquired and want to read from; there is
- * no implicit fallback to a shared driver->rx_current_rdm_lease field.
- * 
+ * @brief Get RX data from a caller-supplied RDM lease.
+ *
+ * This helper checks the lease flag and kind, not pool generation or registry
+ * ownership. The calling decoder must hold the required lifetime/lease lock.
+ * A NULL lease is rejected; TX uses its separate TX-specific path.
+ *
  * @param driver The DMX driver instance
  * @param lease Required valid RDM lease
  * @return Pointer to leased RX data, or NULL when the lease is invalid

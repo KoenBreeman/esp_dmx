@@ -375,11 +375,27 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
         }
       }
     } else if (response_valid) {
-      response_valid =
-          header.tn == request_header.tn &&
+      const bool same_command =
           header.pid == request_header.pid &&
           header.cc == request_header.cc + 1 &&
-          header.sub_device == request_header.sub_device &&
+          header.sub_device == request_header.sub_device;
+      /* GET QUEUED_MESSAGE retrieves an actual queued response, not a
+       * PID encoded as a word. It may be a GET or SET response for a
+       * different PID/sub-device. Keep the transaction and both UID checks. */
+      const bool queued_response =
+          request_header.pid == RDM_PID_QUEUED_MESSAGE &&
+          request_header.cc == RDM_CC_GET_COMMAND &&
+          request_header.sub_device == RDM_SUB_DEVICE_ROOT &&
+          header.pid != 0 && header.pid != RDM_PID_QUEUED_MESSAGE &&
+          (header.cc == RDM_CC_GET_COMMAND_RESPONSE ||
+           header.cc == RDM_CC_SET_COMMAND_RESPONSE) &&
+          (header.sub_device < RDM_SUB_DEVICE_MAX ||
+           (header.sub_device == RDM_SUB_DEVICE_ALL &&
+            header.cc == RDM_CC_SET_COMMAND_RESPONSE)) &&
+          header.response_type != RDM_RESPONSE_TYPE_ACK_TIMER;
+      response_valid =
+          header.tn == request_header.tn &&
+          (same_command || queued_response) &&
           header.dest_uid.man_id == request_header.src_uid.man_id &&
           header.dest_uid.dev_id == request_header.src_uid.dev_id &&
           header.src_uid.man_id == request_header.dest_uid.man_id &&
@@ -472,6 +488,8 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   if (ack != NULL) {
     memcpy(&ack->src_uid, &header.src_uid, sizeof(rdm_uid_t));
     ack->pid = header.pid;
+    ack->cc = header.cc;
+    ack->sub_device = header.sub_device;
     if (!rdm_response_type_is_valid(header.response_type)) {
       ack->type = RDM_RESPONSE_TYPE_INVALID;
       ack->pdl = header.pdl;
@@ -481,7 +499,8 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
       if (header.response_type == RDM_RESPONSE_TYPE_ACK_TIMER) {
         uint16_t timer = 0;
         pd_valid = rdm_read_pd_with_lease(dmx_num, &response_lease, word_format, &timer, sizeof(timer)) == 2;
-        ack->timer = dmx_ms_to_ticks(timer * 10);
+        /* E1.20 ACK_TIMER uses unsigned 100 ms units. */
+        ack->timer = dmx_ms_to_ticks((uint32_t)timer * 100u);
       } else if (header.response_type == RDM_RESPONSE_TYPE_NACK_REASON) {
         uint16_t nack_reason = 0;
         pd_valid = rdm_read_pd_with_lease(dmx_num, &response_lease, word_format, &nack_reason, sizeof(nack_reason)) == 2;

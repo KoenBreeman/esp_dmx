@@ -1,17 +1,10 @@
 /**
  * @file rdm/controller/include/queue.h
- * @brief RDM controller functions for retrieving queued messages from responders.
+ * @brief Retrieve actual RDM queued responses, including their raw data.
  *
- * This file provides controller-side functions for handling RDM queued messages
- * according to ANSI-ESTA E1.20 RDM specification. Controllers can retrieve
- * queued message PIDs from responders when the message_count field indicates
- * messages are available.
- *
- * The workflow is:
- * 1. Controller sends GET RDM_PID_QUEUED_MESSAGE with status_type parameter
- * 2. Responder responds with the PID of the next queued message (or STATUS_MESSAGE if queue is empty)
- * 3. Controller then sends GET for the returned PID to get actual message data
- * 4. Repeat until message_count reaches 0
+ * GET QUEUED_MESSAGE can return a different PID, command class or sub-device.
+ * The response itself contains the queued parameter data. No second GET is
+ * needed to obtain that data. Use message_count to decide when to poll again.
  */
 
 #ifndef RDM_CONTROLLER_QUEUE_H_
@@ -28,39 +21,32 @@
 extern "C" {
 #endif
 
-/**
- * @brief Structure containing a retrieved queued message reference from a responder.
- *
- * The responder returns the PID of a queued message; the controller must then
- * send a separate GET request to that PID to retrieve the actual message data.
- */
+/** @brief One queued ACK or ACK_OVERFLOW response. */
 typedef struct rdm_queued_message_t {
-  rdm_pid_t pid;         ///< The PID of the queued message (from responder response)
-  uint8_t status_type;   ///< The status type parameter used in the request
+  rdm_pid_t pid;         ///< Actual response PID, not a word from PD
+  uint8_t status_type;   ///< Status type used in the request
+  rdm_sub_device_t sub_device;
+  rdm_cc_t cc;
+  rdm_response_type_t response_type;
+  size_t pdl;
+  uint8_t pd[RDM_PD_SIZE_MAX];  ///< Wire byte order; decode according to PID
 } rdm_queued_message_t;
 
 /**
- * @brief Retrieves a single queued message reference from a responder's message queue.
+ * @brief Retrieve one queued response into caller-owned storage.
  *
- * This function sends a GET RDM_PID_QUEUED_MESSAGE request to a responder
- * and retrieves the PID of the next message in the responder's queue.
+ * Use ADVISORY, WARNING or ERROR to request the next message. Use
+ * GET_LAST_MESSAGE to request retransmission of the previous queued response.
+ * An empty STATUS_MESSAGE ACK is a valid response; its PDL is zero.
+ * The caller is responsible for interpreting status, message_count and any
+ * ACK_OVERFLOW continuation; this function does not assemble multiple packets.
  *
- * The responder response contains:
- * - A single word (uint16_t) containing the PID of the queued message
- * - Or RDM_PID_STATUS_MESSAGE if the queue is empty
- *
- * After receiving a queued message PID, the controller should:
- * 1. Check if it's RDM_PID_STATUS_MESSAGE (queue empty)
- * 2. If not, send a separate GET request for that PID to get the actual message
- * 3. Poll again while responder's message_count field is > 0
- *
- * @param[in] dmx_num The DMX port on which to retrieve the queued message.
- * @param[in] dest_uid The UID of the responder to query.
- * @param[in] status_type The status type to query (typically RDM_STATUS_GET_LAST_MESSAGE).
- * @param[out] message A pointer to a queued_message structure to store the response PID.
- * @param[out] ack Optional pointer to an ack structure with response metadata.
- *
- * @return The size of the response data on success, 0 on failure.
+ * @param dmx_num DMX port.
+ * @param[in] dest_uid Unicast responder UID.
+ * @param status_type Requested status type.
+ * @param[out] message Actual response metadata and raw PD; cleared on failure.
+ * @param[out] ack Optional response metadata, including NACK/ACK_TIMER details.
+ * @return ACK/ACK_OVERFLOW PDL (1 for an empty ACK), or 0 otherwise.
  */
 size_t rdm_get_queued_message(dmx_port_t dmx_num, const rdm_uid_t *dest_uid,
                               uint8_t status_type, rdm_queued_message_t *message,

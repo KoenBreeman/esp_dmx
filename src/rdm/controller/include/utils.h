@@ -34,9 +34,10 @@ typedef struct rdm_request_t {
  * @brief Sends an RDM controller request and processes the response. This
  * function writes, sends, receives, and reads a request and response RDM
  * packet. It performs error checking on the written packet to ensure that it
- * adheres to RDM specification and prevents RDM bus errors. Any parameter data
- * received in the RDM response must be read by using rdm_read_pd(). An
- * rdm_ack_t is provided to process DMX and RDM errors.
+ * checks the response identity and copies parameter data to the supplied
+ * destination before releasing its RX lease. Use rdm_ack_t for response
+ * metadata and errors. This is a single transaction, not an automatic
+ * ACK_TIMER polling or ACK_OVERFLOW assembly implementation.
  * - ack.err will evaluate to true if an error occurred during the sending or
  *   receiving of raw DMX data. RDM data will not be processed if an error
  *   occurred. If a response was expected but none was received, ack.err will
@@ -47,7 +48,8 @@ typedef struct rdm_request_t {
  * - ack.src_uid is the UID of the device which responds to the request.
  * - ack.pid is the PID of the RDM response packet. This is typically the same
  *   as the PID which was sent in the RDM request, but may be a different value
- *   in certain responses.
+ *   in certain responses. ack.cc and ack.sub_device identify the actual
+ *   response command class and sub-device.
  * - ack.type will evaluate to RDM_RESPONSE_TYPE_INVALID if an invalid
  *   response is received but does not necessarily indicate a DMX error
  *   occurred. If no response is received ack.type will be set to
@@ -56,7 +58,7 @@ typedef struct rdm_request_t {
  * - ack.message_count indicates the number of messages that are waiting to be
  *   retrieved from the responder's message queue.
  * - ack.pdl, ack.timer and ack.nack_reason are a union which should be read
- * depending on the value of ack.type. If ack.type is RDM_RESPONSE_TYPE_ACK,
+ * depending on the value of ack.type. For ACK or ACK_OVERFLOW,
  * ack.pdl should be read. ack.pdl is the parameter data length of the RDM
  * response. If ack.type is RDM_RESPONSE_TYPE_ACK_TIMER, ack.timer should be
  * read. ack.timer is the estimated amount of time in FreeRTOS ticks until the
@@ -75,7 +77,9 @@ typedef struct rdm_request_t {
  * @param[out] ack A pointer to an rdm_ack_t which stores information about the
  * RDM response.
  * @return When an RDM_RESPONSE_TYPE_ACK response is received, the response PDL
- * is returned or true if there is no parameter data received. 0 on failure.
+ * is returned or true if there is no parameter data received. Other response
+ * types return 0; inspect ack.type, ack.err and the corresponding union field.
+ * ACK_OVERFLOW data can be copied into pd, but the caller handles continuation.
  */
 size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
                         const char *format, void *pd, size_t size,
