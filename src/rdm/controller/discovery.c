@@ -1,5 +1,7 @@
 #include "include/discovery.h"
 
+#include <string.h>
+
 #include "dmx/include/driver.h"
 #include "dmx/include/service.h"
 #include "rdm/controller/include/utils.h"
@@ -60,6 +62,15 @@ bool rdm_send_disc_un_mute(dmx_port_t dmx_num, const rdm_uid_t *dest_uid,
 int rdm_discover_with_callback(dmx_port_t dmx_num, rdm_disc_cb_t cb,
                                void *context) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
+  return rdm_discover_with_callback_bounded(dmx_num, cb, context,
+                                            RDM_DISCOVERY_REQUEST_BUDGET, NULL);
+}
+
+int rdm_discover_with_callback_bounded(dmx_port_t dmx_num, rdm_disc_cb_t cb,
+                                      void *context, size_t max_requests,
+                                      bool *budget_exhausted) {
+  if (budget_exhausted != NULL) *budget_exhausted = false;
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(cb != NULL, 0, "cb is null");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
@@ -116,7 +127,10 @@ int rdm_discover_with_callback(dmx_port_t dmx_num, rdm_disc_cb_t cb,
   rdm_ack_t ack;         // Request response information.
   int num_found = 0;
 
-  // Un-mute all devices
+  // Count every attempted transaction, including initial UN_MUTE and retries.
+  size_t remaining_requests = max_requests;
+  if (remaining_requests == 0) goto budget_limit;
+  --remaining_requests;
   dest_uid = RDM_UID_BROADCAST_ALL;
   rdm_send_disc_un_mute(dmx_num, &dest_uid, NULL, NULL);
 
@@ -128,60 +142,34 @@ int rdm_discover_with_callback(dmx_port_t dmx_num, rdm_disc_cb_t cb,
     if (rdm_uid_is_eq(&branch->lower_bound, &branch->upper_bound)) {
       // Can't branch further so attempt to mute the device
       dest_uid = branch->lower_bound;
+      /* A manufacturer's broadcast UID is not an individual device. */
+      if (rdm_uid_is_broadcast(&dest_uid)) continue;
+      bool muted_ok;
       do {
-        rdm_send_disc_mute(dmx_num, &dest_uid, &mute, &ack);
-      } while (ack.type != RDM_RESPONSE_TYPE_ACK && ++attempts < 3);
+        if (remaining_requests == 0) goto budget_limit;
+        --remaining_requests;
+        memset(&mute, 0, sizeof(mute));
+        muted_ok = rdm_send_disc_mute(dmx_num, &dest_uid, &mute, &ack) &&
+            ack.err == DMX_OK && ack.type == RDM_RESPONSE_TYPE_ACK &&
+            (ack.pdl == 2 || ack.pdl == sizeof(mute));
+      } while (!muted_ok && ++attempts < 3);
 
-      // Call the callback function and report a device has been found
-      if (ack.type == RDM_RESPONSE_TYPE_ACK) {
+      // Report only a successful, well-formed MUTE response.
+      if (muted_ok) {
         cb(dmx_num, ack.src_uid, num_found, &mute, context);
         ++num_found;
       }
     } else {
       // Search the current branch in the RDM address space
       do {
+        if (remaining_requests == 0) goto budget_limit;
+        --remaining_requests;
         rdm_send_disc_unique_branch(dmx_num, branch, &ack);
       } while (ack.type == RDM_RESPONSE_TYPE_NONE && ++attempts < 3);
       if (ack.type != RDM_RESPONSE_TYPE_NONE) {
-        bool devices_remaining = true;
-
-#if false  // FIXME: This should temporarily allow discovery to work.
-// #ifndef CONFIG_RDM_DEBUG_DEVICE_DISCOVERY
-        /*
-        Stop the RDM controller from branching all the way down to the
-        individual address if it is not necessary. When debugging, this code
-        should not be called as it can hide bugs in the discovery algorithm.
-        Users can use the sdkconfig to enable or disable discovery debugging if
-        it is desired, but it isn't necessary unless the user makes changes to
-        this function.
-        */
-        if (ack.type == RDM_RESPONSE_TYPE_ACK) {
-          do {
-            // Attempt to mute the device
-            attempts = 0;
-            dest_uid = ack.src_uid;
-            do {
-              rdm_send_disc_mute(dmx_num, &dest_uid, &mute, &ack);
-            } while (ack.type == RDM_RESPONSE_TYPE_NONE && ++attempts < 3);
-
-            // Call the callback function and report a device has been found
-            if (ack.type == RDM_RESPONSE_TYPE_ACK) {
-              cb(dmx_num, ack.src_uid, num_found, &mute, context);
-              ++num_found;
-            }
-
-            // Check if there are more devices in this branch
-            attempts = 0;
-            do {
-              rdm_send_disc_unique_branch(dmx_num, branch, &ack);
-            } while (ack.type == RDM_RESPONSE_TYPE_NONE && ++attempts < 3);
-          } while (ack.type == RDM_RESPONSE_TYPE_ACK);
-          devices_remaining = (ack.err && ack.err != DMX_ERR_TIMEOUT);
-        }
-#endif
-
-        // Iteratively search the next two RDM address spaces
-        if (devices_remaining) {
+        /* Keep the established iterative binary split. A future direct-MUTE
+         * optimization needs its own tests for failed MUTE and repeated UID. */
+        {
           const rdm_uid_t first_lbound = branch->lower_bound;
           uint64_t mid = ((((uint64_t)branch->lower_bound.man_id << 32) |
                            branch->lower_bound.dev_id) +
@@ -206,6 +194,12 @@ int rdm_discover_with_callback(dmx_port_t dmx_num, rdm_disc_cb_t cb,
     }
   }
 
+  goto finish;
+
+budget_limit:
+  if (budget_exhausted != NULL) *budget_exhausted = true;
+  ESP_LOGW(TAG, "RDM discovery request budget exhausted; results may be partial");
+finish:
 #ifndef CONFIG_RDM_STATIC_DISCOVERY_INSTRUCTIONS
   free(stack);
 #endif

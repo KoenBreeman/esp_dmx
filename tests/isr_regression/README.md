@@ -1,10 +1,23 @@
-# Production ISR host regression (fix 13)
+# Production ISR host regression (fix 14/15)
 
 Adapted from the Claude review harness for fix 06 (7d40dca50cd45472cfacbd0610a576218d43828d).
 The extractor copies the current production `dmx_uart_isr()` at build time;
 real RX pool, capture, RDM decoder, IO, controller and responder sources are compiled.
 UART, FreeRTOS and timer/registry edges are deterministic single-thread mocks.
 No claim of wire timing, cache/IRAM, multicore or ESP-IDF hardware validation.
+
+Fix 14/15 integrate Claude's independent fix-08 bus-model tests (adapted,
+not the old review's XFAIL expectations). The real controller and discovery
+algorithm link against real io.c receive, pool and decoder, with only TX and
+wait-sent symbols replaced via GNU objcopy. A timely no-BREAK observation
+with no usable response is INVALID, not a proven collision. No fictitious
+DMX frame or RDM UID is created. The suite checks all single-byte corruptions,
+first-byte corruption at controller level, partial replies, late and unrelated
+responses, pool pressure, tree bounds and an actual transient corrupted probe.
+Persistent garbage is bounded by an explicit transaction-attempt budget;
+existing APIs default to 4096 attempts. Budget exhaustion returns partial
+results and can be detected through the new bounded API. Physical timing,
+T2 spacing and responder deferred messages remain outside this model.
 
 From the repository root:
 
@@ -14,7 +27,7 @@ CC=clang sh tests/isr_regression/run_tests.sh .
 ESPDMX_STRICT=1 sh tests/isr_regression/run_tests.sh .
 ```
 
-The first two commands require all fix-07/08/09/10/11/12/13 assertions to pass, and exactly two
+The first two commands require all fix-07 through fix-15 assertions to pass, and exactly two
 explicit deferred assertions to XFAIL (B1 twice). Unexpected
 failure, XPASS, or an unexpected/missing debt ID fails the job. The last command
 is expected to fail until the B1 contract is resolved; the strict mode does not

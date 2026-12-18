@@ -10,6 +10,11 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
+
+#ifndef RDM_DISCOVERY_REQUEST_BUDGET
+#define RDM_DISCOVERY_REQUEST_BUDGET 4096u
+#endif
 #include <stdint.h>
 
 #include "dmx/include/types.h"
@@ -120,6 +125,17 @@ bool rdm_send_disc_un_mute(dmx_port_t dmx_num, const rdm_uid_t *dest_uid,
  */
 int rdm_discover_with_callback(dmx_port_t dmx_num, rdm_disc_cb_t cb,
                                void *context);
+
+/** Discover with an explicit request-attempt budget (UN_MUTE, DUB, MUTE and
+ * retries). Zero budget sends nothing. Returns the number found so far.
+ * If budget_exhausted is non-NULL, sets it when the search stops at the
+ * budget before completion. False does not certify complete discovery on
+ * a faulty bus or on other early failures. The budget is not a wall-clock
+ * deadline; callbacks and transport/mutex waits may still take time.
+ * Existing discovery APIs use RDM_DISCOVERY_REQUEST_BUDGET and log on limit. */
+int rdm_discover_with_callback_bounded(dmx_port_t dmx_num, rdm_disc_cb_t cb,
+                                      void *context, size_t max_requests,
+                                      bool *budget_exhausted);
 
 /**
  * @brief Performs the RDM device discovery algorithm with a default callback

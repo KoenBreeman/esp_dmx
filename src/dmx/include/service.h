@@ -149,6 +149,9 @@ typedef struct dmx_driver_t {
   SemaphoreHandle_t rx_request_ready;  // Independent responder wake hint.
   SemaphoreHandle_t rx_controller_start;  // Binary controller activity hint.
   int64_t controller_start_observed_us;  // Protected by port spinlock.
+  /* First no-BREAK byte in this owned DUB response window. Independent
+   * of pool allocation and cleared at the next controller TX/TX_DONE. */
+  int64_t controller_dub_start_observed_us;
   int64_t controller_start_deadline_us;  // Zero when timer not owned by start phase.
   TaskHandle_t task_waiting;  // The handle to a task that is waiting for data to be sent or received.
 #ifdef DMX_USE_SPINLOCK

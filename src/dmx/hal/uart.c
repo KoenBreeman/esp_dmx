@@ -305,12 +305,19 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
          * a fictitious DMX frame. This also covers late bytes after the
          * transaction owner has timed out. Preserve the activity hint
          * below, but do not infer a UID or collision from arbitrary noise. */
-        const bool invalid_dub_prefix =
+        const bool dub_prefix =
             dmx_head == 0 && read_len > 0 &&
             driver->dmx.status == DMX_STATUS_IDLE &&
             driver->dmx.progress == DMX_PROGRESS_IN_DATA &&
             driver->is_controller &&
-            driver->dmx.last_controller_pid == RDM_PID_DISC_UNIQUE_BRANCH &&
+            driver->dmx.last_controller_pid == RDM_PID_DISC_UNIQUE_BRANCH;
+        if (dub_prefix && driver->controller_owner != NULL &&
+            driver->controller_tx_done_observed_us > 0 &&
+            now >= driver->controller_tx_done_observed_us &&
+            driver->controller_dub_start_observed_us == 0) {
+          driver->controller_dub_start_observed_us = now;
+        }
+        const bool invalid_dub_prefix = dub_prefix &&
             !dmx_rx_capture_is_rdm(driver->rx_staging_data[0]);
 
         /* Reserve exactly once, for the actual start code, under this same
@@ -711,6 +718,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           driver->controller_rx_sequence_min = driver->rx_pool.next_sequence;
           driver->controller_tx_done_observed_us = now;
           driver->controller_start_observed_us = 0;
+          driver->controller_dub_start_observed_us = 0;
         }
         driver->rx_start_observed_us = 0;
         int progress;

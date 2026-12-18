@@ -42,6 +42,15 @@ run test_rx_consumer_io "$HERE/tests/test_rx_consumer_io.c" "$R/src/dmx/io.c"
 run test_broadcast_dispatch "$HERE/tests/test_broadcast_dispatch.c" "$R/src/dmx/io.c" "$R/src/rdm/responder.c"
 run test_controller_pdl "$HERE/tests/test_controller_pdl.c" "$R/src/rdm/controller/utils.c"
 run test_controller_dub "$HERE/tests/test_controller_dub.c" "$R/src/rdm/controller/utils.c" "$R/src/rdm/controller/queue.c"
+# Claude's bus model: real io.c receive path and discovery algorithm; only
+# the two hardware-facing TX functions are replaced by the simulator.
+if compile -fno-inline -c "$R/src/dmx/io.c" -o "$B/discovery_io.o" &&
+   "${OBJCOPY:-objcopy}" --weaken-symbol=dmx_send_num --weaken-symbol=dmx_wait_sent "$B/discovery_io.o"; then
+  run test_discovery_review "$HERE/tests/test_discovery_review.c" "$B/discovery_io.o" \
+    "$R/src/rdm/controller/utils.c" "$R/src/rdm/controller/discovery.c"
+else
+  rc=1
+fi
 # Disable asserts only in the production controller TU; keep test assertions.
 if compile -DNDEBUG -include "$HERE/mocks/noassert.h" -c \
     "$R/src/rdm/controller/utils.c" -o "$B/utils_ndebug.o"; then

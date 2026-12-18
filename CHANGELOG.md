@@ -36,6 +36,9 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 
 - Correct controller ACK_TIMER conversion to 100 ms units (fix 13). Accept a different response PID/command class/sub-device for GET QUEUED_MESSAGE while retaining transaction number and both UID checks. Retrieve the actual raw parameter data, including an empty STATUS_MESSAGE ACK, instead of treating it as a PID word.
 
+- Preserve timely no-BREAK DUB activity independently of buffer reservation (fix 14). Report INVALID when a corrupted, incomplete or dropped reply leaves no usable frame. Silence, late-only traffic and decoded unrelated/out-of-range replies remain distinct. No extra frame storage or synthetic UID is introduced.
+- Bound the iterative discovery search by attempted transactions, including retries, initial UN_MUTE and MUTE (fix 15). Existing APIs default to 4096 attempts and warn on budget exhaustion; the bounded callback API reports the budget stop separately. Results may be partial. Skip manufacturer broadcast UIDs at singleton MUTE leaves and report devices only after a successful MUTE ACK with valid parameter length.
+
 ### Compatibility and migration
 
 - Existing `dmx_receive()` / `dmx_receive_num()` and `rdm_send_response()` remain public; the timing and size semantics of receive have changed. The new APIs are not interchangeable with mixed reception on the same port.

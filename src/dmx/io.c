@@ -1014,6 +1014,7 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
     if (pid != 0) {
       ++driver->rdm.tn;
       driver->controller_tx_done_observed_us = 0;
+      driver->controller_dub_start_observed_us = 0;
       driver->controller_rx_sequence_min = driver->rx_pool.next_sequence;
     }
   } else {

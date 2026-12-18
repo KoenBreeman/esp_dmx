@@ -258,13 +258,21 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
   activity_seen = driver->controller_start_observed_us > 0 &&
                   driver->controller_start_observed_us <= deadline;
+  const int64_t dub_start = driver->controller_dub_start_observed_us;
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  const bool timely_dub_activity = discovery_request &&
+      tx_done_observed_us > 0 && dub_start >= tx_done_observed_us &&
+      dub_start <= deadline;
   if (!activity_seen ||
       xTaskCheckForTimeOut(&response_timeout, &remaining_ticks)) {
     if (!rdm_restore_tx_buffer(dmx_num, driver, old_data, packet_size)) {
       ESP_LOGE(TAG, "Failed to restore TX buffer after response start timeout");
     }
     rdm_controller_finish(dmx_num, driver);
+    if (ack != NULL && timely_dub_activity) {
+      /* The software budget expired before we could inspect this activity. */
+      ack->type = RDM_RESPONSE_TYPE_INVALID;
+    }
     return 0;
   }
 
@@ -274,6 +282,7 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
 
   bool response_valid = false;
   bool invalid_response_seen = false;
+  bool ignored_dub_activity = false;
 
   for (;;) {
     /* Release the general mutex while waiting for an RDM frame. */
@@ -313,6 +322,14 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
 
     /* A standard RDM packet is not a DUB response or collision. */
     if (discovery_request && packet.sc == RDM_SC) {
+      /* A decoded standard RDM frame is unrelated, not DUB evidence. A
+       * malformed 0xCC prefix is not sufficient to dismiss activity. */
+      rdm_header_t unrelated;
+      if (packet.err == DMX_OK &&
+          rdm_read_header_with_lease(dmx_num, &response_lease, &unrelated)) {
+        ignored_dub_activity |=
+            response_lease.metadata.start_observed_us == dub_start;
+      }
       if (!dmx_pool_release_lease(dmx_num, &response_lease)) {
         ESP_LOGE(TAG, "Failed to release unrelated RDM frame");
         break;
@@ -362,6 +379,8 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
         response_valid =
             received >= lower && received <= upper;
         if (!response_valid) {
+          ignored_dub_activity |=
+            response_lease.metadata.start_observed_us == dub_start;
           if (!dmx_pool_release_lease(dmx_num, &response_lease)) {
             ESP_LOGE(TAG, "Failed to release out-of-range DUB response");
             break;
@@ -445,6 +464,12 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   }
 
   if (!response_valid) {
+    /* A timely no-BREAK DUB observation without a usable frame may be a
+     * damaged response, pool drop or noise. It is not proof of collision.
+     * Do not turn known out-of-range or unrelated replies into evidence.
+     * The bounded discovery search handles this ambiguity conservatively. */
+    const bool unusable_dub_activity = timely_dub_activity &&
+        !ignored_dub_activity;
     const bool restored =
         rdm_restore_tx_buffer(dmx_num, driver, old_data, packet_size);
 
@@ -455,9 +480,11 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
     rdm_controller_finish(dmx_num, driver);
 
     if (ack != NULL) {
-      if (discovery_request && invalid_response_seen) {
-        ack->err = restored ? packet.err : DMX_ERR_TIMEOUT;
-        ack->size = packet.size;
+      if (discovery_request && (invalid_response_seen || unusable_dub_activity)) {
+        ack->err = restored && invalid_response_seen
+            ? (packet.err == DMX_OK ? DMX_ERR_IMPROPER_SLOT : packet.err)
+            : DMX_ERR_TIMEOUT;
+        ack->size = invalid_response_seen ? packet.size : 0;
         ack->type = RDM_RESPONSE_TYPE_INVALID;
       } else {
         ack->err = DMX_ERR_TIMEOUT;
