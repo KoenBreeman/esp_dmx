@@ -227,6 +227,7 @@ typedef struct dmx_driver_t {
       size_t staged_limit;
       bool staged;
     } supported;
+    struct rdm_queue_t *queue;  /* Owned by root QUEUED_MESSAGE parameter. */
   } rdm;
   
   // DMX sniffer configuration

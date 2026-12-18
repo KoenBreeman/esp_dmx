@@ -13,6 +13,7 @@
 #include "endian.h"
 #include "rdm/include/types.h"
 #include "rdm/responder/include/utils.h"
+#include "rdm/responder/include/queue_internal.h"
 
 #if ESP_IDF_VERSION_MAJOR >= 5
 #include "esp_mac.h"  // TODO: Make this hardware agnostic
@@ -417,6 +418,7 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
          sizeof(driver->rx_staging_data));
   // RDM responder configuration
   driver->rdm.tn = 0;
+  driver->rdm.queue = NULL;
   memset(&driver->rdm.supported, 0, sizeof(driver->rdm.supported));
 
   // DMX sniffer configuration
@@ -574,6 +576,10 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
     return false;
   }
 
+  // Release raw queue payloads before freeing the root parameter storage.
+  rdm_queue_reset_locked(driver);
+  driver->rdm.queue = NULL;
+
   // Free root device parameters and its pointer array.
   for (size_t i = 0; i < driver->device.root.parameter_count; ++i) {
     dmx_parameter_t *parameter = driver->device.root.parameters[i];
@@ -701,6 +707,7 @@ bool dmx_driver_disable(dmx_port_t dmx_num) {
   }
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
+  if (ret) rdm_queue_reset_locked(driver);
   xSemaphoreGiveRecursive(driver->mux);
 
   if (ret) {

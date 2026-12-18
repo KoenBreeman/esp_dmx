@@ -68,6 +68,9 @@ if compile -fno-inline -c "$R/src/dmx/io.c" -o "$B/responder_io.o" &&
   run test_responder_overflow "$responder_test" "$B/responder_io.o" \
     "$R/src/rdm/responder.c" "$responder_info" "$responder_utils" \
     "$R/src/dmx/service.c" "$R/src/dmx/parameter.c"
+  run test_responder_queue_runtime "$HERE/tests/test_responder_queue_runtime.c" "$B/responder_io.o" \
+    "$R/src/rdm/responder.c" "$R/src/rdm/responder/queue_status.c" "$responder_utils" \
+    "$R/src/dmx/service.c" "$R/src/dmx/parameter.c"
   if compile -DNDEBUG -include "$HERE/mocks/noassert.h" -c \
       "$responder_utils" -o "$B/responder_utils_ndebug.o"; then
     run test_responder_overflow_ndebug "$responder_test" "$B/responder_io.o" \

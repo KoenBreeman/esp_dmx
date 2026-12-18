@@ -133,3 +133,13 @@ PIDs appear in the next enumeration. Removal of the addressed sub-device
 invalidates continuation. Generic lists still describe the addressed registry;
 application-specific identical sub-device capability lists and full 2025
 conformance are separate work. ACK_TIMER/QUEUED_MESSAGE are unchanged.
+
+Fix 17A adds a bounded responder queue for complete ACK/NACK responses.
+The production dispatcher, queue handler, codec and simulated TX_DONE
+exercise copied raw data, PID/CC/sub-device identity, priority and FIFO
+ordering, duplicates, full capacity, last-message replay, empty status,
+TX failure, lifecycle reset and port isolation. Legacy PID-only requests
+remain supported for root GET handlers without input parameters.
+Only completed responses can be queued; ACK_TIMER scheduling and reserving
+capacity before a deferred operation remain fix 17B. Neither host tests
+nor simulated TX_DONE constitute physical timing validation.

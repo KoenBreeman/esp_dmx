@@ -1,0 +1,173 @@
+/* Actual ISR, consumer, dispatcher, queue and codec; TX edges are simulated. */
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include "isr_driver.h"
+#include "rdm/responder.h"
+#include "rdm/lease_access.h"
+#include "dmx/hal/include/nvs.h"
+#include "rdm/responder/include/queue_internal.h"
+#include "test_framework.h"
+void dmx_uart_txfifo_reset(dmx_port_t p) { (void)p; }
+#include "lifecycle_extract.inc"
+
+static size_t tx_size;
+static bool fail_start, fail_done;
+static uint8_t tn, source;
+const rdm_uid_t *rdm_uid_get(dmx_port_t p) { (void)p; return &hm_driver.uid; }
+bool dmx_driver_is_accessible(dmx_port_t p) { return p == 0; }
+bool dmx_nvs_set(dmx_port_t p, rdm_sub_device_t s, rdm_pid_t pid,
+                 const void *data, size_t n) {
+  (void)p; (void)s; (void)pid; (void)data; (void)n; return true;
+}
+size_t dmx_send_num(dmx_port_t p, size_t n) {
+  (void)p; tx_size = n; return fail_start ? 0 : n;
+}
+bool dmx_wait_sent(dmx_port_t p, TickType_t t) { (void)p; (void)t; return !fail_done; }
+
+static void reset(size_t capacity) {
+  hm_reset(false);
+  hm_driver.uid = (rdm_uid_t){0x05e0, 0x01020304};
+  tx_size = 0; fail_start = fail_done = false; tn = 254; source = 9;
+  assert(rdm_register_queued_message(0, capacity, NULL, NULL));
+}
+static void cleanup(void) {
+  rdm_queue_reset_locked(&hm_driver);
+  hm_driver.rdm.queue = NULL;
+  for (size_t i = 0; i < hm_driver.device.root.parameter_count; ++i) {
+    dmx_parameter_t *p = hm_driver.device.root.parameters[i];
+    if (p->type == DMX_PARAMETER_TYPE_DYNAMIC) free(p->data);
+    free(p);
+  }
+  free(hm_driver.device.root.parameters);
+  hm_driver.device.root.parameters = NULL;
+  hm_driver.device.root.parameter_count = 0;
+}
+static bool poll(uint8_t status, uint16_t sd, size_t pdl) {
+  uint8_t f[260];
+  size_t n = rdm_build(f, pdl, RDM_CC_GET_COMMAND, false, RDM_PID_QUEUED_MESSAGE);
+  f[14] = source; f[15] = ++tn;
+  f[18] = sd >> 8; f[19] = (uint8_t)sd;
+  if (pdl) f[24] = status;
+  unsigned sum = 0;
+  for (size_t i = 0; i < n-2; ++i) sum += f[i];
+  f[n-2] = sum >> 8; f[n-1] = (uint8_t)sum;
+  isr_break(); isr_bytes(f,n);
+  assert(rdm_receive_request(0, 0));
+  bool sent = rdm_send_response(0);
+  CHECK(!hm_driver.rx_pending_rdm_valid && !hm_driver.rx_responder_snapshot);
+  CHECK(!hm_driver.rdm.queue->busy && !hm_driver.rdm.queue->staged);
+  CHECK(hm_guards == 0 && hm_leases == 0 && hm_mutex_depth == 0);
+  return sent;
+}
+static void response(rdm_pid_t pid, rdm_sub_device_t sd, rdm_cc_t cc,
+                     rdm_response_type_t type, uint8_t count,
+                     const uint8_t *pd, size_t pdl) {
+  rdm_header_t h = {0};
+  CHECK(rdm_read_header_from_data(hm_driver.dmx.data, tx_size, &h));
+  CHECK(h.pid == pid && h.sub_device == sd && h.cc == cc);
+  CHECK(h.response_type == type && h.message_count == count);
+  CHECK(h.tn == tn && h.pdl == pdl && tx_size == 26 + pdl);
+  CHECK(h.dest_uid.man_id == 0x05e0 && h.dest_uid.dev_id == (0x09090900u | source));
+  CHECK(rdm_uid_is_eq(&h.src_uid, &hm_driver.uid));
+  if (pdl) CHECK(memcmp(hm_driver.dmx.data + 24, pd, pdl) == 0);
+}
+static void nack(rdm_nr_t reason, rdm_sub_device_t sd, uint8_t count) {
+  uint8_t pd[] = {reason >> 8, reason & 0xFF};
+  response(RDM_PID_QUEUED_MESSAGE, sd, RDM_CC_GET_COMMAND_RESPONSE,
+           RDM_RESPONSE_TYPE_NACK_REASON, count, pd, 2);
+}
+static void t_raw_and_replay(void) {
+  reset(3);
+  uint8_t pd[] = {0x12, 0x34};
+  uint8_t want[] = {0x12, 0x34};
+  uint8_t fault[] = {0, RDM_NR_HARDWARE_FAULT};
+  CHECK(rdm_queue_push_response(0, 0x8001, 1, RDM_CC_GET_COMMAND_RESPONSE,
+                               RDM_RESPONSE_TYPE_ACK, 1, pd, 2));
+  pd[0] = 0; /* immutable, copied at enqueue */
+  CHECK(rdm_queue_push_response(0, 0x8001, RDM_SUB_DEVICE_ALL, RDM_CC_SET_COMMAND_RESPONSE,
+                               RDM_RESPONSE_TYPE_ACK, 2, NULL, 0));
+  CHECK(rdm_queue_push_response(0, 0x8002, 1, RDM_CC_SET_COMMAND_RESPONSE,
+                               RDM_RESPONSE_TYPE_NACK_REASON, 2, fault, 2));
+  CHECK(!rdm_queue_push_response(0, 0x8003, 0, RDM_CC_GET_COMMAND_RESPONSE,
+                                RDM_RESPONSE_TYPE_ACK, 0, NULL, 0));
+  CHECK(rdm_queue_pop(0) == 0 && rdm_queue_size(0) == 3);
+  CHECK(poll(RDM_STATUS_GET_LAST_MESSAGE, 0, 1));
+  response(RDM_PID_STATUS_MESSAGE, 0, RDM_CC_GET_COMMAND_RESPONSE,
+           RDM_RESPONSE_TYPE_ACK, 3, NULL, 0);
+  CHECK(rdm_queue_size(0) == 3);
+  CHECK(poll(RDM_STATUS_ERROR, 0, 1)); /* status threshold doesn't filter ready queue */
+  response(0x8001, RDM_SUB_DEVICE_ALL, RDM_CC_SET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_ACK, 2, NULL, 0);
+  source = 7; /* replay uses current requesting identity and TN */
+  CHECK(poll(RDM_STATUS_GET_LAST_MESSAGE, 0, 1));
+  response(0x8001, RDM_SUB_DEVICE_ALL, RDM_CC_SET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_ACK, 2, NULL, 0);
+  CHECK(rdm_queue_size(0) == 2 && rdm_queue_previous(0) == 0x8001);
+  CHECK(poll(RDM_STATUS_WARNING, 0, 1));
+  response(0x8002, 1, RDM_CC_SET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_NACK_REASON, 1, fault, 2);
+  CHECK(poll(RDM_STATUS_GET_LAST_MESSAGE, 0, 1));
+  response(0x8002, 1, RDM_CC_SET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_NACK_REASON, 1, fault, 2);
+  CHECK(poll(RDM_STATUS_ADVISORY, 0, 1));
+  response(0x8001, 1, RDM_CC_GET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_ACK, 0, want, 2);
+  CHECK(rdm_queue_size(0) == 0);
+  CHECK(poll(RDM_STATUS_ERROR, 0, 1));
+  response(RDM_PID_STATUS_MESSAGE, 0, RDM_CC_GET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_ACK, 0, NULL, 0);
+  CHECK(poll(RDM_STATUS_GET_LAST_MESSAGE, 0, 1));
+  response(RDM_PID_STATUS_MESSAGE, 0, RDM_CC_GET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_ACK, 0, NULL, 0);
+  cleanup();
+}
+static void t_failure_boundary_lifecycle(void) {
+  reset(2);
+  uint8_t pd[231]; memset(pd, 0xAB, sizeof pd);
+  CHECK(rdm_queue_push_response(0, 0x8001, 0, RDM_CC_GET_COMMAND_RESPONSE,
+                               RDM_RESPONSE_TYPE_ACK, 0, pd, 231));
+  CHECK(!rdm_queue_push_response(0, 0x8002, 0, RDM_CC_GET_COMMAND_RESPONSE,
+                               RDM_RESPONSE_TYPE_ACK, 0, pd, 232));
+  CHECK(!rdm_queue_push_response(0, 0x8002, 0, RDM_CC_GET_COMMAND_RESPONSE,
+                               RDM_RESPONSE_TYPE_ACK, 0, pd, SIZE_MAX));
+  CHECK(!rdm_queue_push_response(0, 0x8002, RDM_SUB_DEVICE_ALL, RDM_CC_GET_COMMAND_RESPONSE,
+                               RDM_RESPONSE_TYPE_ACK, 0, NULL, 0));
+  CHECK(!rdm_queue_push_response(0, 0x8002, 0, RDM_CC_SET_COMMAND_RESPONSE,
+                               RDM_RESPONSE_TYPE_NACK_REASON, 0, pd, 1));
+  CHECK(!rdm_queue_push_response(0, 0x8002, 0, RDM_CC_GET_COMMAND_RESPONSE,
+                               RDM_RESPONSE_TYPE_ACK_TIMER, 0, pd, 2));
+  CHECK(poll(RDM_STATUS_ERROR, 0, 2)); nack(RDM_NR_FORMAT_ERROR, 0, 1);
+  CHECK(poll(RDM_STATUS_NONE, 0, 1)); nack(RDM_NR_DATA_OUT_OF_RANGE, 0, 1);
+  CHECK(rdm_queue_size(0) == 1);
+  fail_start = true;
+  CHECK(!poll(RDM_STATUS_ERROR, 0, 1));
+  CHECK(rdm_queue_size(0) == 1 && !hm_driver.rdm.queue->last_valid);
+  fail_start = false; fail_done = true;
+  CHECK(!poll(RDM_STATUS_ERROR, 0, 1));
+  CHECK(rdm_queue_size(0) == 1 && !hm_driver.rdm.queue->last_valid);
+  fail_done = false;
+  CHECK(poll(RDM_STATUS_ERROR, 0, 1));
+  response(0x8001, 0, RDM_CC_GET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_ACK, 0, pd, 231);
+  CHECK(rdm_queue_size(0) == 0 && hm_driver.rdm.queue->last_valid);
+  CHECK(rdm_queue_push_response(0, 0x8002, 0, RDM_CC_GET_COMMAND_RESPONSE,
+                               RDM_RESPONSE_TYPE_ACK, 0, pd, 231));
+  CHECK(dmx_driver_disable(0));
+  CHECK(rdm_queue_size(0) == 0 && !hm_driver.rdm.queue->last_valid);
+  CHECK(!rdm_queue_push_response(0, 0x8002, 0, RDM_CC_GET_COMMAND_RESPONSE,
+                               RDM_RESPONSE_TYPE_ACK, 0, pd, 231));
+  CHECK(dmx_driver_enable(0));
+  CHECK(poll(RDM_STATUS_GET_LAST_MESSAGE, 0, 1));
+  response(RDM_PID_STATUS_MESSAGE, 0, RDM_CC_GET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_ACK, 0, NULL, 0);
+  cleanup();
+}
+static void t_saturation(void) {
+  reset(256);
+  for (int i=0; i<256; ++i)
+    CHECK(rdm_queue_push_response(0, 0x8001, 0, RDM_CC_GET_COMMAND_RESPONSE,
+                                   RDM_RESPONSE_TYPE_ACK, 0, NULL, 0));
+  CHECK(rdm_queue_size(0)==255);
+  CHECK(poll(RDM_STATUS_ERROR, 0, 1));
+  response(0x8001,0,RDM_CC_GET_COMMAND_RESPONSE,RDM_RESPONSE_TYPE_ACK,255,NULL,0);
+  CHECK(poll(RDM_STATUS_ERROR, 0, 1));
+  response(0x8001,0,RDM_CC_GET_COMMAND_RESPONSE,RDM_RESPONSE_TYPE_ACK,254,NULL,0);
+  cleanup();
+}
+int main(void) {
+  TF_RUN(t_raw_and_replay); TF_RUN(t_failure_boundary_lifecycle); TF_RUN(t_saturation);
+  return tf_finish(0,0,0);
+}

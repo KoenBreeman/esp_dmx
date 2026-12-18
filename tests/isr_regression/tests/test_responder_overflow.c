@@ -10,6 +10,7 @@
 #include "dmx/hal/include/nvs.h"
 #include "test_framework.h"
 void dmx_uart_txfifo_reset(dmx_port_t p) { (void)p; }
+#include "rdm/responder/include/queue_internal.h"
 #include "lifecycle_extract.inc"
 
 static size_t tx_size, tx_calls;

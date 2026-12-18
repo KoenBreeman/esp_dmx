@@ -9,6 +9,7 @@
 #include "rdm/include/types.h"
 #include "rdm/include/uid.h"
 #include "rdm/lease_access.h"
+#include "rdm/responder/include/queue_internal.h"
 
 /**
  * @brief Implementation of RDM response sending with explicit lease support.
@@ -301,6 +302,7 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     driver->rdm.supported.limit = driver->rdm.supported.staged_limit;
   }
   driver->rdm.supported.staged = false;
+  rdm_queue_finish_locked(driver, response_sent);
 
   // ALL SET handlers may update multiple devices, so there is no single device
   // context for an after-response callback. Skip callbacks for ALL requests.

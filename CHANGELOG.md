@@ -41,6 +41,8 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 
 - Paginate the generic SUPPORTED_PARAMETERS response (fix 16): up to 115 reported PIDs per page, intermediate ACK_OVERFLOW, final ACK; excluded minimum PIDs do not consume page space. Continuation advances only after TX completion. Reject oversize ACK input before narrowing and accept PDL 231. The local getter reports required bytes and copies only whole PIDs that fit.
 
+- Responder QUEUED_MESSAGE ready-response storage (fix 17A): preserve PID, command class, sub-device, response type and raw parameter data; priority ordering with FIFO ties, TX-confirmed dequeue and last-response replay. Legacy PID notifications remain supported for root GET handlers without input data. Deferred ACK_TIMER reservation/completion is not included.
+
 ### Compatibility and migration
 
 - Existing `dmx_receive()` / `dmx_receive_num()` and `rdm_send_response()` remain public; the timing and size semantics of receive have changed. The new APIs are not interchangeable with mixed reception on the same port.

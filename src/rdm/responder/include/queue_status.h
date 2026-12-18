@@ -46,11 +46,20 @@ bool rdm_register_queued_message(dmx_port_t dmx_num, uint32_t max_count,
  */
 bool rdm_queue_push(dmx_port_t dmx_num, rdm_pid_t pid);
 
+/** Queue an immutable, complete response (raw network-order parameter bytes).
+ * ACK and NACK_REASON GET/SET responses only. Higher priority values are sent
+ * first; equal priority is FIFO. Data is copied; false leaves the queue
+ * unchanged. Pending ACK_TIMER reservations are a separate operation.
+ */
+bool rdm_queue_push_response(dmx_port_t dmx_num, rdm_pid_t pid,
+    rdm_sub_device_t sub_device, rdm_cc_t cc, rdm_response_type_t type,
+    uint8_t priority, const void *pd, size_t pdl);
+
 /**
  * @brief Pops a parameter ID from the RDM queue, if it exists.
  *
  * @param dmx_num The DMX port number.
- * @return The PID popped from the RDM queue, or 0 if the queue is empty.
+ * @return The legacy PID popped, or 0 if empty or a complete response is at the head.
  */
 rdm_pid_t rdm_queue_pop(dmx_port_t dmx_num);
 
