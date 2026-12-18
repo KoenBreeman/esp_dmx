@@ -9,8 +9,8 @@
 #include "rdm/lease_access.h"
 #include "dmx/hal/include/nvs.h"
 #include "test_framework.h"
-#include "lifecycle_extract.inc"
 void dmx_uart_txfifo_reset(dmx_port_t p) { (void)p; }
+#include "lifecycle_extract.inc"
 
 static size_t tx_size, tx_calls;
 static bool fail_start, fail_done;

@@ -9,7 +9,7 @@
 static size_t rdm_write_ack_chunk(dmx_port_t dmx_num, const rdm_header_t *header,
                                   const char *format, const void *pd, size_t pdl,
                                   rdm_response_type_t response_type) {
-  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
+  // Caller holds the public API lifetime guard.
   assert(dmx_num < DMX_NUM_MAX);
   assert(header != NULL);
   assert(rdm_cc_is_request(header->cc));
@@ -39,6 +39,7 @@ static size_t rdm_write_ack_chunk(dmx_port_t dmx_num, const rdm_header_t *header
 
 size_t rdm_write_ack(dmx_port_t dmx_num, const rdm_header_t *header,
                      const char *format, const void *pd, size_t pdl) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   return rdm_write_ack_chunk(dmx_num, header, format, pd, pdl,
                              RDM_RESPONSE_TYPE_ACK);
 }
@@ -80,6 +81,7 @@ size_t rdm_write_ack_timer(dmx_port_t dmx_num, const rdm_header_t *header,
 
 size_t rdm_write_ack_overflow(dmx_port_t dmx_num, const rdm_header_t *header,
                               const char *format, const void *pd, size_t pdl) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   // Encode a single non-final chunk. The caller manages continuation.
   if (header == NULL || pdl == 0 ||
       (header->cc != RDM_CC_GET_COMMAND && header->cc != RDM_CC_SET_COMMAND)) {
