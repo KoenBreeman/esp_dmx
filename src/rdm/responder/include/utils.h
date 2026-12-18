@@ -85,12 +85,6 @@ size_t rdm_write_ack(dmx_port_t dmx_num, const rdm_header_t *header,
 size_t rdm_write_nack_reason(dmx_port_t dmx_num, const rdm_header_t *header,
                              rdm_nr_t nack_reason);
 
-/*
-// TODO: implement rdm_write_ack_timer()
-size_t rdm_write_ack_timer(dmx_port_t dmx_num, const rdm_header_t *header,
-                           TickType_t ready_ticks);
-*/
-
 /** Encode one non-final ACK_OVERFLOW chunk (1..231 bytes of input).
  * No queuing, automatic paging or transmission; returns encoded size or zero.
  */

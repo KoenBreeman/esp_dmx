@@ -140,6 +140,24 @@ exercise copied raw data, PID/CC/sub-device identity, priority and FIFO
 ordering, duplicates, full capacity, last-message replay, empty status,
 TX failure, lifecycle reset and port isolation. Legacy PID-only requests
 remain supported for root GET handlers without input parameters.
-Only completed responses can be queued; ACK_TIMER scheduling and reserving
-capacity before a deferred operation remain fix 17B. Neither host tests
-nor simulated TX_DONE constitute physical timing validation.
+Fix 17B adds explicit deferred completion. Neither host tests nor simulated
+TX_DONE constitute physical timing validation.
+
+In a unicast GET/SET handler, call rdm_defer_response(port, header, ms, &token)
+using the original header. Return its nonzero encoded size directly. If it
+returns zero, send an appropriate NACK (e.g. BUFFER_FULL for capacity).
+Keep a separate token per operation and copy required input before returning.
+Start application work after rdm_send_response succeeds and the timer was
+actually sent. The existing parameter callback alone does not confirm TX.
+Call rdm_complete_response(port, token, type, raw_pd, pdl) in task context.
+Completion publishes once at priority 255. No driver worker or timer is added.
+
+The delay rounds up to 100 ms units and doubles as an application deadline
+starting at confirmed TX. A poll, queue size query, new reservation or
+completion processes elapsed deadlines. Late work is rejected and an
+expired request becomes a queued HARDWARE_FAULT. Reserved slots do not
+count as ready. Each outstanding operation allocates metadata and 231 PD
+bytes before encoding. The payload remains allocated until dequeue/reset.
+Disable and delete discard reservations. Tests exercise concurrent tickets,
+out-of-order completion, GET/SET identity, delay bounds, early polls, full
+queue, failed TX, replaced responses, expiry, reset and duplicate completion.

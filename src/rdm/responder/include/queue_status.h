@@ -46,6 +46,24 @@ bool rdm_register_queued_message(dmx_port_t dmx_num, uint32_t max_count,
  */
 bool rdm_queue_push(dmx_port_t dmx_num, rdm_pid_t pid);
 
+/** From a unicast GET/SET handler, return this result directly. Supply the
+ * original header, an estimate of 1..6553500 ms (rounded up to 100 ms), and
+ * storage for an opaque token. Zero return means no reservation, so send
+ * an appropriate NACK instead. Start work only after successful dispatch.
+ * Capacity and maximum PD storage are reserved before encoding ACK_TIMER.
+ * Only ready responses contribute to Message Count. No worker is started.
+ */
+size_t rdm_defer_response(dmx_port_t dmx_num, const rdm_header_t *header,
+                          uint32_t delay_ms, uint64_t *token);
+
+/** Complete once after confirmed timer TX, in task context. Raw network
+ * bytes, ACK or two-byte NACK_REASON. On expiry the next queue poll, size
+ * query, reservation or completion converts the request to HARDWARE_FAULT.
+ * Disable/delete invalidate tokens. No request pointer is retained.
+ */
+bool rdm_complete_response(dmx_port_t dmx_num, uint64_t token,
+                           rdm_response_type_t type, const void *pd, size_t pdl);
+
 /** Queue an immutable, complete response (raw network-order parameter bytes).
  * ACK and NACK_REASON GET/SET responses only. Higher priority values are sent
  * first; equal priority is FIFO. Data is copied; false leaves the queue

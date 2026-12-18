@@ -75,7 +75,16 @@ class QueuedMessageRegressionTests(unittest.TestCase):
         self.assertIn("rdm_read_pd_with_lease(", handler)
         self.assertIn("RDM_NR_FORMAT_ERROR", handler)
         self.assertIn("RDM_NR_DATA_OUT_OF_RANGE", handler)
-        self.assertIn("rdm_queue_pop(dmx_num)", handler)
+        self.assertNotIn("rdm_queue_pop(", handler)
+        self.assertNotIn("rdm_queue_remove_head(", handler)
+        self.assertIn("header->pdl != 1", handler)
+        self.assertIn("rdm_queue_stage(dmx_num, driver, header, &reply, true)", handler)
+        internal = (ROOT / "src/rdm/responder/include/queue_internal.h").read_text(encoding="utf-8")
+        self.assertIn("if (sent && queue->staged)", internal)
+        self.assertIn("if (queue->staged_pop) rdm_queue_remove_head(queue)", internal)
+        dispatch = (ROOT / "src/rdm/responder.c").read_text(encoding="utf-8")
+        self.assertLess(dispatch.index("response_sent = dmx_wait_sent("),
+                        dispatch.index("rdm_queue_finish_locked(driver, response_sent)"))
         self.assertIn("RDM_PID_STATUS_MESSAGE", handler)
 
     def test_queued_message_checks_missing_definition_and_handler(self):
@@ -85,8 +94,8 @@ class QueuedMessageRegressionTests(unittest.TestCase):
         handler = source.split("static size_t rdm_rhd_get_queued_message(", 1)[1]
         handler = handler.split("\n}", 1)[0]
 
-        self.assertIn("response_definition == NULL", handler)
-        self.assertIn("response_definition->get.handler == NULL", handler)
+        self.assertIn("legacy && legacy->get.handler", handler)
+        self.assertIn("status && status->get.handler", handler)
         self.assertIn("RDM_NR_HARDWARE_FAULT", handler)
 
 

@@ -233,6 +233,10 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
         packet_size = rdm_write_nack_reason(
             dmx_num, &header, RDM_NR_UNSUPPORTED_COMMAND_CLASS);
       } else {
+        rdm_queue_t *const q = driver->rdm.queue;
+        if (q && !rdm_uid_is_broadcast(&header.dest_uid) &&
+            (header.cc == RDM_CC_GET_COMMAND || header.cc == RDM_CC_SET_COMMAND))
+          q->active_request = &header;
         // Call the response handler for the parameter, passing the RDM lease
         if (header.cc == RDM_CC_SET_COMMAND) {
           packet_size = def->set.handler(dmx_num, def, &header, current_lease);
@@ -241,6 +245,15 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
           packet_size = def->get.handler(dmx_num, def, &header, current_lease);
         }
 
+        if (q) {
+          q->active_request = NULL;
+          if (q->provisional &&
+              (packet_size != sizeof(q->timer_frame) ||
+               memcmp(q->timer_frame, driver->dmx.data, sizeof(q->timer_frame)) != 0)) {
+            rdm_timer_finish_locked(q, false, 0);
+            packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_HARDWARE_FAULT);
+          }
+        }
         // Validate the response
         if (header.pid == RDM_PID_DISC_UNIQUE_BRANCH &&
             ((packet_size > 0 && packet_size < 17) || packet_size > 24)) {
@@ -302,6 +315,8 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     driver->rdm.supported.limit = driver->rdm.supported.staged_limit;
   }
   driver->rdm.supported.staged = false;
+  if (driver->rdm.queue && driver->rdm.queue->provisional)
+    rdm_timer_finish_locked(driver->rdm.queue, response_sent, dmx_timer_get_micros_since_boot());
   rdm_queue_finish_locked(driver, response_sent);
 
   // ALL SET handlers may update multiple devices, so there is no single device

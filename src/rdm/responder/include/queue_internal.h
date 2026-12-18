@@ -24,7 +24,18 @@ typedef struct {
   uint8_t pd[RDM_PD_SIZE_MAX];
 } rdm_queue_reply_t;
 
+typedef struct rdm_deferred {
+  struct rdm_deferred *next;
+  uint64_t token;
+  int64_t deadline;
+  rdm_queue_entry_t entry;
+} rdm_deferred_t;
+
 typedef struct rdm_queue_t {
+  const rdm_header_t *active_request;
+  rdm_deferred_t *provisional, *waiting;
+  uint16_t reserved;
+  uint8_t timer_frame[28];
   uint16_t tail, max_size, count;
   rdm_pid_t previous;
   bool busy, staged, staged_pop, last_valid;
@@ -45,6 +56,25 @@ static inline void rdm_queue_remove_head(rdm_queue_t *queue) {
   --queue->count;
 }
 
+static inline void rdm_discard_deferred(rdm_deferred_t *item) {
+  free(item->entry.pd);
+  free(item);
+}
+
+static inline void rdm_timer_finish_locked(rdm_queue_t *q, bool sent, int64_t now) {
+  rdm_deferred_t *item = q->provisional;
+  if (!item) return;
+  q->provisional = NULL;
+  if (sent) {
+    item->deadline += now;
+    item->next = q->waiting;
+    q->waiting = item;
+  } else {
+    --q->reserved;
+    rdm_discard_deferred(item);
+  }
+}
+
 /* Commit only the staged response that was successfully transmitted. The
  * caller owns mux and calls this before any application callback. */
 static inline void rdm_queue_finish_locked(dmx_driver_t *driver, bool sent) {
@@ -63,6 +93,14 @@ static inline void rdm_queue_finish_locked(dmx_driver_t *driver, bool sent) {
 static inline void rdm_queue_reset_locked(dmx_driver_t *driver) {
   rdm_queue_t *queue = driver->rdm.queue;
   if (!queue) return;
+  queue->active_request = NULL;
+  rdm_timer_finish_locked(queue, false, 0);
+  while (queue->waiting) {
+    rdm_deferred_t *item = queue->waiting;
+    queue->waiting = item->next;
+    rdm_discard_deferred(item);
+  }
+  queue->reserved = 0;
   while (queue->count) rdm_queue_remove_head(queue);
   queue->tail = queue->previous = 0;
   queue->last_valid = queue->busy = queue->staged = queue->staged_pop = false;

@@ -71,14 +71,6 @@ size_t rdm_write_nack_reason(dmx_port_t dmx_num, const rdm_header_t *header,
   return rdm_write(dmx_num, &response_header, "w", &nack_reason);
 }
 
-size_t rdm_write_ack_timer(dmx_port_t dmx_num, const rdm_header_t *header,
-                           TickType_t ready_ticks) {
-  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
-  (void)header;
-  (void)ready_ticks;
-  return 0;  // TODO: implement write_ack_timer()
-}
-
 size_t rdm_write_ack_overflow(dmx_port_t dmx_num, const rdm_header_t *header,
                               const char *format, const void *pd, size_t pdl) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
