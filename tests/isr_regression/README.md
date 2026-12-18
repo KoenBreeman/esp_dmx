@@ -161,3 +161,14 @@ bytes before encoding. The payload remains allocated until dequeue/reset.
 Disable and delete discard reservations. Tests exercise concurrent tickets,
 out-of-order completion, GET/SET identity, delay bounds, early polls, full
 queue, failed TX, replaced responses, expiry, reset and duplicate completion.
+
+Fix 18 uses the production dmx_send_num and extracted UART TX_DONE path.
+The host supplies deterministic timer wakeups, completion times and a mock
+UART inversion edge. Check short and full frames, both DMX/RDM directions,
+discovery with and without BREAK, the longer controller waits, disable/enable,
+timeouts and early notifications. Controller BREAKs use a 1204 us minimum
+plus one microsecond of quantization margin. The first send after installation
+has no previous local BREAK. A fresh installation does not inherit timing
+from a deleted instance. Responder timing stays request-relative.
+Verify actual BREAK edges on a logic analyzer using repeated short frames
+and mixed traffic. Host time does not measure electrical timing or ISR jitter.

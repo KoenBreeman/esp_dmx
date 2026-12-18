@@ -196,6 +196,7 @@ typedef struct dmx_driver_t {
     int progress;  // The progress of the current packet.
     dmx_err_t err;  // Error associated with the most recently received frame.
     rdm_pid_t last_controller_pid;  // The PID of the last controller-generated packet.
+    int64_t next_controller_break_us;  // Local TX floor, independent of RX and EOP.
     int64_t controller_eop_timestamp;  // The timestamp (in microseconds since boot) of the end-of-packet of the last controller-generated packet.
     rdm_pid_t last_responder_pid;  // The PID of the last responder-generated packet.
     bool responder_sent_last;  // True if the last packet was a responder-generated packet.

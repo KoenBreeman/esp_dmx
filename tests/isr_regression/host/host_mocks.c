@@ -86,8 +86,11 @@ bool dmx_driver_is_enabled(dmx_port_t p) { return p == 0 && hm_driver.is_enabled
 int64_t dmx_timer_get_micros_since_boot(void) { return hm_now_us; }
 void dmx_timer_stop(dmx_port_t p) { (void)p; ++hm_timer_stops; }
 void dmx_timer_start(dmx_port_t p) { (void)p; }
-void dmx_timer_set_counter(dmx_port_t p, uint64_t c) { (void)p; (void)c; }
-void dmx_timer_set_alarm(dmx_port_t p, uint64_t a, bool r) { (void)p; (void)a; (void)r; }
+uint64_t hm_timer_counter, hm_timer_alarm;
+int64_t hm_break_at;
+unsigned hm_break_count;
+void dmx_timer_set_counter(dmx_port_t p, uint64_t c) { (void)p; hm_timer_counter = c; }
+void dmx_timer_set_alarm(dmx_port_t p, uint64_t a, bool r) { (void)p; hm_timer_alarm = a; (void)r; }
 /* ---- fake UART ---- */
 int dmx_uart_get_interrupt_status(dmx_port_t p) { (void)p; return (int)hm_hw_status; }
 void dmx_uart_clear_interrupt(dmx_port_t p, int m) { (void)p; hm_hw_status &= ~(uint32_t)m; }
@@ -102,4 +105,7 @@ void dmx_uart_rxfifo_reset(dmx_port_t p) { (void)p; hm_fifo_len = 0; }
 void dmx_uart_set_rts(dmx_port_t p, int v) { (void)p; hm_rts = v; }
 int dmx_uart_get_rts(dmx_port_t p) { (void)p; return hm_rts; }
 void dmx_uart_write_txfifo(dmx_port_t p, const void *b, int *s) { (void)p; (void)b; (void)s; }
-void dmx_uart_invert_tx(dmx_port_t p, int i) { (void)p; (void)i; }
+void dmx_uart_invert_tx(dmx_port_t p, int i) {
+  (void)p;
+  if (i) { hm_break_at = hm_now_us; ++hm_break_count; }
+}

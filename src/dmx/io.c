@@ -16,6 +16,9 @@
 #include <stdlib.h>
 #include <limits.h>
 
+// ANSI E1.11-2024 Table 6. Allow one extra tick for microsecond quantization.
+enum { DMX_TX_BREAK_SPACING_US = 1204 + 1 };
+
 static bool dmx_pending_rdm_store(dmx_port_t port, dmx_driver_t *driver,
                                   dmx_rx_lease_t *lease);
 
@@ -926,10 +929,21 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
   int64_t timer_elapsed;
   const TaskHandle_t this_task_handle = xTaskGetCurrentTaskHandle();
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  const int64_t timing_origin = response != NULL
+  int64_t timing_origin = response != NULL
       ? response->metadata.completion_observed_us
       : driver->dmx.controller_eop_timestamp;
-  timer_elapsed = dmx_timer_get_micros_since_boot() - timing_origin;
+  const int64_t now_us = dmx_timer_get_micros_since_boot();
+  timer_elapsed = now_us - timing_origin;
+  // Wait once for the later of the two limits. A responder always keeps
+  // its request-relative window, including a no-BREAK discovery reply.
+  if (is_controller && driver->dmx.next_controller_break_us > now_us) {
+    const int64_t remaining = driver->dmx.next_controller_break_us - now_us;
+    if (remaining > timer_alarm - timer_elapsed) {
+      timing_origin = now_us;
+      timer_elapsed = 0;
+      timer_alarm = remaining;
+    }
+  }
   if (timer_elapsed < timer_alarm) {
     dmx_timer_set_counter(dmx_num, timer_elapsed);
     dmx_timer_set_alarm(dmx_num, timer_alarm, false);
@@ -959,11 +973,9 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
   timer_elapsed = dmx_timer_get_micros_since_boot() - timing_origin;
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
-  /* A notification must never bypass the minimum RDM timing. */
+  // The wait already stopped its timer. An early notification cannot
+  // authorize either a short controller interval or a premature response.
   if (timer_elapsed < timer_alarm) {
-    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-    dmx_timer_stop(dmx_num);
-    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
     xSemaphoreGiveRecursive(driver->mux);
     return 0;
   }
@@ -1060,6 +1072,12 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
     dmx_timer_set_alarm(dmx_num, tx_break_len, true);
     dmx_uart_invert_tx(dmx_num, 1);
     dmx_timer_start(dmx_num);
+    if (is_controller) {
+      // Sample after asserting BREAK and starting its timer. RX activity,
+      // failed attempts and disable/enable must not shorten this interval.
+      driver->dmx.next_controller_break_us =
+          dmx_timer_get_micros_since_boot() + DMX_TX_BREAK_SPACING_US;
+    }
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
   }
 

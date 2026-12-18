@@ -45,6 +45,8 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 
 - Add opt-in responder ACK_TIMER reservations (fix 17B). Commit only on confirmed transmission, then complete by token through QUEUED_MESSAGE. Expired reservations produce a queued HARDWARE_FAULT on demand. Update source regression checks for the TX-confirmed dequeue introduced in 17A.
 
+- Enforce controller BREAK spacing on short DMX packets and transitions to RDM requests (fix 18). Use the later of the existing turnaround limit and 1204 us plus one microsecond of clock margin since the previous local controller BREAK. Preserve responder timing and no-BREAK discovery responses.
+
 ### Compatibility and migration
 
 - Existing `dmx_receive()` / `dmx_receive_num()` and `rdm_send_response()` remain public; the timing and size semantics of receive have changed. The new APIs are not interchangeable with mixed reception on the same port.

@@ -400,6 +400,7 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   driver->dmx.status = DMX_STATUS_IDLE;
   driver->dmx.progress = DMX_PROGRESS_STALE;
   driver->dmx.last_controller_pid = 0;
+  driver->dmx.next_controller_break_us = 0;
   driver->dmx.controller_eop_timestamp = 0;
   driver->rx_start_observed_us = 0;
   driver->rx_request_observed_us = 0;

@@ -1,6 +1,11 @@
 /* Force-included: tiny compatibility shims for IDF macros missing from the
  * repository's own host mocks. */
 #pragma once
+#ifdef DMX_TEST_TX_SPACING
+#include "freertos/FreeRTOS.h"
+BaseType_t hm_spacing_wait(void);
+#define xTaskNotifyWait(entry, exit_mask, value, ticks) hm_spacing_wait()
+#endif
 #ifndef ESP_LOGD
 #define ESP_LOGD(tag, ...) ((void)(tag))
 #endif
