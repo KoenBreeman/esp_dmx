@@ -264,6 +264,9 @@ typedef struct dmx_driver_t {
       unsigned int sub_devices;  // The number of parameters supported by sub-devices.
       unsigned int staged;  // The number of non-volatile parameters waiting to be committed to non-volatile storage.
     } parameter_count;  // Parameter counts for various purposes.
+    // Non-owning index of addresses 1..index_capacity, protected by mux.
+    dmx_device_t **index;
+    size_t index_capacity;
     dmx_device_t root;  // The root device of the RDM driver.
   } device;
 } dmx_driver_t;

@@ -53,5 +53,9 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic \
 echo ""
 
 echo "======================================"
+echo "Building and running: per-port sub-device index..."
+cc -std=c11 -Wall -Wextra -Werror -pedantic -DDMX_HOST_TEST=1 \
+  -Itests -Isrc tests/rdm_subdevice_index_test.c -o /tmp/esp_dmx_index_test
+/tmp/esp_dmx_index_test
 echo "All RDM Sub-device tests passed!"
 echo "======================================"

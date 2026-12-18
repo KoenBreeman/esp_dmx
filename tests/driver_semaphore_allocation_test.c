@@ -108,11 +108,11 @@ void *dmx_parameter_get_data(
 
 int esp_efuse_mac_get_default(uint8_t *mac)
 {
-    for (size_t i = 0; i < 6; ++i) mac[i] = 0;
+    for (size_t i = 0; i < 6; ++i) mac[i] = (uint8_t)(0x10 + i);
     return 0;
 }
 
-/* RDM registration stubs: these paths must not execute in this test. */
+/* Stub default registrations during successful install/delete cycles. */
 bool rdm_register_disc_unique_branch(dmx_port_t p, rdm_callback_t cb, void *c)
 { (void)p; (void)cb; (void)c; return true; }
 bool rdm_register_disc_mute(dmx_port_t p, rdm_callback_t cb, void *c)
@@ -209,6 +209,24 @@ int main(void)
     for (unsigned mask = 1; mask < (1U << ALLOCATION_COUNT); ++mask) {
         run_case(mask, false);
         run_case(mask, true);
+    }
+    /* Leave a populated index for driver_delete to destroy. */
+    failure_mask = 0;
+    for (unsigned cycle = 0; cycle < 3; ++cycle) {
+        dmx_config_t config = {0};
+        allocation_attempts = allocated_mask = deleted_mask = 0;
+        free_count = 0;
+        assert(dmx_driver_install(DMX_NUM_0, &config, NULL, 0));
+        assert(dmx_driver[0]->uid.dev_id == 0x12131415U);
+        assert(!dmx_driver[0]->device.index);
+        assert(!dmx_driver[0]->device.index_capacity);
+        assert(!dmx_device_get(0, 512));
+        assert(dmx_sub_device_set_index_capacity(0, 512));
+        assert(dmx_device_add(0, 512));
+        assert(dmx_device_get(0, 512));
+        assert(dmx_driver_delete(DMX_NUM_0));
+        assert(!dmx_driver_is_installed(DMX_NUM_0));
+        assert(deleted_mask == allocated_mask && free_count == 1);
     }
     return 0;
 }

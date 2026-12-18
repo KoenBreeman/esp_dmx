@@ -12,6 +12,8 @@
 static bool (*volatile install_probe)(dmx_port_t, const dmx_config_t *,
                                       const dmx_personality_t *, int) =
     dmx_driver_install;
+static bool (*volatile index_probe)(dmx_port_t, size_t) =
+    dmx_sub_device_set_index_capacity;
 static bool (*volatile send_probe)(dmx_port_t) = rdm_send_response;
 #if CONFIG_DMX_RDM_TRACE_DEPTH > 0
 static bool (*volatile pop_probe)(dmx_port_t, rdm_response_trace_t *,
@@ -52,6 +54,7 @@ static dmx_rx_frame_metadata_t rdm_metadata(void) {
 
 void app_main(void) {
   (void)install_probe;
+  (void)index_probe;
   (void)send_probe;
 #if CONFIG_DMX_RDM_TRACE_DEPTH > 0
   (void)pop_probe;

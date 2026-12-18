@@ -8,6 +8,8 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 
 ### Added
 
+- Optional per-port sub-device index via `dmx_sub_device_set_index_capacity(port, highest)` in `dmx/include/parameter.h`. Zero keeps list-only lookup. Allocation failure preserves the current lookup mode. Device ownership and enumeration order are unchanged.
+
 - Add opt-in shared manufacturer PID enumeration for the built-in SUPPORTED_PARAMETERS responder (fix 22A). The root hides shared prototypes, and sub-devices page through them in registration order. Per-device enumeration remains the default.
 
 - Exercise responder trace wraparound at depths 1, 2, 32 and 64 on host. Verify ESP-IDF trace linkage, per-port sizes and UART ISR placement at default depth, 1, 32 and 64 (fix 20C).
@@ -31,6 +33,8 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 - Preserve eligible response-free UID broadcasts across subsequent DMX frames or RDM requests (fix 09). Targeted SET, DISC_MUTE and DISC_UN_MUTE may be dispatched once without a response. Unicast and DUB remain subject to current request identity and timing.
 
 ### Fixed
+
+- Read the MAC-derived RDM device ID without an unaligned 32-bit load during driver installation.
 
 - RX buffer ownership, first-byte capture, lifetime and cleanup races addressed in the receive-architecture series.
 - DMX starvation from unconsumed RDM frames on receive-only ports when DMX-only mode is selected (fix 06).

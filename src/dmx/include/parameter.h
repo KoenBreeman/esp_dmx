@@ -18,6 +18,19 @@ extern "C" {
 #endif
 
 /**
+ * @brief Optionally index sub-devices 1..highest on one installed port.
+ *
+ * Call during setup, outside ISR context. Zero disables the index (default).
+ * Each slot costs one pointer. Gaps are allowed. Higher addresses continue
+ * to use the ordered list. No device is created or removed by this call.
+ * A failed allocation leaves the old index (or list-only lookup) intact.
+ * Resizing temporarily needs space for both tables.
+ *
+ * @return false on invalid port, highest > 512, lock or allocation failure.
+ */
+bool dmx_sub_device_set_index_capacity(dmx_port_t dmx_num, size_t highest);
+
+/**
  * @brief Gets the number of sub-devices that are supported.
  *
  * @param dmx_num The DMX port number.

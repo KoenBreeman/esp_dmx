@@ -1,6 +1,7 @@
 
 #include "dmx/include/service.h"
 
+#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -74,7 +75,7 @@ static bool dmx_device_reserve_parameters(dmx_device_t *device,
       realloc(device->parameters, new_capacity * sizeof(*new_parameters));
 
   if (new_parameters == NULL) {
-    DMX_ERR("failed to grow parameter array");
+    DMX_ERR("%s", "failed to grow parameter array");
     return false;
   }
 
@@ -84,8 +85,39 @@ static bool dmx_device_reserve_parameters(dmx_device_t *device,
   return true;
 }
 
+bool dmx_sub_device_set_index_capacity(dmx_port_t dmx_num, size_t highest) {
+  if (dmx_num >= DMX_NUM_MAX || highest >= RDM_SUB_DEVICE_MAX) return false;
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY) != pdTRUE) return false;
+
+  if (highest != driver->device.index_capacity) {
+    dmx_device_t **table = NULL;
+    if (highest != 0) {
+      table = calloc(highest, sizeof(*table));
+      if (table == NULL) {
+        xSemaphoreGiveRecursive(driver->mux);
+        return false;
+      }
+      for (dmx_device_t *p = driver->device.root.next; p && p->num <= highest;
+           p = p->next) {
+        table[p->num - 1] = p;
+      }
+    }
+    free(driver->device.index);
+    driver->device.index = table;
+    driver->device.index_capacity = highest;
+  }
+  xSemaphoreGiveRecursive(driver->mux);
+  return true;
+}
+
+// Caller holds the recursive driver mutex. The list owns all devices.
 static dmx_device_t *dmx_device_find(dmx_driver_t *driver,
                                     dmx_device_num_t device_num) {
+  if (device_num > 0 && device_num <= driver->device.index_capacity) {
+    return driver->device.index[device_num - 1];
+  }
   dmx_device_t *device = &driver->device.root;
 
   while (device != NULL && device->num != device_num) {
@@ -102,7 +134,11 @@ dmx_device_t *dmx_device_get(dmx_port_t dmx_num,
   assert(device_num < RDM_SUB_DEVICE_MAX);
   assert(dmx_driver_is_accessible(dmx_num));
 
-  return dmx_device_find(dmx_driver[dmx_num], device_num);
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY) != pdTRUE) return NULL;
+  dmx_device_t *device = dmx_device_find(driver, device_num);
+  xSemaphoreGiveRecursive(driver->mux);
+  return device;
 }
 
 static dmx_device_t *dmx_device_create(dmx_port_t dmx_num,
@@ -115,7 +151,7 @@ static dmx_device_t *dmx_device_create(dmx_port_t dmx_num,
 
   dmx_device_t *new_device = calloc(1, sizeof(*new_device));
   if (new_device == NULL) {
-    DMX_ERR("failed to allocate memory for sub-device");
+    DMX_ERR("%s", "failed to allocate memory for sub-device");
     return NULL;
   }
 
@@ -137,6 +173,9 @@ static dmx_device_t *dmx_device_create(dmx_port_t dmx_num,
 
   new_device->next = current->next;
   current->next = new_device;
+  if (device_num > 0 && device_num <= driver->device.index_capacity) {
+    driver->device.index[device_num - 1] = new_device;
+  }
 
   return new_device;
 }
@@ -191,6 +230,9 @@ bool dmx_device_remove(dmx_port_t dmx_num, dmx_device_num_t device_num) {
 
   dmx_device_t *removed = previous->next;
   previous->next = removed->next;
+  if (device_num > 0 && device_num <= driver->device.index_capacity) {
+    driver->device.index[device_num - 1] = NULL;
+  }
 
   for (size_t i = 0; i < removed->parameter_count; ++i) {
     if (removed->parameters[i]->type ==
@@ -266,7 +308,7 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
 
   dmx_parameter_t *parameter = calloc(1, sizeof(*parameter));
   if (parameter == NULL) {
-    DMX_ERR("failed to allocate parameter");
+    DMX_ERR("%s", "failed to allocate parameter");
     goto cleanup;
   }
 
@@ -277,7 +319,7 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
         parameter->data = malloc(size);
         if (parameter->data == NULL) {
           free(parameter);
-          DMX_ERR("parameter data allocation error");
+          DMX_ERR("%s", "parameter data allocation error");
           goto cleanup;
         }
 

@@ -204,6 +204,7 @@ static void shared_device(uint16_t sd) {
 
 static void t_shared(void) {
   reset(0);
+  CHECK(dmx_sub_device_set_index_capacity(0, 512));
   uint16_t addresses[512];
   hm_driver.device.parameter_count.sub_devices = 8;
   add(0, RDM_PID_DEVICE_LABEL);
@@ -241,6 +242,7 @@ static void t_shared(void) {
   CHECK(!request(RDM_PID_SUPPORTED_PARAMETERS, 512, 9, 1, 0));
   fail_done = false;
   CHECK(rdm_set_shared_subdevice_pid_range(0, 0x8001, 0x8200));
+  CHECK(dmx_sub_device_set_index_capacity(0, 104));
   page(512, 9, 1, 115, 115, true);
   page(512, 9, 1, 230, 115, true);
   page(512, 9, 1, 345, 115, true);
@@ -253,6 +255,7 @@ static void t_shared(void) {
   page(512, 9, 1, 115, 1, false);
   CHECK(rdm_set_shared_subdevice_pid_range(0, 0, 0));
   page(512, 9, 1, 511, 1, false);
+  CHECK(dmx_sub_device_set_index_capacity(0, 0));
   CHECK(!hm_guards && !hm_mutex_depth && !hm_leases);
   cleanup();
 }

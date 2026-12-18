@@ -315,7 +315,9 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   // Set the device ID based on the device's MAC address
   uint8_t mac[8];
   esp_efuse_mac_get_default(mac);
-  driver->uid.dev_id = bswap32(*(uint32_t *)(mac + 2));
+  uint32_t mac_tail;
+  memcpy(&mac_tail, mac + 2, sizeof(mac_tail));
+  driver->uid.dev_id = bswap32(mac_tail);
 #else
   // Set the device ID based on what the user set in the kconfig
   driver->uid.dev_id = RDM_UID_DEVICE_UID;
@@ -326,6 +328,8 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   driver->tx_mab_len = RDM_MAB_LEN_US;
 
   // Initialize the root device.
+  driver->device.index = NULL;
+  driver->device.index_capacity = 0;
   driver->device.root.num = RDM_SUB_DEVICE_ROOT;
   driver->device.root.next = NULL;
   driver->device.root.parameter_count = 0;
@@ -598,6 +602,8 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
   }
 
   free(driver->device.root.parameters);
+
+  free(driver->device.index);
 
   // Free all sub-devices and their parameters.
   dmx_device_t *device = driver->device.root.next;

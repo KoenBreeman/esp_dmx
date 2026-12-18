@@ -118,6 +118,7 @@ set_property(TARGET dmx_io_offset_test APPEND_STRING
 # Runtime semaphore-allocation fault injection against the production driver.
 add_executable(driver_semaphore_allocation_test
     driver_semaphore_allocation_test.c
+    ../src/dmx/service.c
     ../src/dmx/driver.c
     ../src/dmx/rx_pool.c
 )
