@@ -47,14 +47,14 @@ void dmx_uart_write_txfifo(dmx_port_t p, const void *buf, int *size) { assert(p 
 void dmx_uart_enable_interrupt(dmx_port_t p, int mask) { (void)mask; assert(p == 0); }
 BaseType_t xTaskNotifyFromISR(TaskHandle_t t, uint32_t value, eNotifyAction a, BaseType_t *woken) { assert(t == &waiter && value == DMX_OK && a == eSetValueWithOverwrite); ++notifications; *woken = pdTRUE; return pdTRUE; }
 BaseType_t xSemaphoreGiveFromISR(SemaphoreHandle_t s, BaseType_t *woken) { assert(s == &event); ++start_events; *woken = pdTRUE; return pdTRUE; }
-static void arm(uint64_t counter, uint64_t alarm) { dmx_timer_set_counter(0, counter); dmx_timer_set_alarm(0, alarm, false); dmx_timer_start(0); assert(running); }
+static void arm(uint64_t counter, uint64_t alarm, dmx_timer_phase_t phase) { dmx_timer_set_counter(0, counter); dmx_timer_set_alarm(0, alarm, false); dmx_timer_start(0, phase); assert(running); }
 int main(void) {
   assert(dmx_timer_init(0, &driver, 0));
   driver.rx_controller_start = &event;
   driver.task_waiting = &waiter;
   now = 1000;
   driver.controller_start_deadline_us = 6000;
-  arm(0, 5000);
+  arm(0, 5000, DMX_TIMER_CONTROLLER_SOP);
   interrupt_at(1100);
   assert(running && start_events == 0 && alarm_value == 4900);
   interrupt_at(5999);
@@ -69,7 +69,9 @@ int main(void) {
   driver.dmx.progress = DMX_PROGRESS_IN_BREAK;
   driver.tx_mab_len = 12;
   driver.dmx.size = 26;
-  arm(0, 176);
+  arm(0, 176, DMX_TIMER_TX_BREAK);
+  dmx_timer_cancel(0, DMX_TIMER_CONTROLLER_SOP);
+  assert(running);
   interrupt_at(7001);
   assert(driver.dmx.progress == DMX_PROGRESS_IN_BREAK && !invert_count);
   interrupt_at(7176);
@@ -83,7 +85,8 @@ int main(void) {
   puts("PASS: stale alarm cannot shorten BREAK or MAB");
   driver.dmx.status = DMX_STATUS_IDLE;
   now = 8000;
-  arm(100, 176);
+  arm(100, 176, DMX_TIMER_TURNAROUND);
+  driver.controller_start_deadline_us = 9000; /* unrelated state */
   interrupt_at(8001);
   assert(!notifications && running);
   interrupt_at(8076);
@@ -91,6 +94,12 @@ int main(void) {
   interrupt_at(8077);
   assert(notifications == 1);
   puts("PASS: stale alarm cannot shorten responder turnaround");
+  driver.controller_start_deadline_us = 0;
+  now = 9000;
+  arm(0, 100, DMX_TIMER_TURNAROUND);
+  dmx_timer_cancel(0, DMX_TIMER_TURNAROUND);
+  interrupt_at(9200);
+  assert(!running && notifications == 1);
   assert(dmx_timer_deinit(0));
   return 0;
 }

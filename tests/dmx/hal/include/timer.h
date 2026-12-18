@@ -17,5 +17,15 @@ enum {
 int64_t dmx_timer_get_micros_since_boot(void);
 void dmx_timer_set_counter(dmx_port_t port, uint64_t counter);
 void dmx_timer_set_alarm(dmx_port_t port, uint64_t alarm, bool auto_reload);
-void dmx_timer_start(dmx_port_t port);
+typedef enum {
+  DMX_TIMER_IDLE = 0,
+  DMX_TIMER_TURNAROUND,
+  DMX_TIMER_TX_BREAK,
+  DMX_TIMER_TX_MAB,
+  DMX_TIMER_CONTROLLER_SOP,
+} dmx_timer_phase_t;
+
+void dmx_timer_start(dmx_port_t dmx_num, dmx_timer_phase_t phase);
+/* Cancel only the named owner; caller holds the port spinlock. */
+void dmx_timer_cancel(dmx_port_t dmx_num, dmx_timer_phase_t phase);
 void dmx_timer_stop(dmx_port_t port);

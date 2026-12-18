@@ -678,6 +678,8 @@ bool dmx_driver_disable(dmx_port_t dmx_num) {
     dmx_uart_disable_interrupt(dmx_num, DMX_INTR_RX_ALL);
     dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
 
+    dmx_timer_stop(dmx_num);
+    driver->controller_start_deadline_us = 0;
     driver->is_enabled = false;
     driver->rdm.supported.next = 0;
     driver->rdm.supported.staged = false;

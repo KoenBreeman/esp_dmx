@@ -226,11 +226,11 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   const int64_t deadline = tx_done_observed_us + 5000;
   const int64_t delay = deadline - dmx_timer_get_micros_since_boot();
   if (!activity_seen && tx_done_observed_us > 0 && delay > 0) {
-    dmx_timer_stop(dmx_num);
+    dmx_timer_stop(dmx_num);  // TX_DONE guarantees previous TX phase ended.
     driver->controller_start_deadline_us = deadline;
     dmx_timer_set_counter(dmx_num, 0);
     dmx_timer_set_alarm(dmx_num, (uint64_t)delay, false);
-    dmx_timer_start(dmx_num);
+    dmx_timer_start(dmx_num, DMX_TIMER_CONTROLLER_SOP);
   }
   bool start_pending = driver->controller_start_deadline_us != 0;
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
@@ -246,7 +246,7 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
     }
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     if (!signaled && driver->controller_start_deadline_us != 0) {
-      dmx_timer_stop(dmx_num);
+      dmx_timer_cancel(dmx_num, DMX_TIMER_CONTROLLER_SOP);
       driver->controller_start_deadline_us = 0;
     }
     activity_seen = driver->controller_start_observed_us > 0 &&

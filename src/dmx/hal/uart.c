@@ -262,7 +262,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
             driver->controller_start_observed_us == 0) {
           driver->controller_start_observed_us = now;
           if (driver->controller_start_deadline_us != 0) {
-            dmx_timer_stop(dmx_num);
+            dmx_timer_cancel(dmx_num, DMX_TIMER_CONTROLLER_SOP);
             driver->controller_start_deadline_us = 0;
           }
           xSemaphoreGiveFromISR(driver->rx_controller_start, &task_awoken);
@@ -352,7 +352,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
               driver->controller_start_observed_us == 0) {
             driver->controller_start_observed_us = now;
             if (driver->controller_start_deadline_us != 0) {
-              dmx_timer_stop(dmx_num);
+              dmx_timer_cancel(dmx_num, DMX_TIMER_CONTROLLER_SOP);
               driver->controller_start_deadline_us = 0;
             }
             xSemaphoreGiveFromISR(driver->rx_controller_start, &task_awoken);

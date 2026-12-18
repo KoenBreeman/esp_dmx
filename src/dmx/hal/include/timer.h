@@ -105,7 +105,17 @@ void dmx_timer_set_alarm(dmx_port_t dmx_num, uint64_t alarm, bool auto_reload);
  *
  * @param timer A handle to the DMX timer.
  */
-void dmx_timer_start(dmx_port_t dmx_num);
+typedef enum {
+  DMX_TIMER_IDLE = 0,
+  DMX_TIMER_TURNAROUND,
+  DMX_TIMER_TX_BREAK,
+  DMX_TIMER_TX_MAB,
+  DMX_TIMER_CONTROLLER_SOP,
+} dmx_timer_phase_t;
+
+void dmx_timer_start(dmx_port_t dmx_num, dmx_timer_phase_t phase);
+/* Cancel only the named owner; caller holds the port spinlock. */
+void dmx_timer_cancel(dmx_port_t dmx_num, dmx_timer_phase_t phase);
 
 /**
  * @brief Gets the number of microseconds that have elapsed since boot.

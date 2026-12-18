@@ -14,6 +14,7 @@ static struct dmx_timer_t {
   timer_idx_t idx;      // The timer index to use for DMX functions.
 #endif
   bool is_running;
+  dmx_timer_phase_t phase;
   /* Software lower bound for the currently armed interval. The timer may
    * deliver an old pending IRQ after stop/rearm. Access under the port lock. */
   uint64_t counter_at_set;
@@ -45,7 +46,12 @@ static bool DMX_ISR_ATTR dmx_timer_isr(
     return false;
   }
   const int64_t now = dmx_timer_get_micros_since_boot();
-  if (driver->controller_start_deadline_us != 0) {
+  if (timer->phase == DMX_TIMER_CONTROLLER_SOP) {
+    if (driver->controller_start_deadline_us == 0) {
+      dmx_timer_stop(dmx_num);
+      taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+      return false;
+    }
     const int64_t remaining = driver->controller_start_deadline_us - now;
     if (remaining > 0) {
       /* A pending alarm from an earlier timer phase must not expire SOP. */
@@ -62,15 +68,21 @@ static bool DMX_ISR_ATTR dmx_timer_isr(
     const uint64_t remaining = (uint64_t)(timer->earliest_alarm_us - now);
     dmx_timer_set_counter(dmx_num, 0);
     dmx_timer_set_alarm(dmx_num, remaining, false);
-  } else if (driver->dmx.status == DMX_STATUS_SENDING) {
-    if (driver->dmx.progress == DMX_PROGRESS_IN_BREAK) {
+  } else if (timer->phase == DMX_TIMER_TX_BREAK ||
+             timer->phase == DMX_TIMER_TX_MAB) {
+    if (timer->phase == DMX_TIMER_TX_BREAK &&
+        driver->dmx.status == DMX_STATUS_SENDING &&
+        driver->dmx.progress == DMX_PROGRESS_IN_BREAK) {
       dmx_uart_invert_tx(dmx_num, 0);
       driver->dmx.progress = DMX_PROGRESS_IN_MAB;
+      timer->phase = DMX_TIMER_TX_MAB;
 
       // Reset the alarm for the end of the DMX mark-after-break
       dmx_timer_set_counter(dmx_num, 0);
       dmx_timer_set_alarm(dmx_num, driver->tx_mab_len, false);
-    } else if (driver->dmx.progress == DMX_PROGRESS_IN_MAB) {
+    } else if (timer->phase == DMX_TIMER_TX_MAB &&
+               driver->dmx.status == DMX_STATUS_SENDING &&
+               driver->dmx.progress == DMX_PROGRESS_IN_MAB) {
       driver->dmx.progress = DMX_PROGRESS_IN_DATA;
       // Write data to the UART
       int write_len = driver->dmx.size;
@@ -82,13 +94,17 @@ static bool DMX_ISR_ATTR dmx_timer_isr(
 
       // Enable DMX write interrupts
       dmx_uart_enable_interrupt(dmx_num, DMX_INTR_TX_ALL);
+    } else {
+      dmx_timer_stop(dmx_num);
     }
-  } else {
+  } else if (timer->phase == DMX_TIMER_TURNAROUND) {
     dmx_timer_stop(dmx_num);
     if (driver->task_waiting) {
       xTaskNotifyFromISR(driver->task_waiting, DMX_OK, eSetValueWithOverwrite,
                          &task_awoken);
     }
+  } else {
+    dmx_timer_stop(dmx_num);
   }
   taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
 
@@ -142,6 +158,7 @@ bool dmx_timer_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
                          isr_flags);
 #endif
   timer->is_running = false;
+  timer->phase = DMX_TIMER_IDLE;
   timer->counter_at_set = 0;
   timer->alarm_count = 0;
   timer->counter_set_us = 0;
@@ -186,6 +203,7 @@ bool dmx_timer_deinit(dmx_port_t dmx_num) {
 #endif
 
   timer->is_running = false;
+  timer->phase = DMX_TIMER_IDLE;
   return true;
 }
 
@@ -200,6 +218,11 @@ void DMX_ISR_ATTR dmx_timer_stop(dmx_port_t dmx_num) {
 #endif
     timer->is_running = false;
   }
+  timer->phase = DMX_TIMER_IDLE;
+}
+
+void DMX_ISR_ATTR dmx_timer_cancel(dmx_port_t dmx_num, dmx_timer_phase_t phase) {
+  if (dmx_timer_context[dmx_num].phase == phase) dmx_timer_stop(dmx_num);
 }
 
 void DMX_ISR_ATTR dmx_timer_set_counter(dmx_port_t dmx_num, uint64_t counter) {
@@ -234,9 +257,10 @@ void DMX_ISR_ATTR dmx_timer_set_alarm(dmx_port_t dmx_num, uint64_t alarm,
 #endif
 }
 
-void DMX_ISR_ATTR dmx_timer_start(dmx_port_t dmx_num) {
+void DMX_ISR_ATTR dmx_timer_start(dmx_port_t dmx_num, dmx_timer_phase_t phase) {
   struct dmx_timer_t *timer = &dmx_timer_context[dmx_num];
-  if (!timer->is_running) {
+  if (!timer->is_running && phase != DMX_TIMER_IDLE) {
+    timer->phase = phase;
     const uint64_t interval = timer->alarm_count > timer->counter_at_set
         ? timer->alarm_count - timer->counter_at_set : 0;
     timer->counter_set_us = dmx_timer_get_micros_since_boot();

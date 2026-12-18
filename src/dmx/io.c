@@ -948,7 +948,7 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
     dmx_timer_set_counter(dmx_num, timer_elapsed);
     dmx_timer_set_alarm(dmx_num, timer_alarm, false);
     driver->task_waiting = this_task_handle;
-    dmx_timer_start(dmx_num);
+    dmx_timer_start(dmx_num, DMX_TIMER_TURNAROUND);
   }
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
@@ -959,7 +959,7 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
 
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     driver->task_waiting = NULL;
-    dmx_timer_stop(dmx_num);
+    dmx_timer_cancel(dmx_num, DMX_TIMER_TURNAROUND);
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
     if (!notified) {
@@ -1071,7 +1071,7 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
     dmx_timer_set_counter(dmx_num, 0);
     dmx_timer_set_alarm(dmx_num, tx_break_len, true);
     dmx_uart_invert_tx(dmx_num, 1);
-    dmx_timer_start(dmx_num);
+    dmx_timer_start(dmx_num, DMX_TIMER_TX_BREAK);
     if (is_controller) {
       // Sample after asserting BREAK and starting its timer. RX activity,
       // failed attempts and disable/enable must not shorten this interval.

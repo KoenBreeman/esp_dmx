@@ -4,6 +4,7 @@
 #include <assert.h>
 #include "host_mocks.h"
 #include "dmx/hal/include/uart.h"
+#include "dmx/hal/include/timer.h"
 
 dmx_driver_t hm_driver;
 dmx_driver_t *dmx_driver[DMX_NUM_MAX] = {&hm_driver};
@@ -85,7 +86,8 @@ bool dmx_driver_is_enabled(dmx_port_t p) { return p == 0 && hm_driver.is_enabled
 /* ---- timer ---- */
 int64_t dmx_timer_get_micros_since_boot(void) { return hm_now_us; }
 void dmx_timer_stop(dmx_port_t p) { (void)p; ++hm_timer_stops; }
-void dmx_timer_start(dmx_port_t p) { (void)p; }
+void dmx_timer_start(dmx_port_t p, dmx_timer_phase_t phase) { (void)p; (void)phase; }
+void dmx_timer_cancel(dmx_port_t p, dmx_timer_phase_t phase) { (void)phase; dmx_timer_stop(p); }
 uint64_t hm_timer_counter, hm_timer_alarm;
 int64_t hm_break_at;
 unsigned hm_break_count;

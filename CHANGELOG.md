@@ -46,6 +46,7 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 - Add opt-in responder ACK_TIMER reservations (fix 17B). Commit only on confirmed transmission, then complete by token through QUEUED_MESSAGE. The original expiry policy is superseded by fix 17C. Update source regression checks for the TX-confirmed dequeue introduced in 17A.
 
 - Enforce controller BREAK spacing on short DMX packets and transitions to RDM requests (fix 18). Use the later of the existing turnaround limit and 1204 us plus one microsecond of clock margin since the previous local controller BREAK. Preserve responder timing and no-BREAK discovery responses.
+- Explicit internal timer ownership for turnaround, BREAK, MAB and controller response-start observation (fix 19). Cancel only the matching phase; retain absolute alarm guards and reset timer ownership on disable.
 
 - Treat ACK_TIMER as an estimate (fix 17C). Add rdm_response_pending() to check confirmed tokens. Applications must explicitly complete work, including failures. Removing a target sub-device queues SUB_DEVICE_OUT_OF_RANGE for its unfinished requests and invalidates their tokens.
 
