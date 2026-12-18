@@ -1,5 +1,6 @@
 /* Production send and TX_DONE. Simulate timer notification and line time. */
 #include "isr_driver.h"
+#include <string.h>
 #include "test_framework.h"
 #include "rdm/responder/include/queue_internal.h"
 void dmx_uart_txfifo_reset(dmx_port_t p) { (void)p; }
@@ -114,7 +115,50 @@ static void lifecycle_and_discovery(void) {
   hm_driver.dmx.data[0] = 0;
   CHECK(dmx_send_num(0, 2) == 2 && hm_break_at == end + 5800);
 }
+static void reasons(void) {
+  reset_tx();
+  const char *why = NULL;
+  size_t n = rdm_build(hm_driver.dmx.data, 0, RDM_CC_GET_COMMAND_RESPONSE,
+                       false, RDM_PID_DEVICE_INFO);
+  dmx_rx_lease_t lease = {0};
+  lease.valid = true;
+  lease.kind = DMX_RX_FRAME_KIND_RDM;
+  lease.metadata.sequence = hm_driver.rx_request_sequence = 1;
+  lease.metadata.completion_observed_us = hm_driver.rx_request_observed_us = hm_now_us;
+  hm_driver.rx_responder_snapshot = &lease;
+#define REJECT(label) do { \
+  CHECK(!dmx_send_num_with_reason(0, n, &why)); \
+  CHECK(why && !strcmp(why, label)); \
+  CHECK(!hm_guards && !hm_mutex_depth && !hm_break_count && !hm_driver.task_waiting); \
+} while (0)
+  hm_mutex_busy = true;
+  REJECT("mutex-busy");
+  hm_mutex_busy = false;
+  hm_driver.controller_owner = (TaskHandle_t)&lease;
+  REJECT("owner-conflict");
+  hm_driver.controller_owner = NULL;
+  timeout = 1;
+  REJECT("turnaround-timeout");
+  timeout = 0; early = 1;
+  REJECT("early-notification");
+  early = 0;
+  hm_now_us++;
+  hm_driver.rx_request_sequence++;
+  REJECT("stale-request");
+  hm_driver.rx_request_sequence--;
+  hm_fifo_len = 1;
+  REJECT("rx-activity");
+  hm_fifo_len = 0;
+  hm_now_us = lease.metadata.completion_observed_us + 2000;
+  hm_driver.dmx.controller_eop_timestamp = hm_now_us;
+  REJECT("response-deadline");
+  hm_now_us--;
+  CHECK(dmx_send_num_with_reason(0, n, &why) == n && !why);
+  CHECK(hm_break_count == 1);
+#undef REJECT
+}
 int main(void) {
+  TF_RUN(reasons);
   TF_RUN(lifecycle_and_discovery);
   TF_RUN(short_and_full);
   TF_RUN(failed_wait);

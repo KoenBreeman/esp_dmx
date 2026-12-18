@@ -23,6 +23,10 @@ extern "C" {
 #endif
 
 /** @brief Used for argument checking at the beginning of each function.*/
+/* Private responder diagnostic. Static reason strings, NULL on success. */
+size_t dmx_send_num_with_reason(dmx_port_t dmx_num, size_t size,
+                                const char **reason);
+
 size_t dmx_tx_read(dmx_port_t dmx_num, size_t offset, void *destination, size_t size);
 
 #define DMX_CHECK(a, err_code, ...) \

@@ -62,7 +62,7 @@ fi
 # Fix 16: production registry, encoder, handler, consumer and dispatcher,
 # replacing only hardware-facing TX start and completion.
 if compile -fno-inline -c "$R/src/dmx/io.c" -o "$B/responder_io.o" &&
-   "${OBJCOPY:-objcopy}" --weaken-symbol=dmx_send_num --weaken-symbol=dmx_wait_sent "$B/responder_io.o"; then
+   "${OBJCOPY:-objcopy}" --weaken-symbol=dmx_send_num_with_reason --weaken-symbol=dmx_wait_sent "$B/responder_io.o"; then
   responder_test="$HERE/tests/test_responder_overflow.c"
   responder_info="$R/src/rdm/responder/rdm_info.c"
   responder_utils="$R/src/rdm/responder/utils.c"

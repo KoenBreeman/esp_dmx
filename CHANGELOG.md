@@ -8,6 +8,8 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 
 ### Added
 
+- RDM responder TX failures now report a per-call reason and request age at observation from the original receive snapshot. Timing limits are unchanged.
+
 - Independent DMX and RDM receive paths: `dmx_receive_dmx()`, `rdm_receive_request()` and the existing same-task `rdm_send_response()` dispatch API.
 - ISR-safe DMX-ready notification registration with `dmx_set_rx_ready_callback()`, for event-driven application scheduling.
 - Installation-time `dmx_config_t.rx_dmx_only` policy. Default is false; enabling it ignores RDM receive traffic and allows DMX to use all three pool slots.

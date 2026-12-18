@@ -25,7 +25,8 @@ bool dmx_nvs_set(dmx_port_t p, rdm_sub_device_t s, rdm_pid_t pid,
                  const void *data, size_t n) {
   (void)p; (void)s; (void)pid; (void)data; (void)n; return true;
 }
-size_t dmx_send_num(dmx_port_t p, size_t n) {
+size_t dmx_send_num_with_reason(dmx_port_t p, size_t n, const char **reason) {
+  *reason = NULL;
   (void)p; tx_size = n; ++tx_calls; return fail_start ? 0 : n;
 }
 bool dmx_wait_sent(dmx_port_t p, TickType_t t) { (void)p; (void)t; return !fail_done; }

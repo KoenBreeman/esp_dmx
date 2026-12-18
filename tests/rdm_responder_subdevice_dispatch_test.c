@@ -5,6 +5,9 @@
 #include <assert.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdarg.h>
+static char warning[200];
+static int fail_tx;
 #include <string.h>
 
 #ifdef _MSC_VER
@@ -12,7 +15,10 @@
 #endif
 static void test_log(const char *tag, const char *format, ...) {
   (void)tag;
-  (void)format;
+  va_list args;
+  va_start(args, format);
+  vsnprintf(warning, sizeof warning, format, args);
+  va_end(args);
 }
 #ifndef ESP_LOGW
 #define ESP_LOGW(...) test_log(__VA_ARGS__)
@@ -162,11 +168,17 @@ dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t port,
                                          rdm_pid_t pid) {
   (void)port; (void)device; (void)pid; return NULL;
 }
-size_t dmx_send_num(dmx_port_t port, size_t size) {
+size_t dmx_send_num_with_reason(dmx_port_t port, size_t size, const char **reason) {
+  if (fail_tx == 1) {
+    driver.dmx.controller_eop_timestamp = 1099;
+    *reason = "rx-activity";
+    return 0;
+  }
+  *reason = NULL;
   (void)port; ++send_count; return size;
 }
 bool dmx_wait_sent(dmx_port_t port, TickType_t ticks) {
-  (void)port; (void)ticks; return true;
+  (void)port; (void)ticks; return fail_tx != 2;
 }
 void dmx_uart_set_rts(dmx_port_t port, int level) { (void)port; (void)level; }
 static int64_t fake_now_us = 1100;
@@ -355,6 +367,18 @@ int main(void) {
   CHECK(!rdm_send_response_with_lease(0, &test_lease) &&
         send_count == before && get_handler_calls == 0,
         "equal timestamp does not authorize a replaced request sequence");
+
+  CHECK(!warning[0], "no TX warnings on success or skipped requests");
+  reset_request(RDM_SUB_DEVICE_ROOT, RDM_CC_GET_COMMAND, 0x1234, false);
+  fail_tx = 1;
+  CHECK(!rdm_send_response_with_lease(0, &test_lease) &&
+        strstr(warning, "reason=rx-activity request_age_us=100"),
+        "warning uses original request even after live EOP changes");
+  reset_request(RDM_SUB_DEVICE_ROOT, RDM_CC_GET_COMMAND, 0x1234, false);
+  fail_tx = 2;
+  CHECK(!rdm_send_response_with_lease(0, &test_lease) &&
+        strstr(warning, "reason=tx-completion-unconfirmed"),
+        "completion failure is distinct from TX rejection");
 
   printf("All production responder dispatch tests passed.\n");
   return 0;

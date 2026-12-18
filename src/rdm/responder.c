@@ -287,24 +287,23 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     memset(&driver->rx_current_rdm_lease, 0, sizeof(driver->rx_current_rdm_lease));
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
-    if (dmx_send_num(dmx_num, packet_size) != packet_size) {
-      /* A missed deadline is not a bootloader condition. */
-      // Generate information for the warning message if a response wasn't sent
-      const int64_t micros_elapsed = dmx_timer_get_micros_since_boot() -
-                                     driver->dmx.controller_eop_timestamp;
-      const char *cc_str = header.cc == RDM_CC_GET_COMMAND   ? "GET"
-                           : header.cc == RDM_CC_SET_COMMAND ? "SET"
-                                                             : "DISC";
-      DMX_WARN(
-          "PID 0x%04x did not send a response (cc: %s, size: %i, time: %lli "
-          "us)",
-          header.pid, cc_str, packet_size, micros_elapsed);
-    } else {
-      // TX_DONE releases the bus, independently of task scheduling.
+    const char *reason = NULL;
+    const size_t sent = dmx_send_num_with_reason(dmx_num, packet_size, &reason);
+    if (sent == packet_size) {
       response_sent = dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23));
-      if (!response_sent) {
-        DMX_WARN("%s", "RDM response TX completion timed out");
-      }
+      if (!response_sent) reason = "tx-completion-unconfirmed";
+    } else if (!reason) {
+      reason = "tx-size-mismatch";
+    }
+    if (!response_sent) {
+      /* Report age at observation, not the exact instant of the TX gate.
+       * Subsequent RX can already have replaced the live EOP timestamp. */
+      const long long age = (long long)(dmx_timer_get_micros_since_boot() -
+          current_lease->metadata.completion_observed_us);
+      DMX_WARN("RDM PID 0x%04x cc=0x%02x size=%u reason=%s request_age_us=%lld",
+               (unsigned)header.pid, (unsigned)header.cc, (unsigned)packet_size,
+               reason, age);
+      (void)age;
     }
   }
 

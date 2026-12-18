@@ -185,3 +185,11 @@ has no previous local BREAK. A fresh installation does not inherit timing
 from a deleted instance. Responder timing stays request-relative.
 Verify actual BREAK edges on a logic analyzer using repeated short frames
 and mixed traffic. Host time does not measure electrical timing or ISR jitter.
+
+### Fix 20A — responder TX diagnostics
+
+The spacing test checks per-call rejection reasons, cleanup, and a successful
+retry with no residual reason. A newer live EOP cannot move the snapshot
+deadline. The warning reports request age at failure observation, including
+any scheduling delay. It does not measure wire latency or establish its cause.
+Normal polls and response-free broadcasts produce no TX failure warning.

@@ -849,16 +849,19 @@ static bool dmx_pending_rdm_store(dmx_port_t port, dmx_driver_t *driver,
   return true;
 }
 
-size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
-  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
+/* Both entry points hold a lifetime guard throughout the transaction. */
+static size_t send_num_guarded(dmx_port_t dmx_num, size_t size,
+                               const char **reason) {
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
+  if (reason) *reason = "driver-disabled";
   DMX_CHECK(dmx_driver_is_enabled(dmx_num), 0, "driver is not enabled");
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
   // Block until the mutex can be taken
   if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
+    if (reason) *reason = "mutex-busy";
     return 0;
   }
 
@@ -874,12 +877,14 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
 
   if (!owner_allowed) {
     xSemaphoreGiveRecursive(driver->mux);
+    if (reason) *reason = "owner-conflict";
     return 0;
   }
 
   // Block until the driver is done sending
   if (!dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23))) {
     xSemaphoreGiveRecursive(driver->mux);
+    if (reason) *reason = "previous-tx-unconfirmed";
     return 0;
   }
 
@@ -964,6 +969,7 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
 
     if (!notified) {
       xSemaphoreGiveRecursive(driver->mux);
+      if (reason) *reason = "turnaround-timeout";
       return 0;
     }
   }
@@ -977,6 +983,7 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
   // authorize either a short controller interval or a premature response.
   if (timer_elapsed < timer_alarm) {
     xSemaphoreGiveRecursive(driver->mux);
+    if (reason) *reason = "early-notification";
     return 0;
   }
 
@@ -984,6 +991,7 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
   if (!is_controller) {
     if (timer_elapsed > RDM_TIMING_RESPONDER_MAX) {
       xSemaphoreGiveRecursive(driver->mux);
+      if (reason) *reason = "response-deadline";
       return 0;
     }
   }
@@ -1001,15 +1009,24 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
   }
   // Commit TX state only after the final transaction check.
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  if (!driver->is_enabled ||
-      (response != NULL &&
-       (is_controller ||
-        !dmx_rdm_request_is_current_locked(driver, response) ||
-        !dmx_rdm_request_is_recent(response) ||
-        (dmx_uart_get_interrupt_status(dmx_num) & DMX_INTR_RX_ALL) != 0 ||
-        dmx_uart_get_rxfifo_len(dmx_num) != 0))) {
+  const char *failure = NULL;
+  if (!driver->is_enabled) {
+    failure = "driver-disabled";
+  } else if (response != NULL) {
+    if (is_controller)
+      failure = "invalid-response";
+    else if (!dmx_rdm_request_is_current_locked(driver, response))
+      failure = "stale-request";
+    else if (!dmx_rdm_request_is_recent(response))
+      failure = "response-deadline";
+    else if ((dmx_uart_get_interrupt_status(dmx_num) & DMX_INTR_RX_ALL) != 0 ||
+             dmx_uart_get_rxfifo_len(dmx_num) != 0)
+      failure = "rx-activity";
+  }
+  if (failure) {
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
     xSemaphoreGiveRecursive(driver->mux);
+    if (reason) *reason = failure;
     return 0;
   }
   driver->rx_request_observed_us = 0;
@@ -1083,7 +1100,20 @@ size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
 
   // Give the mutex back
   xSemaphoreGiveRecursive(driver->mux);
+  if (reason) *reason = NULL;
   return size;
+}
+
+size_t dmx_send_num(dmx_port_t dmx_num, size_t size) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
+  return send_num_guarded(dmx_num, size, NULL);
+}
+
+size_t dmx_send_num_with_reason(dmx_port_t dmx_num, size_t size,
+                                const char **reason) {
+  if (reason) *reason = "driver-unavailable";
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
+  return send_num_guarded(dmx_num, size, reason);
 }
 
 size_t dmx_send(dmx_port_t dmx_num) {
