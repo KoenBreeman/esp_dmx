@@ -41,6 +41,8 @@ run test_isr_regression "$HERE/tests/test_isr_regression.c"
 run test_tx_spacing -DDMX_TEST_TX_SPACING=1 "$HERE/tests/test_tx_spacing.c" "$R/src/dmx/io.c"
 run test_rx_consumer_io "$HERE/tests/test_rx_consumer_io.c" "$R/src/dmx/io.c"
 run test_broadcast_dispatch "$HERE/tests/test_broadcast_dispatch.c" "$R/src/dmx/io.c" "$R/src/rdm/responder.c"
+run test_response_trace -DCONFIG_DMX_RDM_TRACE_DEPTH=2 -DDMX_TEST_TX_SPACING=1 \
+  "$HERE/tests/test_broadcast_dispatch.c" "$R/src/dmx/io.c" "$R/src/rdm/responder.c"
 run test_controller_pdl "$HERE/tests/test_controller_pdl.c" "$R/src/rdm/controller/utils.c"
 run test_controller_dub "$HERE/tests/test_controller_dub.c" "$R/src/rdm/controller/utils.c" "$R/src/rdm/controller/queue.c"
 # Claude's bus model: real io.c receive path and discovery algorithm; only

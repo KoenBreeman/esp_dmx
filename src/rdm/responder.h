@@ -7,12 +7,42 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "dmx/include/types.h"
 #include "rdm/include/types.h"
 
 #ifdef __cplusplus
 extern "C" {
+#endif
+
+#ifndef CONFIG_DMX_RDM_TRACE_DEPTH
+#define CONFIG_DMX_RDM_TRACE_DEPTH 0
+#endif
+#if CONFIG_DMX_RDM_TRACE_DEPTH < 0 || CONFIG_DMX_RDM_TRACE_DEPTH > 64
+#error "CONFIG_DMX_RDM_TRACE_DEPTH must be between 0 and 64"
+#endif
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+/** Task-side observations in microseconds since boot. Zero means absent.
+ * outcome points to a static string. No payload or lease pointers are kept.
+ * tx_commit_us precedes BREAK/FIFO setup. tx_done_us is the UART ISR sample.
+ * Neither is a physical wire timestamp. */
+typedef struct {
+  uint64_t sequence;
+  int64_t request_us, pending_us, dispatch_us;
+  int64_t handler_begin_us, handler_end_us;
+  int64_t attempt_us, tx_commit_us, tx_done_us, result_us;
+  const char *outcome;
+  uint16_t pid, sub_device;
+  uint8_t cc, tn;
+} rdm_response_trace_t;
+
+/** Pop the oldest completed record in task context. No bus mutex or wait.
+ * Optional overwritten receives the cumulative saturating loss count since
+ * install, including on an empty read. False on empty, NULL out or bad port.
+ * One consumer per port. Records survive disable/enable until driver deletion. */
+bool rdm_response_trace_pop(dmx_port_t dmx_num, rdm_response_trace_t *out,
+                            uint32_t *overwritten);
 #endif
 
 /**

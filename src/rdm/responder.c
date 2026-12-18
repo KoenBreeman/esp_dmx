@@ -11,6 +11,50 @@
 #include "rdm/lease_access.h"
 #include "rdm/responder/include/queue_internal.h"
 
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+/* Single writer under the responder mutex. Only publication and one-record
+ * reads share the port spinlock. Capture the result before warning output. */
+static void trace_publish(dmx_port_t port, dmx_driver_t *driver,
+                          rdm_response_trace_t *record, const char *outcome) {
+  record->result_us = dmx_timer_get_micros_since_boot();
+  record->outcome = outcome;
+  taskENTER_CRITICAL(DMX_SPINLOCK(port));
+  if (record->attempt_us && driver->trace.tx_commit_us) {
+    record->tx_commit_us = driver->trace.tx_commit_us;
+    record->tx_done_us = driver->trace.tx_done_us;
+  }
+  driver->trace.tx_commit_us = 0;
+  const unsigned capacity = CONFIG_DMX_RDM_TRACE_DEPTH;
+  const unsigned slot = (driver->trace.head + driver->trace.count) % capacity;
+  driver->trace.records[slot] = *record;
+  if (driver->trace.count == capacity) {
+    driver->trace.head = (driver->trace.head + 1u) % capacity;
+    if (driver->trace.overwritten != UINT32_MAX) ++driver->trace.overwritten;
+  } else {
+    ++driver->trace.count;
+  }
+  taskEXIT_CRITICAL(DMX_SPINLOCK(port));
+}
+
+bool rdm_response_trace_pop(dmx_port_t dmx_num, rdm_response_trace_t *out,
+                            uint32_t *overwritten) {
+  if (!out || (unsigned)dmx_num >= DMX_NUM_MAX) return false;
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  const bool available = driver->trace.count != 0;
+  if (available) {
+    *out = driver->trace.records[driver->trace.head];
+    driver->trace.head = (driver->trace.head + 1u) % CONFIG_DMX_RDM_TRACE_DEPTH;
+    --driver->trace.count;
+  }
+  const uint32_t lost = driver->trace.overwritten;
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  if (overwritten) *overwritten = lost;
+  return available;
+}
+#endif
+
 /**
  * @brief Implementation of RDM response sending with explicit lease support.
  *
@@ -107,6 +151,14 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     should_release = false;
   }
 
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+  rdm_response_trace_t sample = {
+      .sequence = current_lease->metadata.sequence,
+      .request_us = current_lease->metadata.completion_observed_us,
+      .pending_us = lease == NULL ? driver->trace.pending_us : 0,
+      .dispatch_us = dmx_timer_get_micros_since_boot(),
+  };
+#endif
   // Get the RDM header information and update miscellaneous RDM driver fields
   bool is_rdm;
   rdm_header_t header = {0};
@@ -118,6 +170,14 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
       rdm_read_header_with_lease(dmx_num, current_lease, &header) &&
       rdm_cc_is_valid(header.cc) && rdm_cc_is_request(header.cc);
 
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+  const bool valid_request = is_rdm;
+  sample.pid = header.pid;
+  sample.cc = header.cc;
+  sample.tn = header.tn;
+  sample.sub_device = header.sub_device;
+  const char *skip = "stale-request";
+#endif
   const bool answerless = is_rdm && dmx_rdm_is_answerless_broadcast(&header);
   if (is_rdm) {
     if (answerless) {
@@ -129,6 +189,9 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
       is_rdm = current_request &&
           dmx_rdm_request_is_current_locked(driver, current_lease);
       taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+      if (is_rdm) skip = "response-deadline";
+#endif
       is_rdm = is_rdm && dmx_rdm_request_is_recent(current_lease);
     }
   }
@@ -146,6 +209,11 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
 
   // Return early if this packet isn't relevant to this device
   if (!is_rdm || !rdm_uid_is_target(this_uid, &header.dest_uid)) {
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+    if (valid_request && !answerless && !is_rdm &&
+        rdm_uid_is_target(this_uid, &header.dest_uid))
+      trace_publish(dmx_num, driver, &sample, skip);
+#endif
     // Release the lease if we acquired one
     if (should_release) {
       dmx_pool_release_lease(dmx_num, &local_lease);
@@ -237,6 +305,9 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
         if (q && !rdm_uid_is_broadcast(&header.dest_uid) &&
             (header.cc == RDM_CC_GET_COMMAND || header.cc == RDM_CC_SET_COMMAND))
           q->active_request = &header;
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+        sample.handler_begin_us = dmx_timer_get_micros_since_boot();
+#endif
         // Call the response handler for the parameter, passing the RDM lease
         if (header.cc == RDM_CC_SET_COMMAND) {
           packet_size = def->set.handler(dmx_num, def, &header, current_lease);
@@ -245,6 +316,9 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
           packet_size = def->get.handler(dmx_num, def, &header, current_lease);
         }
 
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+        sample.handler_end_us = dmx_timer_get_micros_since_boot();
+#endif
         if (q) {
           q->active_request = NULL;
           if (q->provisional &&
@@ -288,6 +362,9 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
     const char *reason = NULL;
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+    sample.attempt_us = dmx_timer_get_micros_since_boot();
+#endif
     const size_t sent = dmx_send_num_with_reason(dmx_num, packet_size, &reason);
     if (sent == packet_size) {
       response_sent = dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23));
@@ -295,6 +372,9 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     } else if (!reason) {
       reason = "tx-size-mismatch";
     }
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+    trace_publish(dmx_num, driver, &sample, response_sent ? "sent" : reason);
+#endif
     if (!response_sent) {
       /* Report age at observation, not the exact instant of the TX gate.
        * Subsequent RX can already have replaced the live EOP timestamp. */
@@ -307,6 +387,10 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     }
   }
 
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+  if (!packet_size)
+    trace_publish(dmx_num, driver, &sample, answerless ? "answerless" : "no-tx");
+#endif
   // Only commit a prepared continuation after confirmed transmission.
   // Failed encoding, TX start or TX completion leaves the previous cursor.
   if (response_sent && driver->rdm.supported.staged) {

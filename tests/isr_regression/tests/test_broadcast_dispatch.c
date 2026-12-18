@@ -26,6 +26,13 @@ size_t rdm_write_nack_reason(dmx_port_t p, const rdm_header_t *h, rdm_nr_t reaso
   (void)p; (void)h; (void)reason; ++nack_calls; return 28;
 }
 size_t rdm_write_ack(dmx_port_t p, const rdm_header_t *h, const char *f, const void *pd, size_t n) {
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+  if (h->cc == RDM_CC_GET_COMMAND) {
+    hm_now_us += 25;
+    return rdm_build(hm_driver.dmx.data, 0, RDM_CC_GET_COMMAND_RESPONSE,
+                     false, h->pid);
+  }
+#endif
   (void)p; (void)h; (void)f; (void)pd; (void)n; return 26;
 }
 static size_t handle(dmx_port_t p, const rdm_parameter_definition_t *def,
@@ -170,7 +177,73 @@ static void t_empty_dmx_poll_does_not_block_pending_broadcast(void) {
   CHECK(hm_guards == 0 && hm_leases == 0 && hm_mutex_depth == 0);
 }
 
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+static bool suppress_done;
+BaseType_t hm_spacing_wait(void) {
+  if (suppress_done || hm_driver.dmx.status != DMX_STATUS_SENDING)
+    return pdFALSE;
+  hm_now_us += 1350;
+  hm_hw_status |= DMX_INTR_TX_DONE;
+  dmx_uart_isr(&hm_driver);
+  hm_now_us += 70;
+  return pdTRUE;
+}
+static void trace_request(void) {
+  inject(RDM_CC_GET_COMMAND, RDM_PID_DMX_START_ADDRESS, 0x05e0, false, 0, 0);
+  assert(rdm_receive_request(0, 0));
+  hm_now_us += 200;
+}
+static void t_trace(void) {
+  reset();
+  rdm_response_trace_t r = {0};
+  uint32_t lost = 99;
+  CHECK(!rdm_response_trace_pop(0, NULL, NULL));
+  CHECK(!rdm_response_trace_pop(0, &r, &lost) && !lost);
+  hm_now_us = 5000000000LL;
+  trace_request();
+  const int64_t request = hm_driver.rx_request_observed_us;
+  CHECK(rdm_send_response(0));
+  hm_mutex_busy = true;
+  CHECK(rdm_response_trace_pop(0, &r, &lost) && !lost);
+  hm_mutex_busy = false;
+  CHECK(r.request_us == request && r.pending_us == request + 44);
+  CHECK(r.dispatch_us == r.pending_us + 200 && r.sequence != 0);
+  CHECK(r.handler_begin_us == r.dispatch_us && r.handler_end_us == r.dispatch_us + 25);
+  CHECK(r.attempt_us == r.handler_end_us && r.tx_commit_us == r.attempt_us);
+  CHECK(r.tx_done_us == r.tx_commit_us + 1350 && r.result_us == r.tx_done_us + 70);
+  CHECK(r.pid == RDM_PID_DMX_START_ADDRESS && r.tn == 1 && !strcmp(r.outcome, "sent"));
+  trace_request();
+  isr_break();
+  CHECK(!rdm_send_response(0));
+  CHECK(rdm_response_trace_pop(0, &r, NULL) && !strcmp(r.outcome, "stale-request"));
+  CHECK(!r.handler_begin_us && !r.tx_commit_us && !r.tx_done_us);
+  trace_request();
+  hm_now_us += 2000;
+  CHECK(!rdm_send_response(0));
+  CHECK(rdm_response_trace_pop(0, &r, NULL) && !strcmp(r.outcome, "response-deadline"));
+  trace_request();
+  suppress_done = true;
+  CHECK(!rdm_send_response(0));
+  suppress_done = false;
+  CHECK(rdm_response_trace_pop(0, &r, NULL) && !strcmp(r.outcome, "tx-completion-unconfirmed"));
+  CHECK(r.tx_commit_us && !r.tx_done_us);
+  CHECK(!rdm_response_trace_pop(0, &r, NULL) && !hm_mutex_depth && !hm_guards);
+  reset();
+  for (int i = 0; i < 3; ++i) {
+    inject(RDM_CC_SET_COMMAND, RDM_PID_DMX_START_ADDRESS, 0xffff, true, 0, 22);
+    dispatch();
+  }
+  CHECK(rdm_response_trace_pop(0, &r, &lost) && lost == 1);
+  const uint64_t seq = r.sequence;
+  CHECK(!strcmp(r.outcome, "answerless") && !r.attempt_us && !r.tx_done_us);
+  CHECK(rdm_response_trace_pop(0, &r, &lost) && r.sequence == seq + 1);
+  CHECK(!rdm_response_trace_pop(0, &r, &lost) && lost == 1);
+}
+#endif
 int main(void) {
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+  TF_RUN(t_trace);
+#endif
   TF_RUN(t_empty_dmx_poll_does_not_block_pending_broadcast);
   TF_RUN(t_fifo_handlers);
   TF_RUN(t_pending_other_owner);

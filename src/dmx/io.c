@@ -846,6 +846,9 @@ static bool dmx_pending_rdm_store(dmx_port_t port, dmx_driver_t *driver,
   driver->rx_pending_rdm_lease = view;
   driver->rx_pending_rdm_owner = xTaskGetCurrentTaskHandle();
   driver->rx_pending_rdm_valid = true;
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+  driver->trace.pending_us = dmx_timer_get_micros_since_boot();
+#endif
   return true;
 }
 
@@ -1033,6 +1036,12 @@ static size_t send_num_guarded(dmx_port_t dmx_num, size_t size,
   driver->rx_request_sequence = 0;
   driver->rx_dmx_at_capacity = false;
   driver->is_controller = is_controller;
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+  if (response != NULL) {
+    driver->trace.tx_commit_us = dmx_timer_get_micros_since_boot();
+    driver->trace.tx_done_us = 0;
+  }
+#endif
   driver->dmx.size = size;
   if (is_controller) {
     const rdm_pid_t pid = is_rdm ? header.pid : 0;

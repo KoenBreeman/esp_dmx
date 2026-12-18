@@ -388,6 +388,9 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
   memset(&driver->rx_pending_rdm_lease, 0,
          sizeof(driver->rx_pending_rdm_lease));
   driver->rx_responder_snapshot = NULL;
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+  memset(&driver->trace, 0, sizeof(driver->trace));
+#endif
   driver->rx_pending_rdm_owner = NULL;
   driver->rx_pending_rdm_valid = false;
 

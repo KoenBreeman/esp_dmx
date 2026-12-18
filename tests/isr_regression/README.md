@@ -193,3 +193,55 @@ retry with no residual reason. A newer live EOP cannot move the snapshot
 deadline. The warning reports request age at failure observation, including
 any scheduling delay. It does not measure wire latency or establish its cause.
 Normal polls and response-free broadcasts produce no TX failure warning.
+
+### Fix 20B — optional responder timing
+
+In a separate diagnostic build set CONFIG_DMX_RDM_TRACE_DEPTH in the DMX/RDM
+menu (1–64 records per installed port). Default 0 compiles the feature out.
+Use the same value in every translation unit and rebuild the entire component.
+Budget depth times sizeof(rdm_response_trace_t) plus per-port bookkeeping,
+one local record on the responder stack, timer reads and extra spinlock time.
+The ISR reuses its existing time sample. No additional task or log is created.
+
+Read from one task per port, preferably after a short measurement burst.
+Keep draining bounded during live operation. Store or print outside the
+responder path. Each successful pop consumes one record.
+
+```c
+#include "rdm/responder.h"
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+rdm_response_trace_t sample;
+uint32_t overwritten = 0;
+if (rdm_response_trace_pop(port, &sample, &overwritten)) {
+  /* Copy into application storage for later analysis. */
+}
+#endif
+```
+
+The FIFO overwrites its oldest entry when full. Check the cumulative loss
+counter (saturates at UINT32_MAX) before comparing distributions. Disable and
+enable retain history. Reinstall resets it. Sequence, PID, CC, sub-device and
+transaction number identify a request. All times are software observations
+in microseconds since boot. Only subtract present, ordered timestamps.
+
+| Interval | Interpretation |
+|---|---|
+| request_us to pending_us | RX completion observation to private snapshot |
+| pending_us to dispatch_us | Delay until the responder has acquired the snapshot |
+| handler_begin_us to handler_end_us | Handler including any preemption |
+| attempt_us to tx_commit_us | TX checks and any minimum turnaround wait |
+| tx_commit_us to tx_done_us | Final TX authorization to UART ISR observation |
+| tx_done_us to result_us | Delay before the task records completion |
+
+Zero means unavailable. Explicit leases have no pending_us. A missing handler
+is possible for a generated NACK. The outcome is sent, answerless, no-tx,
+stale-request, response-deadline or a fix 20A failure reason. A late interrupt
+does not update an already published record. No record is made for absent,
+malformed or foreign requests, pre-dispatch contention or requests discarded
+by the receive path. These samples alone cannot prove scheduler preemption,
+electrical timings, or the absence of lost requests. Compare trace-on/off
+runs using external measurements before tuning the driver.
+
+The depth-two regression drives the real extracted UART ISR and responder
+with a simulated clock. It checks delayed task wakeup after TX_DONE, stale
+and late requests, unconfirmed TX, answerless dispatch and FIFO overwrite.

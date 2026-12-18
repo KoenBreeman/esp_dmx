@@ -183,6 +183,16 @@ typedef struct dmx_driver_t {
   /* Private snapshot storage; not a pool slot or registry lease. */
   uint8_t rx_pending_rdm_data[DMX_PACKET_SIZE_MAX];
   const dmx_rx_lease_t *rx_responder_snapshot;
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+  /* Pending timestamp follows the snapshot under the recursive mutex.
+   * The port spinlock protects TX observations and completed records. */
+  struct {
+    rdm_response_trace_t records[CONFIG_DMX_RDM_TRACE_DEPTH];
+    int64_t pending_us, tx_commit_us, tx_done_us;
+    uint32_t overwritten;
+    uint8_t head, count;
+  } trace;
+#endif
   dmx_rx_lease_t rx_pending_rdm_lease;
   TaskHandle_t rx_pending_rdm_owner;
   bool rx_pending_rdm_valid;

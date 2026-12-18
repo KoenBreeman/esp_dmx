@@ -1,5 +1,14 @@
 menu "DMX/RDM Configuration"
     
+    config DMX_RDM_TRACE_DEPTH
+        int "RDM responder trace records per port (0 disables)"
+        range 0 64
+        default 0
+        help
+            Store software timing observations in a bounded FIFO per port.
+            Overwrites the oldest record when full. Adds RAM usage and timing
+            overhead. Leave disabled for normal operation.
+
     config DMX_ISR_IN_IRAM
         bool "Place DMX ISR functions in IRAM"
         default y

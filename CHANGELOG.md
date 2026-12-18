@@ -8,6 +8,8 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 
 ### Added
 
+- Optional per-port RDM responder timing FIFO (fix 20B). Set CONFIG_DMX_RDM_TRACE_DEPTH to 1–64 for a diagnostic build. Default 0 removes the trace API, storage and sampling. See tests/isr_regression/README.md for interpretation.
+
 - RDM responder TX failures now report a per-call reason and request age at observation from the original receive snapshot. Timing limits are unchanged.
 
 - Independent DMX and RDM receive paths: `dmx_receive_dmx()`, `rdm_receive_request()` and the existing same-task `rdm_send_response()` dispatch API.

@@ -706,6 +706,12 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
       if (driver->is_controller) {
         driver->dmx.controller_eop_timestamp = now;
       }
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+      if (!driver->is_controller && driver->trace.tx_commit_us &&
+          !driver->trace.tx_done_us) {
+        driver->trace.tx_done_us = now;
+      }
+#endif
 
       const bool expects_response =
           driver->is_controller && driver->dmx.last_controller_pid != 0 &&
