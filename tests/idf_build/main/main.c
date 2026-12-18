@@ -2,7 +2,31 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "sdkconfig.h"
 #include "dmx/rx_pool.h"
+#include "dmx/include/service.h"
+#include "rdm/responder.h"
+
+/* Keep the actual driver, UART ISR and responder in the final ELF without
+ * installing a driver or touching hardware in this build-only probe. */
+static bool (*volatile install_probe)(dmx_port_t, const dmx_config_t *,
+                                      const dmx_personality_t *, int) =
+    dmx_driver_install;
+static bool (*volatile send_probe)(dmx_port_t) = rdm_send_response;
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+static bool (*volatile pop_probe)(dmx_port_t, rdm_response_trace_t *,
+                                  uint32_t *) = rdm_response_trace_pop;
+#endif
+
+/* Read from the linked ELF so the sizes use the target ABI. */
+const uint32_t dmx_ci_layout[] = {
+    CONFIG_DMX_RDM_TRACE_DEPTH, sizeof(dmx_driver_t),
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+    sizeof(rdm_response_trace_t), sizeof(((dmx_driver_t *)0)->trace),
+#else
+    0, 0,
+#endif
+};
 
 /* Helper to create valid DMX metadata for testing. */
 static dmx_rx_frame_metadata_t dmx_metadata(size_t size) {
@@ -27,6 +51,14 @@ static dmx_rx_frame_metadata_t rdm_metadata(void) {
 }
 
 void app_main(void) {
+  (void)install_probe;
+  (void)send_probe;
+#if CONFIG_DMX_RDM_TRACE_DEPTH > 0
+  (void)pop_probe;
+#endif
+  const volatile uint32_t *layout = dmx_ci_layout;
+  printf("Trace depth %" PRIu32 ", driver bytes %" PRIu32 "\n",
+         layout[0], layout[1]);
   printf("Testing RX Pool ISR functions in ESP-IDF build context...\n");
 
   /* Initialize a pool with epoch 0 for the test application. */

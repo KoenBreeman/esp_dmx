@@ -70,6 +70,8 @@ int main(void) {
   driver.tx_mab_len = 12;
   driver.dmx.size = 26;
   arm(0, 176, DMX_TIMER_TX_BREAK);
+  dmx_timer_cancel(0, DMX_TIMER_TURNAROUND);
+  assert(running);
   dmx_timer_cancel(0, DMX_TIMER_CONTROLLER_SOP);
   assert(running);
   interrupt_at(7001);

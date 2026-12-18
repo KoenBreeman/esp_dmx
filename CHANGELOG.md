@@ -8,6 +8,8 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 
 ### Added
 
+- Exercise responder trace wraparound at depths 1, 2, 32 and 64 on host. Verify ESP-IDF trace linkage, per-port sizes and UART ISR placement at default depth, 1, 32 and 64 (fix 20C).
+
 - Optional per-port RDM responder timing FIFO (fix 20B). Set CONFIG_DMX_RDM_TRACE_DEPTH to 1–64 for a diagnostic build. Default 0 removes the trace API, storage and sampling. See tests/isr_regression/README.md for interpretation.
 
 - RDM responder TX failures now report a per-call reason and request age at observation from the original receive snapshot. Timing limits are unchanged.

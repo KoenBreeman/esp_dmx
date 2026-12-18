@@ -229,15 +229,23 @@ static void t_trace(void) {
   CHECK(r.tx_commit_us && !r.tx_done_us);
   CHECK(!rdm_response_trace_pop(0, &r, NULL) && !hm_mutex_depth && !hm_guards);
   reset();
-  for (int i = 0; i < 3; ++i) {
+  const unsigned capacity = CONFIG_DMX_RDM_TRACE_DEPTH;
+  uint64_t latest = 0;
+  for (unsigned i = 0; i < 2 * capacity + 1; ++i) {
+    calls = 0;  /* Reuse the handler's small per-request scratch array. */
     inject(RDM_CC_SET_COMMAND, RDM_PID_DMX_START_ADDRESS, 0xffff, true, 0, 22);
+    latest = hm_driver.rx_pool.next_sequence - 1;
     dispatch();
+    CHECK(hm_driver.trace.count == (i < capacity ? i + 1 : capacity));
+    CHECK(hm_driver.trace.overwritten == (i < capacity ? 0 : i + 1 - capacity));
   }
-  CHECK(rdm_response_trace_pop(0, &r, &lost) && lost == 1);
-  const uint64_t seq = r.sequence;
-  CHECK(!strcmp(r.outcome, "answerless") && !r.attempt_us && !r.tx_done_us);
-  CHECK(rdm_response_trace_pop(0, &r, &lost) && r.sequence == seq + 1);
-  CHECK(!rdm_response_trace_pop(0, &r, &lost) && lost == 1);
+  for (unsigned i = 0; i < capacity; ++i) {
+    CHECK(rdm_response_trace_pop(0, &r, &lost) && lost == capacity + 1);
+    CHECK(r.sequence == latest - capacity + 1 + i);
+    CHECK(!strcmp(r.outcome, "answerless") && !r.attempt_us && !r.tx_done_us);
+  }
+  CHECK(!rdm_response_trace_pop(0, &r, &lost) && lost == capacity + 1);
+  CHECK(!hm_mutex_depth && !hm_guards && !hm_leases);
 }
 #endif
 int main(void) {

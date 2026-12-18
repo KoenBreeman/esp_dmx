@@ -12,12 +12,13 @@ on:
 
 jobs:
   build:
-    name: ESP-IDF 5.3.2 - ${{ matrix.target }}
+    name: ESP-IDF 5.3.2 - ${{ matrix.target }} - trace ${{ matrix.depth }}
     runs-on: ubuntu-latest
 
     strategy:
       fail-fast: false
       matrix:
+        depth: [0, 1, 32, 64]
         target:
           - esp32
           - esp32c3
@@ -30,6 +31,11 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Select trace depth (leave production defaults intact at zero)
+        if: matrix.depth != 0
+        working-directory: tests/idf_build
+        run: echo "CONFIG_DMX_RDM_TRACE_DEPTH=${{ matrix.depth }}" >> sdkconfig.defaults
+
       - name: Build ESP-DMX component
         uses: espressif/esp-idf-ci-action@v1
         with:
@@ -40,14 +46,16 @@ jobs:
       - name: Install ELF inspection dependency
         run: python -m pip install --disable-pip-version-check pyelftools
 
-      - name: Verify RX pool ISR functions in IRAM
+      - name: Verify linked trace configuration, sizes and ISR placement
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          DEPTH: ${{ matrix.depth }}
         run: |
           python - <<'PY'
           import os
           import sys
+          import struct
           from pathlib import Path
           from elftools.elf.elffile import ELFFile
           from elftools.elf.sections import SymbolTableSection
@@ -76,6 +84,7 @@ jobs:
               elf = ELFFile(f)
 
               symbols = {}
+              layout = None
               for section in elf.iter_sections():
                   if not isinstance(section, SymbolTableSection):
                       continue
@@ -92,9 +101,34 @@ jobs:
                           section_name = str(index)
 
                       symbols[name] = section_name
+                      if name == "dmx_ci_layout" and isinstance(index, int):
+                          source = elf.get_section(index)
+                          offset = symbol["st_value"] - source["sh_addr"]
+                          layout = struct.unpack_from(
+                              "<4I" if elf.little_endian else ">4I", source.data(), offset
+                          )
+
+              expected = int(os.environ["DEPTH"])
+              if layout is None or layout[0] != expected:
+                  sys.exit(f"Trace configuration mismatch: expected {expected}, got {layout}")
+              depth, driver, record, storage = layout
+              if ("rdm_response_trace_pop" in symbols) != bool(depth):
+                  sys.exit("Trace API link mismatch")
+              if not all(name in symbols for name in ("dmx_driver_install", "rdm_send_response")):
+                  sys.exit("Driver or responder discarded by linker")
+              if depth == 0 and (record or storage):
+                  sys.exit("Unexpected trace storage in default build")
+              if depth and (not record or storage < depth * record or storage >= driver):
+                  sys.exit("Inconsistent trace storage")
+              report = (f"{os.environ['TARGET']} depth={depth}, driver={driver} B, "
+                        f"record={record} B, trace storage={storage} B per port")
+              print(report)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                  print(report, file=summary)
 
               # Three mandatory public RX pool ISR entry points
               mandatory_isr_functions = [
+                  "dmx_uart_isr",
                   "dmx_rx_pool_reserve_isr",
                   "dmx_rx_pool_publish_isr",
                   "dmx_rx_pool_abort_active_isr",
@@ -160,9 +194,10 @@ jobs:
       - name: Upload ESP-IDF build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: esp-idf-elf-${{ matrix.target }}
+          name: esp-idf-elf-${{ matrix.target }}-trace-${{ matrix.depth }}
           path: |
             tests/idf_build/build/*.elf
             tests/idf_build/build/*.map
+            tests/idf_build/build/config/sdkconfig.h
           if-no-files-found: error
           retention-days: 7

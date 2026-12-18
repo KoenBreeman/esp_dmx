@@ -245,3 +245,24 @@ runs using external measurements before tuning the driver.
 The depth-two regression drives the real extracted UART ISR and responder
 with a simulated clock. It checks delayed task wakeup after TX_DONE, stale
 and late requests, unconfirmed TX, answerless dispatch and FIFO overwrite.
+
+### Fix 20C — trace validation
+
+The host runner keeps the default build and exercises depths 1, 2, 32 and
+64 with the production responder and extracted UART ISR. Each enabled run
+writes more than twice the capacity, checking loss counts, FIFO order and
+cleanup. The timer regression also tries cancelling TURNAROUND during BREAK.
+
+The ESP-IDF workflow builds each target at the unchanged default (expected 0)
+and depths 1, 32 and 64. The ELF probe retains driver install, responder and
+UART ISR paths and checks the public trace reader against the selected depth.
+Compare the same target's driver size at each depth with depth zero. The
+reported trace storage is part of the driver, not an additional allocation.
+These sizes exclude allocator overhead, task stack and application buffers.
+IRAM symbol placement is not a cache-off execution test.
+
+For hardware comparisons keep firmware, target, workload and logging fixed.
+Use external timing for all variants, including depth zero. Count missing
+responses separately and compare request-end to response-start percentiles
+for matched requests. Do not infer this distribution from failure warnings
+or TX_DONE. Record buffer overwrites and check trace overhead before tuning.
