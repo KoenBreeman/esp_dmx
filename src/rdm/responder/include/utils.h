@@ -91,12 +91,11 @@ size_t rdm_write_ack_timer(dmx_port_t dmx_num, const rdm_header_t *header,
                            TickType_t ready_ticks);
 */
 
-/*
-// TODO: implement rdm_write_ack_overflow()
+/** Encode one non-final ACK_OVERFLOW chunk (1..231 bytes of input).
+ * No queuing, automatic paging or transmission; returns encoded size or zero.
+ */
 size_t rdm_write_ack_overflow(dmx_port_t dmx_num, const rdm_header_t *header,
-                              const char *format, const void *pd, size_t pdl,
-                              int page);
-*/
+                              const char *format, const void *pd, size_t pdl);
 
 /**
  * @brief Gets the RDM boot-loader flag. The boot-loader flag is true when the

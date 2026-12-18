@@ -214,6 +214,19 @@ typedef struct dmx_driver_t {
       uint8_t tn;  // The current RDM transaction number. Is incremented with every RDM request sent.
       bool boot_loader;  // The RDM responder boot-loader flag. True when when the device is incapable of normal operation until receiving a firmware upload.
     };
+    /* Generic SUPPORTED_PARAMETERS continuation; protected by mux.
+     * Zero next means no active transfer. Stage until TX_DONE. */
+    struct {
+      rdm_uid_t source;
+      rdm_uid_t destination;
+      uint8_t port_id;
+      rdm_sub_device_t sub_device;
+      size_t next;
+      size_t limit; /* Stable registry-prefix length for this transfer. */
+      size_t staged_next;
+      size_t staged_limit;
+      bool staged;
+    } supported;
   } rdm;
   
   // DMX sniffer configuration

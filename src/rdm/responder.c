@@ -168,6 +168,24 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     driver->rx_answerless_sequence_consumed = current_lease->metadata.sequence;
   }
 
+  // E1.20-2010 6.3.2: another targeted command aborts overflow.
+  // Source UID + port identify the controller; sub-device is part of the key.
+  // TN is echoed by each response, not used as a continuation index.
+  driver->rdm.supported.staged = false;
+  if (header.pid != RDM_PID_SUPPORTED_PARAMETERS ||
+      header.cc != RDM_CC_GET_COMMAND || header.pdl != 0 ||
+      header.sub_device >= RDM_SUB_DEVICE_MAX || answerless ||
+      !rdm_uid_is_eq(&driver->rdm.supported.source, &header.src_uid) ||
+      !rdm_uid_is_eq(&driver->rdm.supported.destination, &header.dest_uid) ||
+      driver->rdm.supported.port_id != header.port_id ||
+      driver->rdm.supported.sub_device != header.sub_device) {
+    driver->rdm.supported.next = 0;
+  }
+  driver->rdm.supported.source = header.src_uid;
+  driver->rdm.supported.destination = header.dest_uid;
+  driver->rdm.supported.port_id = header.port_id;
+  driver->rdm.supported.sub_device = header.sub_device;
+
   // Update PID of the last request to target this device
   driver->dmx.last_request_pid = header.pid;
 
@@ -275,6 +293,14 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
       }
     }
   }
+
+  // Only commit a prepared continuation after confirmed transmission.
+  // Failed encoding, TX start or TX completion leaves the previous cursor.
+  if (response_sent && driver->rdm.supported.staged) {
+    driver->rdm.supported.next = driver->rdm.supported.staged_next;
+    driver->rdm.supported.limit = driver->rdm.supported.staged_limit;
+  }
+  driver->rdm.supported.staged = false;
 
   // ALL SET handlers may update multiple devices, so there is no single device
   // context for an after-response callback. Skip callbacks for ALL requests.

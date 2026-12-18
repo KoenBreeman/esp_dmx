@@ -45,6 +45,30 @@ def main(root, out):
     open(out, "w", encoding="utf-8").write(hdr + body)
     print(f"extract_isr: {len(body.splitlines())} lines -> {out}")
 
+def extract_lifecycle(root, out):
+    src = open(f"{root}/src/dmx/driver.c", encoding="utf-8").read()
+    chunks = []
+    for name in ("dmx_driver_disable", "dmx_driver_enable"):
+        marker = f"bool {name}(dmx_port_t dmx_num) {{"
+        if src.count(marker) != 1:
+            sys.exit(f"extract_lifecycle: unique marker missing for {name}")
+        start = src.index(marker)
+        end = src.index("{", start)
+        depth = 1
+        end += 1
+        while depth and end < len(src):
+            depth += (src[end] == "{") - (src[end] == "}")
+            end += 1
+        if depth:
+            sys.exit(f"extract_lifecycle: unbalanced braces for {name}")
+        chunks.append(src[start:end])
+    with open(out, "w", encoding="utf-8") as f:
+        f.write("/* Generated verbatim from production driver.c */\n" + "\n\n".join(chunks) + "\n")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3: sys.exit(__doc__)
+    if len(sys.argv) not in (3, 4):
+        sys.exit(__doc__)
     main(sys.argv[1], sys.argv[2])
+    if len(sys.argv) == 4:
+        extract_lifecycle(sys.argv[1], sys.argv[3])

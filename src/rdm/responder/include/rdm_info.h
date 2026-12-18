@@ -32,6 +32,13 @@ extern "C" {
 bool rdm_register_supported_parameters(dmx_port_t dmx_num, rdm_callback_t cb,
                                        void *context);
 
+/** Return the total byte count of reportable root PIDs, in registry order.
+ * Copy at most size / sizeof(uint16_t) whole entries into pids.
+ * NULL or zero capacity queries the required size without writing.
+ */
+size_t rdm_get_supported_parameters(dmx_port_t dmx_num, uint16_t *pids,
+                                    size_t size);
+
 /**
  * @brief Registers the RDM_PID_PARAMETER_DESCRIPTION parameter. This parameter
  * provides RDM controllers with a description of the specified parameter. It is

@@ -6,16 +6,19 @@
 #include "dmx/include/service.h"
 #include "rdm/include/uid.h"
 
-size_t rdm_write_ack(dmx_port_t dmx_num, const rdm_header_t *header,
-                     const char *format, const void *pd, size_t pdl) {
+static size_t rdm_write_ack_chunk(dmx_port_t dmx_num, const rdm_header_t *header,
+                                  const char *format, const void *pd, size_t pdl,
+                                  rdm_response_type_t response_type) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
   assert(dmx_num < DMX_NUM_MAX);
   assert(header != NULL);
   assert(rdm_cc_is_request(header->cc));
   assert(rdm_format_is_valid(format));
+  if (pdl > RDM_PD_SIZE_MAX || (pdl != 0 && (pd == NULL || format == NULL))) {
+    return 0;
+  }
   assert(format != NULL || pd == NULL);
   assert(pd != NULL || pdl == 0);
-  assert(pdl < 231);
   assert(dmx_driver_is_installed(dmx_num));
 
   // Build the response header
@@ -24,7 +27,7 @@ size_t rdm_write_ack(dmx_port_t dmx_num, const rdm_header_t *header,
       .dest_uid = header->src_uid,
       .src_uid = *rdm_uid_get(dmx_num),
       .tn = header->tn,
-      .response_type = RDM_RESPONSE_TYPE_ACK,
+      .response_type = response_type,
       .message_count = rdm_queue_size(dmx_num),
       .sub_device = header->sub_device,
       .cc = (header->cc | 0x1),  // Set to RDM_CC_x_COMMAND_RESPONSE
@@ -32,6 +35,12 @@ size_t rdm_write_ack(dmx_port_t dmx_num, const rdm_header_t *header,
       .pdl = pdl};
 
   return rdm_write(dmx_num, &response_header, format, pd);
+}
+
+size_t rdm_write_ack(dmx_port_t dmx_num, const rdm_header_t *header,
+                     const char *format, const void *pd, size_t pdl) {
+  return rdm_write_ack_chunk(dmx_num, header, format, pd, pdl,
+                             RDM_RESPONSE_TYPE_ACK);
 }
 
 size_t rdm_write_nack_reason(dmx_port_t dmx_num, const rdm_header_t *header,
@@ -70,15 +79,14 @@ size_t rdm_write_ack_timer(dmx_port_t dmx_num, const rdm_header_t *header,
 }
 
 size_t rdm_write_ack_overflow(dmx_port_t dmx_num, const rdm_header_t *header,
-                              const char *format, const void *pd, size_t pdl,
-                              int page) {
-  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
-  (void)header;
-  (void)format;
-  (void)pd;
-  (void)pdl;
-  (void)page;
-  return 0;  // TODO: implement write_ack_overflow()
+                              const char *format, const void *pd, size_t pdl) {
+  // Encode a single non-final chunk. The caller manages continuation.
+  if (header == NULL || pdl == 0 ||
+      (header->cc != RDM_CC_GET_COMMAND && header->cc != RDM_CC_SET_COMMAND)) {
+    return 0;
+  }
+  return rdm_write_ack_chunk(dmx_num, header, format, pd, pdl,
+                             RDM_RESPONSE_TYPE_ACK_OVERFLOW);
 }
 
 bool rdm_get_boot_loader(dmx_port_t dmx_num) {
@@ -248,7 +256,9 @@ bool rdm_definition_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
       (definition->set.handler != NULL && definition->pid_cc == RDM_CC_SET) ||
       (definition->get.handler != NULL && definition->set.handler != NULL &&
        definition->pid_cc == RDM_CC_GET_SET));
-  assert(definition->pdl_size < RDM_PD_SIZE_MAX);
+  if (definition->pdl_size > RDM_PD_SIZE_MAX) {
+    return false;
+  }
   assert(definition->units <= RDM_UNITS_BYTE ||
          (definition->units >= 0x80 && definition->units <= 0xff));
   assert(definition->prefix <= RDM_PREFIX_YOCTO ||

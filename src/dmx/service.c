@@ -200,6 +200,10 @@ bool dmx_device_remove(dmx_port_t dmx_num, dmx_device_num_t device_num) {
   }
 
   dmx_device_destroy(removed);
+  if (driver->rdm.supported.sub_device == device_num) {
+    driver->rdm.supported.next = 0;
+    driver->rdm.supported.staged = false;
+  }
 
   xSemaphoreGiveRecursive(driver->mux);
   return true;
@@ -304,6 +308,7 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
   parameter->context = NULL;
 
   device->parameters[device->parameter_count++] = parameter;
+  // Appending preserves indices in any active enumeration prefix.
 
   success = true;
 

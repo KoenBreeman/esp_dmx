@@ -7,40 +7,66 @@
 #include "rdm/include/driver.h"
 #include "rdm/responder/include/utils.h"
 
+static bool rdm_pid_is_reported(rdm_pid_t pid) {
+  switch (pid) {
+    case RDM_PID_DISC_UNIQUE_BRANCH:
+    case RDM_PID_DISC_MUTE:
+    case RDM_PID_DISC_UN_MUTE:
+    case RDM_PID_SUPPORTED_PARAMETERS:
+    case RDM_PID_PARAMETER_DESCRIPTION:
+    case RDM_PID_DEVICE_INFO:
+    case RDM_PID_SOFTWARE_VERSION_LABEL:
+    case RDM_PID_DMX_START_ADDRESS:
+    case RDM_PID_IDENTIFY_DEVICE:
+      return false;
+    default:
+      return true;
+  }
+}
+
 static size_t rdm_rhd_get_supported_parameters(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
     const rdm_header_t *header, const dmx_rx_lease_t *lease) {
-  (void)lease;  /* Not used for GET_COMMAND responses */
-  int pid_count = 0;
-  uint16_t pids[115];
-
-  // Handle situation where parameters overflowed last request
-  int i = 0;  // TODO: handle ACK overflow
-
-  for (; i < 115; ++i) {
-    uint16_t pid = dmx_parameter_at(dmx_num, header->sub_device, i);
-    if (pid == 0) {
-      break;
-    }
-    switch (pid) {
-      case RDM_PID_DISC_UNIQUE_BRANCH:
-      case RDM_PID_DISC_MUTE:
-      case RDM_PID_DISC_UN_MUTE:
-      case RDM_PID_SUPPORTED_PARAMETERS:
-      case RDM_PID_PARAMETER_DESCRIPTION:
-      case RDM_PID_DEVICE_INFO:
-      case RDM_PID_SOFTWARE_VERSION_LABEL:
-      case RDM_PID_DMX_START_ADDRESS:
-      case RDM_PID_IDENTIFY_DEVICE:
-        continue;  // Minimum required PIDs are not reported
-    }
-    pids[pid_count] = pid;
-    ++pid_count;
+  (void)lease;
+  // Dispatcher holds mux through handler, encoding and TX completion.
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (header->pdl != 0) {
+    return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
+  }
+  if (header->sub_device >= RDM_SUB_DEVICE_MAX) {
+    return rdm_write_nack_reason(dmx_num, header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+  }
+  dmx_device_t *device = dmx_device_get(dmx_num, header->sub_device);
+  if (device == NULL) {
+    return rdm_write_nack_reason(dmx_num, header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
   }
 
-  const size_t pdl = pid_count * sizeof(uint16_t);
-  return rdm_write_ack(dmx_num, header, definition->get.response.format, pids,
-                       pdl);
+  uint16_t pids[RDM_PD_SIZE_MAX / sizeof(uint16_t)];
+  size_t count = 0;
+  size_t i = driver->rdm.supported.next;
+  // Registration is append-only for an existing device. Keep the original
+  // prefix for the entire transfer; newly registered PIDs appear next time.
+  const size_t limit = i != 0 ? driver->rdm.supported.limit : device->parameter_count;
+  // Look ahead to the next *reportable* PID, not merely a registry slot.
+  for (; i < limit; ++i) {
+    const rdm_pid_t pid = device->parameters[i]->pid;
+    if (!rdm_pid_is_reported(pid)) continue;
+    if (count == sizeof(pids) / sizeof(pids[0])) break;
+    pids[count++] = pid;
+  }
+
+  const bool more = i < limit;
+  const size_t pdl = count * sizeof(pids[0]);
+  const size_t written = more
+      ? rdm_write_ack_overflow(dmx_num, header, definition->get.response.format,
+                               pids, pdl)
+      : rdm_write_ack(dmx_num, header, definition->get.response.format, pids, pdl);
+  if (written == pdl + 26) {
+    driver->rdm.supported.staged_next = more ? i : 0;
+    driver->rdm.supported.staged_limit = limit;
+    driver->rdm.supported.staged = true;
+  }
+  return written == pdl + 26 ? written : 0;
 }
 
 static size_t rdm_rhd_get_parameter_description(
@@ -128,42 +154,20 @@ size_t rdm_get_supported_parameters(dmx_port_t dmx_num, uint16_t *pids,
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
 
-  int i = 0;
-  uint32_t pid_count = 0;
-
-  // Write PIDs to the destination buffer
-  if (pids == NULL) {
-    size = 0;  // Guard against null pointer writes
-  } else if (size % sizeof(uint16_t) != 0) {
-    size -= 1;
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return 0;
+  const dmx_device_t *device = &driver->device.root;
+  size_t count = 0;
+  const size_t capacity = pids == NULL ? 0 : size / sizeof(*pids);
+  for (size_t i = 0; i < device->parameter_count; ++i) {
+    const rdm_pid_t pid = device->parameters[i]->pid;
+    if (!rdm_pid_is_reported(pid)) continue;
+    if (count < capacity) pids[count] = pid;
+    ++count;
   }
-  for (; size > 0; size -= sizeof(uint16_t)) {
-    uint16_t pid = dmx_parameter_at(dmx_num, RDM_SUB_DEVICE_ROOT, i);
-    if (pid == 0) {
-      break;
-    }
-    switch (pid) {
-      case RDM_PID_DISC_UNIQUE_BRANCH:
-      case RDM_PID_DISC_MUTE:
-      case RDM_PID_DISC_UN_MUTE:
-      case RDM_PID_SUPPORTED_PARAMETERS:
-      case RDM_PID_PARAMETER_DESCRIPTION:
-      case RDM_PID_DEVICE_INFO:
-      case RDM_PID_SOFTWARE_VERSION_LABEL:
-      case RDM_PID_DMX_START_ADDRESS:
-      case RDM_PID_IDENTIFY_DEVICE:
-        continue;  // Minimum required PIDs are not reported
-    }
-    pids[pid_count] = pid;
-    ++pid_count;
-    ++i;
-  }
-  while (dmx_parameter_at(dmx_num, RDM_SUB_DEVICE_ROOT, i) != 0) {
-    ++pid_count;
-    ++i;
-  }
-
-  return pid_count * sizeof(uint16_t);
+  xSemaphoreGiveRecursive(driver->mux);
+  // Return required bytes, even if the caller supplied a smaller buffer.
+  return count * sizeof(uint16_t);
 }
 
 bool rdm_register_parameter_description(dmx_port_t dmx_num, rdm_callback_t cb,

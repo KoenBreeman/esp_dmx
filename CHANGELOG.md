@@ -39,12 +39,14 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 - Preserve timely no-BREAK DUB activity independently of buffer reservation (fix 14). Report INVALID when a corrupted, incomplete or dropped reply leaves no usable frame. Silence, late-only traffic and decoded unrelated/out-of-range replies remain distinct. No extra frame storage or synthetic UID is introduced.
 - Bound the iterative discovery search by attempted transactions, including retries, initial UN_MUTE and MUTE (fix 15). Existing APIs default to 4096 attempts and warn on budget exhaustion; the bounded callback API reports the budget stop separately. Results may be partial. Skip manufacturer broadcast UIDs at singleton MUTE leaves and report devices only after a successful MUTE ACK with valid parameter length.
 
+- Paginate the generic SUPPORTED_PARAMETERS response (fix 16): up to 115 reported PIDs per page, intermediate ACK_OVERFLOW, final ACK; excluded minimum PIDs do not consume page space. Continuation advances only after TX completion. Reject oversize ACK input before narrowing and accept PDL 231. The local getter reports required bytes and copies only whole PIDs that fit.
+
 ### Compatibility and migration
 
 - Existing `dmx_receive()` / `dmx_receive_num()` and `rdm_send_response()` remain public; the timing and size semantics of receive have changed. The new APIs are not interchangeable with mixed reception on the same port.
 - `dmx_config_t` has an additional field and internal driver layout has changed: rebuild from source against the matching headers.
 - Custom RDM handlers should read the supplied lease with `rdm_read_pd_with_lease()`. Use the public `rdm_send_response()` wrapper, not the internal lease dispatch routine.
-- `rdm_ack_t` now exposes the actual response command class and sub-device. `rdm_queued_message_t` contains the response metadata and raw PD (up to 231 bytes); rebuild callers and use its PDL, not the return value, to distinguish a zero-length ACK. ACK_OVERFLOW continuation and deferred responder messages are not automatically implemented.
+- `rdm_ack_t` now exposes the actual response command class and sub-device. `rdm_queued_message_t` contains the response metadata and raw PD (up to 231 bytes); rebuild callers and use its PDL, not the return value, to distinguish a zero-length ACK. The generic responder SUPPORTED_PARAMETERS handler supports continuation; automatic controller assembly, other overflow PIDs and deferred responder messages are not implemented.
 - See [Migration guide](MIGRATION.md) for examples, task ownership, event notification, shutdown and frame-error semantics.
 
 ### Verification at the functional baseline

@@ -417,6 +417,7 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
          sizeof(driver->rx_staging_data));
   // RDM responder configuration
   driver->rdm.tn = 0;
+  memset(&driver->rdm.supported, 0, sizeof(driver->rdm.supported));
 
   // DMX sniffer configuration
   driver->sniffer.is_enabled = false;
@@ -671,6 +672,8 @@ bool dmx_driver_disable(dmx_port_t dmx_num) {
     dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
 
     driver->is_enabled = false;
+    driver->rdm.supported.next = 0;
+    driver->rdm.supported.staged = false;
     driver->rx_dmx_at_capacity = false;
     driver->rx_start_observed_us = 0;
     driver->rx_request_observed_us = 0;

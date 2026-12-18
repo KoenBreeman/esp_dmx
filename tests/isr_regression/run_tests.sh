@@ -15,7 +15,7 @@ B=$(cd "$B" && pwd)
 export ASAN_OPTIONS="${ASAN_OPTIONS:-halt_on_error=1}"
 export UBSAN_OPTIONS="${UBSAN_OPTIONS:-halt_on_error=1}"
 echo "esp_dmx @ $(git -C "$R" rev-parse HEAD) ($CC)"
-python3 "$HERE/tools/extract_isr.py" "$R" "$B/isr_extract.inc"
+python3 "$HERE/tools/extract_isr.py" "$R" "$B/isr_extract.inc" "$B/lifecycle_extract.inc"
 compile() {
   "$CC" -std=gnu11 -g -O1 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter \
     -Wno-sign-compare -Wno-missing-field-initializers -fsanitize=address,undefined \
@@ -55,6 +55,27 @@ fi
 if compile -DNDEBUG -include "$HERE/mocks/noassert.h" -c \
     "$R/src/rdm/controller/utils.c" -o "$B/utils_ndebug.o"; then
   run test_controller_pdl_ndebug "$HERE/tests/test_controller_pdl.c" "$B/utils_ndebug.o"
+else
+  rc=1
+fi
+# Fix 16: production registry, encoder, handler, consumer and dispatcher,
+# replacing only hardware-facing TX start and completion.
+if compile -fno-inline -c "$R/src/dmx/io.c" -o "$B/responder_io.o" &&
+   "${OBJCOPY:-objcopy}" --weaken-symbol=dmx_send_num --weaken-symbol=dmx_wait_sent "$B/responder_io.o"; then
+  responder_test="$HERE/tests/test_responder_overflow.c"
+  responder_info="$R/src/rdm/responder/rdm_info.c"
+  responder_utils="$R/src/rdm/responder/utils.c"
+  run test_responder_overflow "$responder_test" "$B/responder_io.o" \
+    "$R/src/rdm/responder.c" "$responder_info" "$responder_utils" \
+    "$R/src/dmx/service.c" "$R/src/dmx/parameter.c"
+  if compile -DNDEBUG -include "$HERE/mocks/noassert.h" -c \
+      "$responder_utils" -o "$B/responder_utils_ndebug.o"; then
+    run test_responder_overflow_ndebug "$responder_test" "$B/responder_io.o" \
+      "$R/src/rdm/responder.c" "$responder_info" "$B/responder_utils_ndebug.o" \
+      "$R/src/dmx/service.c" "$R/src/dmx/parameter.c"
+  else
+    rc=1
+  fi
 else
   rc=1
 fi

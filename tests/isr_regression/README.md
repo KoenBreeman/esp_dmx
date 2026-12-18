@@ -116,3 +116,20 @@ chunk data, actual queued PID/CC/sub-device and raw payload, empty STATUS
 ACK, wrong TN/UID and rejection of a wrong PID for ordinary GET. They do
 not test deferred responder scheduling, exact last-message replay or
 complete multi-packet assembly. Those require additional implementation.
+
+
+Fix 16 adds generic SUPPORTED_PARAMETERS pagination with the production registry,
+handler, dispatcher, encoder and receive path. The TX edges are simulated.
+Tests cover 0/1/104/115/116/230/231/512 reportable PIDs, excluded entries,
+local getter byte-count/copy contract, other PID/source/port/sub-device,
+malformed requests, ALL GET, registry append, real extracted disable/enable,
+encode and TX failure, TN wrap,
+and 231-byte ACK/ACK_OVERFLOW versus oversize rejection (also NDEBUG).
+The cursor only advances after confirmed TX completion. If a response was
+physically delivered but completion was not confirmed, the controller must
+restart the transfer; the protocol does not provide an explicit page index.
+Registry append preserves the original prefix until the final ACK; appended
+PIDs appear in the next enumeration. Removal of the addressed sub-device
+invalidates continuation. Generic lists still describe the addressed registry;
+application-specific identical sub-device capability lists and full 2025
+conformance are separate work. ACK_TIMER/QUEUED_MESSAGE are unchanged.
