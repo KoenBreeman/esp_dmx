@@ -11,10 +11,29 @@
 dmx_driver_t *dmx_driver[DMX_NUM_MAX];
 static unsigned guards;
 static bool fail_alloc, fail_block, fail_data;
-static unsigned allocs;
+static unsigned allocs, live_blocks, fail_at;
+static bool fail_table, fail_fallback;
+static void *track(void *ptr) {
+  if (ptr) ++live_blocks;
+  return ptr;
+}
+static void test_free(void *ptr) {
+  if (ptr) {
+    assert(live_blocks);
+    --live_blocks;
+  }
+  free(ptr);
+}
+static void *test_realloc(void *ptr, size_t size) {
+  if (fail_table) return NULL;
+  const bool first = ptr == NULL;
+  void *result = realloc(ptr, size);
+  if (first && result) ++live_blocks;
+  return result;
+}
 static void *test_malloc(size_t size) {
   ++allocs;
-  return fail_data ? NULL : malloc(size);
+  return fail_data ? NULL : track(malloc(size));
 }
 
 bool dmx_driver_is_accessible(dmx_port_t port) {
@@ -37,18 +56,23 @@ void dmx_driver_guard_release(dmx_driver_guard_t *guard) {
 static void *test_calloc(size_t count, size_t size) {
   ++allocs;
   if (fail_block && size > sizeof(dmx_parameter_t)) return NULL;
-  return fail_alloc ? NULL : calloc(count, size);
+  if (fail_fallback && allocs == 3) return NULL;
+  return fail_alloc || allocs == fail_at ? NULL : track(calloc(count, size));
 }
 /* Match the host semaphore mock (int ticks) and discard ESP logging. */
 #undef portMAX_DELAY
 #define portMAX_DELAY (-1)
 #undef DMX_ERR
 #define DMX_ERR(...) ((void)0)
+#define free test_free
+#define realloc test_realloc
 #define malloc test_malloc
 #define calloc test_calloc
 #include "../src/dmx/service.c"
 #undef calloc
 #undef malloc
+#undef realloc
+#undef free
 
 static void verify(unsigned port) {
   dmx_driver_t *d = dmx_driver[port];
@@ -77,14 +101,24 @@ static void storage_test(void) {
       assert((uintptr_t)p->data % _Alignof(max_align_t) == 0);
     }
   }
+  /* Fill the remaining slots, then fail data allocation after table growth. */
+  dmx_device_t *device = dmx_device_get(0, 7);
+  for (size_t i = device->parameter_count; i < device->parameter_capacity; ++i)
+    assert(dmx_parameter_add(0, 7, 0x8100 + i, DMX_PARAMETER_TYPE_NULL, NULL, 0));
+  const size_t count = device->parameter_count;
+  const unsigned before = live_blocks;
+  dmx_parameter_t *first = device->parameters[0];
   fail_block = true;
   fail_data = true;
   assert(!dmx_parameter_add(0, 7, 0x8120, DMX_PARAMETER_TYPE_DYNAMIC, input, 2));
   assert(!dmx_parameter_get_entry(0, 7, 0x8120));
+  assert(device->parameter_count == count && device->parameters[0] == first);
+  assert(live_blocks == before);
   fail_data = false;
   assert(dmx_parameter_add(0, 7, 0x8120, DMX_PARAMETER_TYPE_DYNAMIC, input, 2));
   dmx_parameter_t *fallback = dmx_parameter_get_entry(0, 7, 0x8120);
   assert(fallback && !fallback->data_in_block && !memcmp(input, fallback->data, 2));
+  assert(device->parameter_count == count + 1);
   fail_block = false;
   assert(dmx_parameter_add(0, 7, 0x8121, DMX_PARAMETER_TYPE_STATIC, input, 2));
   assert(dmx_parameter_get_entry(0, 7, 0x8121)->data == input);
@@ -92,6 +126,51 @@ static void storage_test(void) {
   assert(!dmx_parameter_get_entry(0, 7, 0x8122)->data_in_block);
   assert(dmx_parameter_get_entry(0, 7, 0x8120) == fallback);
   assert(dmx_device_remove(0, 7));
+}
+
+static void failed_first_parameter(unsigned capacity) {
+  dmx_driver_t *d = dmx_driver[0];
+  uint16_t input = 42;
+  const rdm_pid_t pid = 0x8100;
+  assert(dmx_sub_device_set_index_capacity(0, capacity));
+  assert(dmx_device_add(0, 1) && dmx_device_add(0, 512));
+  dmx_device_t *left = dmx_device_get(0, 1);
+  dmx_device_t *right = dmx_device_get(0, 512);
+  enum { DEVICE, RESERVE, GROW, ENTRY, DATA, FALLBACK };
+  for (int step = DEVICE; step <= FALLBACK; ++step) {
+    const unsigned before = live_blocks;
+    d->device.parameter_count.sub_devices = step == RESERVE ? 4 : 0;
+    allocs = 0;
+    fail_table = step == RESERVE || step == GROW;
+    fail_at = step == DEVICE ? 1 : step >= ENTRY ? 2 : 0;
+    fail_data = step == DATA;
+    const int type = step == ENTRY ? DMX_PARAMETER_TYPE_NULL
+                                   : DMX_PARAMETER_TYPE_DYNAMIC;
+    /* Fail both combined and fallback entry allocation in the last case. */
+    fail_fallback = step == FALLBACK;
+    assert(!dmx_parameter_add(0, 7, pid, type, &input, sizeof input));
+    fail_table = fail_data = fail_fallback = false;
+    fail_at = 0;
+    assert(!dmx_device_get(0, 7));
+    assert(left->next == right && !right->next && d->device.root.next == left);
+    if (capacity >= 7) assert(!d->device.index[6]);
+    assert(live_blocks == before && !guards);
+    assert(dmx_parameter_add(0, 7, pid, DMX_PARAMETER_TYPE_DYNAMIC,
+                             &input, sizeof input));
+    dmx_parameter_t *p = dmx_parameter_get_entry(0, 7, pid);
+    assert(p && !memcmp(p->data, &input, sizeof input));
+    assert(dmx_device_remove(0, 7) && live_blocks == before);
+  }
+  /* Explicitly created empty devices belong to the caller. */
+  allocs = 0;
+  fail_at = 1;
+  assert(!dmx_parameter_add(0, 1, pid, DMX_PARAMETER_TYPE_NULL, NULL, 0));
+  fail_at = 0;
+  assert(dmx_device_get(0, 1) == left && !left->parameter_count);
+  verify(0);
+  assert(dmx_device_remove(0, 1) && dmx_device_remove(0, 512));
+  assert(dmx_sub_device_set_index_capacity(0, 0));
+  assert(!live_blocks && !guards);
 }
 
 int main(void) {
@@ -105,6 +184,9 @@ int main(void) {
   assert(!dmx_sub_device_set_index_capacity(DMX_NUM_MAX, 1));
   assert(!dmx_sub_device_set_index_capacity(0, RDM_SUB_DEVICE_MAX));
   assert(!dmx_sub_device_set_index_capacity(0, SIZE_MAX));
+  failed_first_parameter(0);
+  failed_first_parameter(4);
+  failed_first_parameter(7);
   storage_test();
   assert(dmx_device_add(0, 512));
   assert(dmx_device_add(0, 1));
@@ -158,6 +240,6 @@ int main(void) {
     assert(dmx_sub_device_set_index_capacity(port, 0));
     dmx_driver[port] = NULL;
   }
-  assert(!guards);
+  assert(!guards && !live_blocks);
   return 0;
 }

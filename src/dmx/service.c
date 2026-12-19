@@ -166,6 +166,12 @@ static dmx_device_t *dmx_device_create(dmx_port_t dmx_num,
     return NULL;
   }
 
+  return new_device;
+}
+
+// Caller holds the driver mutex. Publish only after initialization succeeds.
+static void dmx_device_link(dmx_driver_t *driver, dmx_device_t *new_device) {
+  const dmx_device_num_t device_num = new_device->num;
   // Insert the device in ascending device-number order.
   dmx_device_t *current = &driver->device.root;
   while (current->next != NULL && current->next->num < device_num) {
@@ -177,8 +183,6 @@ static dmx_device_t *dmx_device_create(dmx_port_t dmx_num,
   if (device_num > 0 && device_num <= driver->device.index_capacity) {
     driver->device.index[device_num - 1] = new_device;
   }
-
-  return new_device;
 }
 
 bool dmx_device_add(dmx_port_t dmx_num, dmx_device_num_t device_num) {
@@ -197,7 +201,11 @@ bool dmx_device_add(dmx_port_t dmx_num, dmx_device_num_t device_num) {
   bool success = false;
 
   if (dmx_device_find(driver, device_num) == NULL) {
-    success = dmx_device_create(dmx_num, device_num) != NULL;
+    dmx_device_t *device = dmx_device_create(dmx_num, device_num);
+    if (device != NULL) {
+      dmx_device_link(driver, device);
+      success = true;
+    }
   }
 
   xSemaphoreGiveRecursive(driver->mux);
@@ -278,7 +286,8 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
   bool success = false;
   dmx_device_t *device = dmx_device_find(driver, device_num);
 
-  if (device == NULL) {
+  const bool implicit_device = device == NULL;
+  if (implicit_device) {
     if (device_num == RDM_SUB_DEVICE_ROOT) {
       goto cleanup;
     }
@@ -367,6 +376,13 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
   success = true;
 
 cleanup:
+  if (implicit_device && device != NULL) {
+    if (success) {
+      dmx_device_link(driver, device);
+    } else {
+      dmx_device_destroy(device);
+    }
+  }
   xSemaphoreGiveRecursive(driver->mux);
   return success;
 }

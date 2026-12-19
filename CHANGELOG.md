@@ -36,6 +36,8 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 
 ### Fixed
 
+- Publish an implicitly created sub-device only after its first parameter succeeds. Failed registration frees the unpublished device and leaves existing devices intact (22I).
+
 - Read the MAC-derived RDM device ID without an unaligned 32-bit load during driver installation.
 
 - RX buffer ownership, first-byte capture, lifetime and cleanup races addressed in the receive-architecture series.
