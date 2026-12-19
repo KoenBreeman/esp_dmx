@@ -588,21 +588,7 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
   rdm_queue_reset_locked(driver);
   driver->rdm.queue = NULL;
 
-  // Free root device parameters and its pointer array.
-  for (size_t i = 0; i < driver->device.root.parameter_count; ++i) {
-    dmx_parameter_t *parameter = driver->device.root.parameters[i];
-
-    if (parameter->type == DMX_PARAMETER_TYPE_DYNAMIC ||
-        parameter->type == DMX_PARAMETER_TYPE_NON_VOLATILE ||
-        parameter->type == DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED) {
-      free(parameter->data);
-    }
-
-    free(parameter);
-  }
-
-  free(driver->device.root.parameters);
-
+  dmx_device_destroy_contents(&driver->device.root);
   free(driver->device.index);
 
   // Free all sub-devices and their parameters.
@@ -611,19 +597,7 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
   while (device != NULL) {
     dmx_device_t *next_device = device->next;
 
-    for (size_t i = 0; i < device->parameter_count; ++i) {
-      dmx_parameter_t *parameter = device->parameters[i];
-
-      if (parameter->type == DMX_PARAMETER_TYPE_DYNAMIC ||
-          parameter->type == DMX_PARAMETER_TYPE_NON_VOLATILE ||
-          parameter->type == DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED) {
-        free(parameter->data);
-      }
-
-      free(parameter);
-    }
-
-    free(device->parameters);
+    dmx_device_destroy_contents(device);
     free(device);
 
     device = next_device;

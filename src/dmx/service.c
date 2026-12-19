@@ -2,6 +2,7 @@
 #include "dmx/include/service.h"
 
 #include <assert.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -19,14 +20,14 @@ static void dmx_parameter_destroy(dmx_parameter_t *parameter) {
     return;
   }
 
-  if (dmx_parameter_data_is_owned(parameter->type)) {
+  if (!parameter->data_in_block && dmx_parameter_data_is_owned(parameter->type)) {
     free(parameter->data);
   }
 
   free(parameter);
 }
 
-static void dmx_device_destroy_contents(dmx_device_t *device) {
+void dmx_device_destroy_contents(dmx_device_t *device) {
   if (device == NULL) {
     return;
   }
@@ -268,12 +269,6 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
     return false;
   }
 
-  if ((type == DMX_PARAMETER_TYPE_DYNAMIC ||
-       type == DMX_PARAMETER_TYPE_NON_VOLATILE) &&
-      size > 0 && data == NULL) {
-    // NULL initial data is allowed; the allocation will be zeroed.
-  }
-
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
   if (xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY) != pdTRUE) {
@@ -306,7 +301,22 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
     goto cleanup;
   }
 
-  dmx_parameter_t *parameter = calloc(1, sizeof(*parameter));
+  // Small sub-device values (e.g. DMX addresses) share the entry's
+  // lifetime. Preserve malloc alignment and fall back to separate blocks
+  // if the heap cannot satisfy the larger contiguous request.
+  dmx_parameter_t *parameter = NULL;
+  if (device_num != RDM_SUB_DEVICE_ROOT && type == DMX_PARAMETER_TYPE_DYNAMIC &&
+      size > 0 && size <= sizeof(uint32_t)) {
+    const size_t alignment = _Alignof(max_align_t);
+    const size_t offset =
+        ((sizeof(*parameter) + alignment - 1) / alignment) * alignment;
+    parameter = calloc(1, offset + size);
+    if (parameter != NULL) {
+      parameter->data_in_block = true;
+      parameter->data = (uint8_t *)parameter + offset;
+    }
+  }
+  if (parameter == NULL) parameter = calloc(1, sizeof(*parameter));
   if (parameter == NULL) {
     DMX_ERR("%s", "failed to allocate parameter");
     goto cleanup;
@@ -316,7 +326,7 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
     case DMX_PARAMETER_TYPE_DYNAMIC:
     case DMX_PARAMETER_TYPE_NON_VOLATILE:
       if (size > 0) {
-        parameter->data = malloc(size);
+        if (!parameter->data_in_block) parameter->data = malloc(size);
         if (parameter->data == NULL) {
           free(parameter);
           DMX_ERR("%s", "parameter data allocation error");

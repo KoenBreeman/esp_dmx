@@ -202,6 +202,24 @@ static void shared_device(uint16_t sd) {
   assert(rdm_definition_set(0, sd, RDM_PID_SUPPORTED_PARAMETERS, normal_def));
 }
 
+static void t_storage(void) {
+  reset(0);
+  uint16_t address = 400, readback = 0;
+  CHECK(dmx_parameter_add(0, 1, 0x8001, DMX_PARAMETER_TYPE_DYNAMIC, NULL, 2));
+  CHECK(dmx_parameter_copy(0, 1, 0x8001, &readback, 2) == 2 && readback == 0);
+  CHECK(dmx_parameter_set(0, 1, 0x8001, &address, 2) == 2);
+  CHECK(dmx_parameter_add(0, 1, 0x8002, DMX_PARAMETER_TYPE_NON_VOLATILE, NULL, 2));
+  CHECK(dmx_parameter_set(0, 1, 0x8002, &address, 2) == 2);
+  CHECK(hm_driver.device.parameter_count.staged == 1);
+  CHECK(dmx_parameter_commit(0) == 0x8002);
+  CHECK(hm_driver.device.parameter_count.staged == 0);
+  CHECK(dmx_parameter_copy(0, 1, 0x8001, &readback, 2) == 2 && readback == address);
+  CHECK(dmx_parameter_set(0, 1, 0x8002, &address, 2) == 2);
+  CHECK(dmx_device_remove(0, 1));
+  CHECK(hm_driver.device.parameter_count.staged == 0);
+  cleanup();
+}
+
 static void t_shared(void) {
   reset(0);
   CHECK(dmx_sub_device_set_index_capacity(0, 512));
@@ -213,6 +231,7 @@ static void t_shared(void) {
     const rdm_pid_t pid = 0x8000 + sd;
     CHECK(dmx_parameter_add(0, sd, pid, DMX_PARAMETER_TYPE_DYNAMIC,
                             &addresses[sd - 1], sizeof(uint16_t)));
+    CHECK(dmx_parameter_get_entry(0, sd, pid)->data_in_block);
     shared_device(sd);
     add(0, pid);
   }
@@ -261,7 +280,7 @@ static void t_shared(void) {
 }
 
 int main(void) {
-  TF_RUN(t_shared);
+  TF_RUN(t_storage); TF_RUN(t_shared);
   TF_RUN(t_pages); TF_RUN(t_interrupt); TF_RUN(t_failure); TF_RUN(t_lifecycle); TF_RUN(t_boundary);
   return tf_finish(0,0,0);
 }

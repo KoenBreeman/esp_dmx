@@ -99,6 +99,7 @@ typedef struct dmx_parameter_t {
   size_t size;    // The size of the parameter in bytes.
   void *data;     // A pointer to the data pertaining to the parameter.
   uint8_t type;  // The storage type of the parameter data. Determines if the parameter is non-volatile or not.
+  bool data_in_block;  // Owned payload follows this entry in the same allocation.
   const rdm_parameter_definition_t *definition;  // The RDM definition of the parameter. Is only needed for RDM responders.
   rdm_callback_t callback;  // A user callback for the parameter. Is only needed for RDM responders.
   void *context;            // Context for the user callback.
@@ -272,6 +273,9 @@ typedef struct dmx_driver_t {
 } dmx_driver_t;
 
 extern dmx_driver_t *dmx_driver[DMX_NUM_MAX];
+
+// Internal teardown. Caller owns the device or holds the driver mutex.
+void dmx_device_destroy_contents(dmx_device_t *device);
 
 /* Guards pin the allocation while an API operation runs; external leases pin
  * it across API calls. Registry critical sections are always released before

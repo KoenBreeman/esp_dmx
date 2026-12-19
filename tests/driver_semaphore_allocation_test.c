@@ -224,6 +224,13 @@ int main(void)
         assert(dmx_sub_device_set_index_capacity(0, 512));
         assert(dmx_device_add(0, 512));
         assert(dmx_device_get(0, 512));
+        uint16_t address = 512;
+        assert(dmx_parameter_add(0, 512, 0x8001, DMX_PARAMETER_TYPE_DYNAMIC,
+                                 &address, sizeof(address)));
+        assert(dmx_parameter_add(0, 0, 0x8001, DMX_PARAMETER_TYPE_DYNAMIC,
+                                 &address, sizeof(address)));
+        assert(!dmx_parameter_get_entry(0, 0, 0x8001)->data_in_block);
+        assert(dmx_parameter_get_entry(0, 512, 0x8001)->data_in_block);
         assert(dmx_driver_delete(DMX_NUM_0));
         assert(!dmx_driver_is_installed(DMX_NUM_0));
         assert(deleted_mask == allocated_mask && free_count == 1);

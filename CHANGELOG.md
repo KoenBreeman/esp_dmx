@@ -26,6 +26,8 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 
 ### Changed
 
+- Store dynamic sub-device values of 1–4 bytes in the parameter allocation when possible. Keep separate storage as a fallback and retain existing root, static and non-volatile ownership rules.
+
 - Reserve RX storage using the actual first received start code; BREAK alone does not reserve a pool slot. Do not retry allocation repeatedly for later chunks of a dropped frame.
 - `dmx_receive_num()` limits the snapshot copy size rather than completing a frame at an application-requested slot count. `dmx_receive()` requests the full 513-byte maximum. Legacy mixed reception remains available with a single consumer.
 - Publish completed, BREAK-armed, non-RDM DMX universes at 513 bytes without waiting for the following BREAK (fix 10). Short frames still normally complete at BREAK; no learned-length or idle-gap assumption.
