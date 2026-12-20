@@ -292,3 +292,17 @@ checks root exclusions and a trailing unrelated PID, then retrieves all
 512 prototypes on sub-device 512 in five pages. It covers interrupted TX,
 sub-device changes, range changes, invalid bounds and default restoration.
 Host stubs do not establish device heap limits or response timing.
+
+### Fix 22M — shared PID registration order
+
+The responder suite also models the 11 baseline root PIDs and 1–104
+channel prototypes used by the ESPHome component. It checks every root and
+sub-device response with forward, reverse and odd-before-even registration,
+and with one root prototype absent then added twice. The fixture supplies
+the expected PID order independently. Both list-only and indexed lookup
+are exercised, including the NDEBUG codec build. This adds 55,640 simulated
+requests per overflow test invocation, with response metadata, payload,
+checksum and lease cleanup checks. The test needs no ESPHome checkout.
+The delayed registration case models the resulting register state; it
+does not simulate a failed allocation or concurrent registrations.
+Physical timing and complete ESPHome integration remain separate tests.

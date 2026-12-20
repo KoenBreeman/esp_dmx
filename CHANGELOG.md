@@ -8,6 +8,8 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 
 ### Added
 
+- Cover ESPHome-style shared SUPPORTED_PARAMETERS lists for 1–104 sub-devices, registration order, delayed root prototypes and duplicate registration with and without the index (22M).
+
 - Test the production QUEUED_MESSAGE controller wrapper across raw ACK and ACK_OVERFLOW payload lengths, including transport errors and empty replies. Extend host ISR coverage for queue response identity, ACK_TIMER, NACK and sub-device boundaries.
 
 - Optional per-port sub-device index via `dmx_sub_device_set_index_capacity(port, highest)` in `dmx/include/parameter.h`. Zero keeps list-only lookup. Allocation failure preserves the current lookup mode. Device ownership and enumeration order are unchanged.

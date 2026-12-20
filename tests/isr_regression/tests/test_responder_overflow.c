@@ -77,8 +77,8 @@ static bool request(uint16_t pid, uint16_t sd, uint8_t source, uint8_t port,
   CHECK(hm_guards == 0 && hm_leases == 0 && hm_mutex_depth == 0);
   return sent;
 }
-static void page(uint16_t sd, uint8_t source, uint8_t port, size_t first,
-                 size_t count, bool more) {
+static void page_expected(uint16_t sd, uint8_t source, uint8_t port, size_t first,
+                          size_t count, bool more, const rdm_pid_t *expected) {
   CHECK(request(RDM_PID_SUPPORTED_PARAMETERS, sd, source, port, 0));
   rdm_header_t h = {0};
   CHECK(rdm_read_header_from_data(hm_driver.dmx.data, tx_size, &h));
@@ -90,11 +90,15 @@ static void page(uint16_t sd, uint8_t source, uint8_t port, size_t first,
   CHECK(rdm_uid_is_eq(&h.src_uid, &hm_driver.uid));
   for (size_t i = 0; i < count; ++i) {
     uint16_t pid = ((uint16_t)hm_driver.dmx.data[24+2*i] << 8) | hm_driver.dmx.data[25+2*i];
-    CHECK(pid == 0x8001 + first + i);
+    CHECK(pid == (expected ? expected[i] : 0x8001 + first + i));
   }
   unsigned sum = 0;
   for (size_t i = 0; i < tx_size-2; ++i) sum += hm_driver.dmx.data[i];
   CHECK((uint16_t)sum == ((uint16_t)hm_driver.dmx.data[tx_size-2] << 8 | hm_driver.dmx.data[tx_size-1]));
+}
+static void page(uint16_t sd, uint8_t source, uint8_t port, size_t first,
+                 size_t count, bool more) {
+  page_expected(sd, source, port, first, count, more, NULL);
 }
 static void nack(rdm_nr_t reason) {
   rdm_header_t h = {0};
@@ -279,8 +283,84 @@ static void t_shared(void) {
   cleanup();
 }
 
+/* ESPHome's 11 baseline root parameters and a common channel PID list.
+ * Expected wire order is supplied by the fixture, independent of the handler.
+ * Keep this test self-contained in esp_dmx; no ESPHome checkout is needed. */
+static void t_shared_registration_order(void) {
+  const rdm_pid_t root[] = {
+    RDM_PID_DISC_UNIQUE_BRANCH, RDM_PID_DISC_MUTE, RDM_PID_DISC_UN_MUTE,
+    RDM_PID_DEVICE_INFO, RDM_PID_SOFTWARE_VERSION_LABEL, RDM_PID_IDENTIFY_DEVICE,
+    RDM_PID_QUEUED_MESSAGE, RDM_PID_MANUFACTURER_LABEL, RDM_PID_DEVICE_LABEL
+  };
+  const rdm_pid_t expected_root[] = {
+    RDM_PID_QUEUED_MESSAGE, RDM_PID_MANUFACTURER_LABEL, RDM_PID_DEVICE_LABEL
+  };
+  unsigned requests = 0;
+  for (unsigned count = 1; count <= 104; ++count) {
+    for (unsigned order = 0; order < 4; ++order) {
+      rdm_pid_t expected[104];
+      unsigned used = 0;
+      const unsigned delayed = (count + 1) / 2;
+      for (unsigned ch = 1; ch <= count; ++ch) {
+        if (order == 2 && !(ch % 2)) continue;
+        if (order == 3 && ch == delayed) continue;
+        expected[used++] = 0x8000 + (order == 1 ? count + 1 - ch : ch);
+      }
+      if (order == 2) {
+        for (unsigned ch = 2; ch <= count; ch += 2)
+          expected[used++] = 0x8000 + ch;
+      }
+      if (order == 3) expected[used++] = 0x8000 + delayed;
+      assert(used == count);
+
+      for (unsigned indexed = 0; indexed <= 1; ++indexed) {
+        hm_reset(false);
+        hm_driver.uid = (rdm_uid_t){0x05e0, 0x01020304};
+        tx_size = tx_calls = 0;
+        fail_start = fail_done = false;
+        tn = 254;
+        for (unsigned i = 0; i < sizeof root / sizeof root[0]; ++i) add(0, root[i]);
+        assert(rdm_register_supported_parameters(0, NULL, NULL));
+        normal_def = rdm_definition_get(0, 0, RDM_PID_SUPPORTED_PARAMETERS);
+        assert(normal_def);
+        add(0, RDM_PID_PARAMETER_DESCRIPTION);
+        assert(rdm_set_shared_subdevice_pid_range(0, 0x8001, 0x8000 + count));
+        assert(dmx_sub_device_set_index_capacity(0, indexed ? count : 0));
+
+        for (unsigned i = 0; i < count; ++i) {
+          const uint16_t sd = expected[i] - 0x8000;
+          /* Leave one root prototype absent until the retry; the sub-device
+           * still exists. Model registration state, not concurrent activity. */
+          if (order != 3 || i + 1 < count) add(0, expected[i]);
+          add(sd, expected[i]);
+          shared_device(sd);
+        }
+        for (unsigned phase = 0; phase <= (unsigned)(order == 3); ++phase) {
+          const unsigned registered = count - (order == 3 && phase == 0);
+          if (phase) {
+            add(0, expected[count - 1]);
+            add(0, expected[count - 1]); /* Must not append a duplicate. */
+          }
+          CHECK(hm_driver.device.root.parameter_count == 11 + registered);
+          page_expected(0, 9, 1, 0, 3, false, expected_root);
+          ++requests;
+          for (unsigned sd = 1; sd <= count; ++sd) {
+            page_expected(sd, 9, 1, 0, registered, false, expected);
+            ++requests;
+          }
+        }
+        CHECK(dmx_sub_device_set_index_capacity(0, 0));
+        CHECK(!hm_guards && !hm_mutex_depth && !hm_leases);
+        cleanup();
+      }
+    }
+  }
+  CHECK(requests == 55640);
+  INFO_VAL("Shared PID registration order: %u requests", requests);
+}
+
 int main(void) {
-  TF_RUN(t_storage); TF_RUN(t_shared);
+  TF_RUN(t_storage); TF_RUN(t_shared); TF_RUN(t_shared_registration_order);
   TF_RUN(t_pages); TF_RUN(t_interrupt); TF_RUN(t_failure); TF_RUN(t_lifecycle); TF_RUN(t_boundary);
   return tf_finish(0,0,0);
 }
