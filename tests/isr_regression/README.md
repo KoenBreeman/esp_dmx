@@ -306,3 +306,15 @@ checksum and lease cleanup checks. The test needs no ESPHome checkout.
 The delayed registration case models the resulting register state; it
 does not simulate a failed allocation or concurrent registrations.
 Physical timing and complete ESPHome integration remain separate tests.
+
+Fix 22N extends the Fix 22M shared manufacturer-PID registration-order matrix
+from every count 1–104 to also cover 256 and 512 channels. Each sub-device's
+complete list is read by repeated GETs, checking every page's PID order, ACK
+versus ACK_OVERFLOW, header, PDL and checksum. Both index modes, four
+registration orders and the delayed/duplicate prototype case remain covered.
+The matrix executes 88,940 requests per responder test binary. The separate
+RDM sub-device registry test reports host requested bytes and blocks at
+104/256/512 devices for the 8-slot and 4-slot reserves. These figures are
+not ESP32 heap measurements and exclude allocator metadata, driver/RTOS
+objects, root payloads and ESPHome entities. Neither test establishes
+hardware deadlines or enables more channels in ESPHome.

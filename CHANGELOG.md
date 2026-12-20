@@ -8,6 +8,8 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 
 ### Added
 
+- Exercise 104, 256 and 512 ESPHome-shaped sub-device registries, indexed and list-only, with requested-allocation accounting, duplicate registration, removal and recreation. Extend shared PID wire-page tests to 256 and 512 channels (22N). Host allocation counts exclude target allocator overhead, application objects and wire timing; no production defaults or channel limits are changed.
+
 - Cover ESPHome-style shared SUPPORTED_PARAMETERS lists for 1–104 sub-devices, registration order, delayed root prototypes and duplicate registration with and without the index (22M).
 
 - Test the production QUEUED_MESSAGE controller wrapper across raw ACK and ACK_OVERFLOW payload lengths, including transport errors and empty replies. Extend host ISR coverage for queue response identity, ACK_TIMER, NACK and sub-device boundaries.

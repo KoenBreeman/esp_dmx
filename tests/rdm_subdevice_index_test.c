@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <stddef.h>
 #include <string.h>
+#include <stdio.h>
 #include "dmx/include/service.h"
 
 dmx_driver_t *dmx_driver[DMX_NUM_MAX];
@@ -13,27 +14,62 @@ static unsigned guards;
 static bool fail_alloc, fail_block, fail_data;
 static unsigned allocs, live_blocks, fail_at;
 static bool fail_table, fail_fallback;
-static void *track(void *ptr) {
-  if (ptr) ++live_blocks;
+/* Track requested bytes without changing allocator layout or ASan redzones.
+ * Dense bookkeeping is test-only and does not count towards registry bytes. */
+static struct {
+  void *ptr;
+  size_t size;
+} allocations[4096];
+static size_t live_bytes, peak_bytes;
+static unsigned realloc_calls;
+
+static void record_peak(void) {
+  if (live_bytes > peak_bytes) peak_bytes = live_bytes;
+}
+
+static unsigned allocation_index(void *ptr) {
+  for (unsigned i = 0; i < live_blocks; ++i)
+    if (allocations[i].ptr == ptr) return i;
+  abort();
+}
+
+static void *track(void *ptr, size_t size) {
+  if (ptr) {
+    assert(live_blocks < sizeof allocations / sizeof allocations[0]);
+    allocations[live_blocks].ptr = ptr;
+    allocations[live_blocks++].size = size;
+    live_bytes += size;
+    record_peak();
+  }
   return ptr;
 }
 static void test_free(void *ptr) {
   if (ptr) {
-    assert(live_blocks);
-    --live_blocks;
+    unsigned i = allocation_index(ptr);
+    live_bytes -= allocations[i].size;
+    allocations[i] = allocations[--live_blocks];
   }
   free(ptr);
 }
 static void *test_realloc(void *ptr, size_t size) {
+  ++realloc_calls;
   if (fail_table) return NULL;
+  assert(size);
   const bool first = ptr == NULL;
+  unsigned i = first ? 0 : allocation_index(ptr);
   void *result = realloc(ptr, size);
-  if (first && result) ++live_blocks;
+  if (!result) return NULL;
+  if (first) return track(result, size);
+  live_bytes -= allocations[i].size;
+  allocations[i].ptr = result;
+  allocations[i].size = size;
+  live_bytes += size;
+  record_peak();
   return result;
 }
 static void *test_malloc(size_t size) {
   ++allocs;
-  return fail_data ? NULL : track(malloc(size));
+  return fail_data ? NULL : track(malloc(size), size);
 }
 
 bool dmx_driver_is_accessible(dmx_port_t port) {
@@ -57,7 +93,7 @@ static void *test_calloc(size_t count, size_t size) {
   ++allocs;
   if (fail_block && size > sizeof(dmx_parameter_t)) return NULL;
   if (fail_fallback && allocs == 3) return NULL;
-  return fail_alloc || allocs == fail_at ? NULL : track(calloc(count, size));
+  return fail_alloc || allocs == fail_at ? NULL : track(calloc(count, size), count * size);
 }
 /* Match the host semaphore mock (int ticks) and discard ESP logging. */
 #undef portMAX_DELAY
@@ -267,6 +303,125 @@ static void registration_cycles(void) {
   }
 }
 
+/* ESPHome-shaped registry only: 11 root entries, a root prototype per
+ * channel, and two entries per sub-device. Root payloads and ESPHome objects
+ * are intentionally not included. Test the current 8-slot reserve and a
+ * hypothetical 4-entry reserve, without changing production defaults. */
+static void scale_registry(unsigned count, unsigned capacity, bool indexed,
+                           unsigned dynamic_count) {
+  dmx_driver_t *d = dmx_driver[0];
+  dmx_device_t *root = &d->device.root;
+  uint16_t values[512];
+  assert(!live_blocks && !live_bytes && !guards);
+  assert(!root->next && !root->parameters && !d->device.index);
+  peak_bytes = 0;
+  d->device.parameter_count.sub_devices = capacity;
+  /* Model driver installation's exact initial root reservation. */
+  root->parameter_capacity = 32 + count;
+  root->parameters = test_calloc(root->parameter_capacity, sizeof(*root->parameters));
+  assert(root->parameters);
+  for (unsigned i = 0; i < 11; ++i)
+    assert(dmx_parameter_add(0, 0, 0x7000 + i, DMX_PARAMETER_TYPE_NULL, NULL, 0));
+  const size_t root_base = live_bytes;
+
+  assert(dmx_sub_device_set_index_capacity(0, indexed ? count : 0));
+  for (unsigned sd = count; sd > 0; --sd) {
+    const rdm_pid_t pid = 0x8000 + sd;
+    values[sd - 1] = sd;
+    const int type = sd <= dynamic_count ? DMX_PARAMETER_TYPE_DYNAMIC
+                                         : DMX_PARAMETER_TYPE_STATIC;
+    assert(dmx_parameter_add(0, sd, pid, type, &values[sd - 1], sizeof(uint16_t)));
+    assert(dmx_parameter_add(0, sd, RDM_PID_SUPPORTED_PARAMETERS, DMX_PARAMETER_TYPE_NULL, NULL, 0));
+    assert(dmx_parameter_add(0, 0, pid, DMX_PARAMETER_TYPE_NULL, NULL, 0));
+  }
+  assert(root->parameter_count == 11 + count);
+  verify(0);
+  const size_t full = live_bytes;
+  const unsigned full_blocks = live_blocks;
+  /* 3 entries plus device and pointer array per channel, and the index. */
+  assert(full_blocks == 12 + count * 5 + (unsigned)indexed);
+  const size_t align = _Alignof(max_align_t);
+  const size_t entry = sizeof(dmx_parameter_t);
+  const size_t aligned_entry = ((entry + align - 1) / align) * align;
+  const size_t slots = capacity > 4 ? capacity : 4;
+  assert(full - root_base ==
+         count * (3 * entry + sizeof(dmx_device_t) +
+                  slots * sizeof(dmx_parameter_t *)) +
+         dynamic_count * (aligned_entry + sizeof(uint16_t) - entry) +
+         (indexed ? count * sizeof(dmx_device_t *) : 0));
+  const unsigned before_allocs = allocs, before_realloc = realloc_calls;
+  for (unsigned sd = 1; sd <= count; ++sd) {
+    const rdm_pid_t pid = 0x8000 + sd;
+    dmx_parameter_t *p = dmx_parameter_get_entry(0, sd, pid);
+    assert(p && p->size == sizeof(uint16_t));
+    assert(p->data_in_block == (sd <= dynamic_count));
+    assert((p->data == &values[sd - 1]) == (sd > dynamic_count));
+    assert(!memcmp(p->data, &values[sd - 1], sizeof(uint16_t)));
+    assert(dmx_device_get(0, sd)->parameter_count == 2);
+    assert(dmx_parameter_get_entry(0, sd, RDM_PID_SUPPORTED_PARAMETERS));
+    assert(dmx_parameter_get_entry(0, 0, pid));
+    assert(dmx_parameter_add(0, sd, pid, p->type, NULL, 0));
+    assert(dmx_parameter_get_entry(0, sd, pid) == p);
+  }
+  assert(allocs == before_allocs && realloc_calls == before_realloc);
+  assert(live_bytes == full && live_blocks == full_blocks);
+
+  /* Remove and recreate alternating devices while root prototypes remain.
+   * Check index/list consistency, no stale entries and identical footprint. */
+  for (unsigned sd = 2; sd <= count; sd += 2) {
+    assert(dmx_device_remove(0, sd));
+    assert(!dmx_device_get(0, sd));
+    assert(!dmx_parameter_get_entry(0, sd, 0x8000 + sd));
+  }
+  verify(0);
+  /* Fail an implicit re-creation with the populated registry still live. */
+  const unsigned missing = count / 2;
+  const size_t partial_bytes = live_bytes;
+  const unsigned partial_blocks = live_blocks;
+  fail_table = true;
+  assert(!dmx_parameter_add(0, missing, 0x8000 + missing,
+                            DMX_PARAMETER_TYPE_DYNAMIC, NULL, sizeof(uint16_t)));
+  fail_table = false;
+  assert(!dmx_device_get(0, missing));
+  assert(live_bytes == partial_bytes && live_blocks == partial_blocks);
+  verify(0);
+  for (unsigned sd = 2; sd <= count; sd += 2) {
+    const int type = sd <= dynamic_count ? DMX_PARAMETER_TYPE_DYNAMIC
+                                         : DMX_PARAMETER_TYPE_STATIC;
+    assert(dmx_parameter_add(0, sd, 0x8000 + sd, type, &values[sd - 1], sizeof(uint16_t)));
+    assert(dmx_parameter_add(0, sd, RDM_PID_SUPPORTED_PARAMETERS, DMX_PARAMETER_TYPE_NULL, NULL, 0));
+    dmx_parameter_t *p = dmx_parameter_get_entry(0, sd, 0x8000 + sd);
+    assert(p && !memcmp(p->data, &values[sd - 1], sizeof(uint16_t)));
+  }
+  verify(0);
+  assert(live_blocks == full_blocks && live_bytes == full);
+  const size_t measured_peak = peak_bytes;
+  for (unsigned sd = count; sd > 0; --sd)
+    assert(dmx_device_remove(0, sd));
+  assert(!root->next);
+  assert(dmx_sub_device_set_index_capacity(0, 0));
+  assert(live_bytes == root_base + count * entry);
+  dmx_device_destroy_contents(root);
+  assert(!root->parameters && !live_blocks && !live_bytes && !guards);
+  d->device.parameter_count.sub_devices = 0;
+  printf("22N registry: count=%u reserve=%u index=%u dynamic=%u "
+         "requested=%zu baseline=%zu peak=%zu blocks=%u cleanup=0\n",
+         count, capacity, (unsigned)indexed, dynamic_count,
+         full, root_base, measured_peak, full_blocks);
+}
+
+static void scale_matrix(void) {
+  const unsigned counts[] = {104, 256, 512};
+  for (unsigned i = 0; i < sizeof counts / sizeof counts[0]; ++i) {
+    const unsigned count = counts[i];
+    for (unsigned indexed = 0; indexed <= 1; ++indexed) {
+      scale_registry(count, 8, indexed, 4);
+      scale_registry(count, 8, indexed, count);
+      scale_registry(count, 4, indexed, 4);
+    }
+  }
+}
+
 /* Exercise the production sensor registration path with the registry above.
  * Only the surrounding driver, metadata setters and wire I/O are mocked. */
 #include "../src/rdm/responder/sensor_parameter.c"
@@ -374,6 +529,7 @@ int main(void) {
   assert(!dmx_sub_device_set_index_capacity(0, RDM_SUB_DEVICE_MAX));
   assert(!dmx_sub_device_set_index_capacity(0, SIZE_MAX));
   repeated_registration();
+  scale_matrix();
   storage_matrix();
   growth_failure();
   registration_cycles();
@@ -433,6 +589,6 @@ int main(void) {
     assert(dmx_sub_device_set_index_capacity(port, 0));
     dmx_driver[port] = NULL;
   }
-  assert(!guards && !live_blocks);
+  assert(!guards && !live_blocks && !live_bytes);
   return 0;
 }

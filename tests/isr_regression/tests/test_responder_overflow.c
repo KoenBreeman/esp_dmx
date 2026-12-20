@@ -296,9 +296,11 @@ static void t_shared_registration_order(void) {
     RDM_PID_QUEUED_MESSAGE, RDM_PID_MANUFACTURER_LABEL, RDM_PID_DEVICE_LABEL
   };
   unsigned requests = 0;
-  for (unsigned count = 1; count <= 104; ++count) {
+  /* Retain every existing count and extend to the 256/512 scale points. */
+  for (unsigned trial = 1; trial <= 106; ++trial) {
+    const unsigned count = trial <= 104 ? trial : (trial == 105 ? 256 : 512);
     for (unsigned order = 0; order < 4; ++order) {
-      rdm_pid_t expected[104];
+      rdm_pid_t expected[512];
       unsigned used = 0;
       const unsigned delayed = (count + 1) / 2;
       for (unsigned ch = 1; ch <= count; ++ch) {
@@ -345,8 +347,15 @@ static void t_shared_registration_order(void) {
           page_expected(0, 9, 1, 0, 3, false, expected_root);
           ++requests;
           for (unsigned sd = 1; sd <= count; ++sd) {
-            page_expected(sd, 9, 1, 0, registered, false, expected);
-            ++requests;
+            size_t first = 0;
+            do {
+              const size_t remaining = registered - first;
+              const size_t n = remaining > 115 ? 115 : remaining;
+              page_expected(sd, 9, 1, first, n, first + n < registered,
+                            expected + first);
+              ++requests;
+              first += n;
+            } while (first < registered);
           }
         }
         CHECK(dmx_sub_device_set_index_capacity(0, 0));
@@ -355,7 +364,7 @@ static void t_shared_registration_order(void) {
       }
     }
   }
-  CHECK(requests == 55640);
+  CHECK(requests == 88940);
   INFO_VAL("Shared PID registration order: %u requests", requests);
 }
 
