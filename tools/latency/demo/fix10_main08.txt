@@ -1,0 +1,8 @@
+10:46:56.323 RDMCTL SET sub 0xFFFF (ALL) new value: ret=1 ACK pid=0x8005 pdl=0 set=31
+10:46:56.323 RDMCTL GET after SET ALL: ret=2 ACK pid=0x8005 pdl=2 value=31
+10:46:56.422 RDMCTL SET sub 0xFFFF (ALL) back: ret=0 NONE(no response) err=1 size=0
+10:46:56.422 RDMCTL GET after SET ALL back: ret=2 ACK pid=0x8005 pdl=2 value=30
+10:46:56.938 RDMCTL SETALLREP 4 back: ret=0 NONE(no response) err=1 size=0
+10:46:56.938 RDMCTL SETALLREP 4 get after back: ret=2 ACK pid=0x8005 pdl=2 value=30
+10:46:56.411 [W][dmx:000][rdm_rx]: PID 0x8005 did not send a response (cc: SET, size: 26, time: 2517 us)
+10:46:56.958 [W][dmx:000][rdm_rx]: PID 0x8005 did not send a response (cc: SET, size: 26, time: 2186 us)

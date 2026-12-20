@@ -1,0 +1,9 @@
+23:10:09.751 RDMCTL SET 0x8006 sub 6: ret=1 ACK pid=0x8006 pdl=0 set=61
+23:10:09.803 RDMCTL GET 0x8006 sub 6 after SET: ret=0 NONE(no response) err=1 size=0
+23:24:03.927 RDMCTL SETSAME 0x8003 sub 3: ret=0 NACK reason=0x0005(UNSUPPORTED_COMMAND_CLASS) pid=0x8003
+23:24:03.927 RDMCTL SETSAME 0x8004 sub 4: ret=0 NONE(no response) err=1 size=0
+23:24:03.927 RDMCTL SETSAME 0x8005 sub 5: ret=1 ACK pid=0x8005 pdl=0 set=30
+23:10:04.838 [W][dmx:000][rdm_rx]: PID 0x0001 did not send a response (cc: DISC, size: 24, time: 2955 us)
+23:12:37.623 [W][dmx:000][rdm_rx]: PID 0x8005 did not send a response (cc: GET, size: 28, time: 2364 us)
+23:19:29.795 [W][dmx:000][rdm_rx]: PID 0x8006 did not send a response (cc: SET, size: 26, time: 2023 us)
+23:19:36.151 [W][dmx:000][rdm_rx]: PID 0x8005 did not send a response (cc: SET, size: 26, time: 2143 us)

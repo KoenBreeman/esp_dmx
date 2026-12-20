@@ -1,0 +1,25 @@
+name: ESP-DMX Latency Toolkit
+
+on:
+  push:
+    branches: [feature/lossless-rx-frames]
+  pull_request:
+    branches: [feature/lossless-rx-frames]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  latency:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run offline analyzer tests
+        run: python3 -B tools/latency/test_lat.py
+      - name: Check report generation
+        run: |
+          python3 -B tools/latency/lat.py --demo --out "$RUNNER_TEMP/lat"
+          for name in report.html stats.csv events.csv checks.csv; do
+            test -s "$RUNNER_TEMP/lat/$name"
+          done

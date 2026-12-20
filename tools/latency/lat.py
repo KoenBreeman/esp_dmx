@@ -1,0 +1,234 @@
+"""ESP-DMX host latency analyzer. Python 3.9+, standard library only."""
+import argparse
+import csv
+import html
+import re
+from collections import Counter, defaultdict
+from pathlib import Path
+
+VERSION = "0.1.0"
+HEX = r"0x[0-9a-f]+"
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+PATTERNS = {
+    "LATE": (rf"MESS LATE #(\d+) req (\d+) pid ({HEX}) cc ({HEX}) sub (\d+) (.+?): answered (yes|no) "
+             r"\| since completion_observed_us: task (-?\d+), rdm_mutex_ (-?\d+), handler start (-?\d+), "
+             r"ready (-?\d+), back (-?\d+) us \| run (-?\d+) us",
+             "seq req pid cc sub target result task_us mutex_at_us start_us ready_us back_us run_us"),
+    "LATE2": (r"MESS LATE2 #(\d+) req (\d+) \| eop - completion: at task (-?\d+), after (-?\d+) us "
+              r"\(eop at task (\w+)\) \| mux before: (.+?) \| core (\d+/\d+) \| pending valid (\d+) own (\d+) error (-?\d+) dropped before (\d+)",
+              "seq req eop_task eop_after eop_state mux cores valid own error dropped"),
+    "SETALL": (rf"MESS SETALL pid ({HEX}): request end -> task (-?\d+) us, -> handler start (-?\d+) us, "
+               r"-> response ready (-?\d+) us; answered: (yes|no); back in the task (-?\d+) us after the request end(?: #(\d+))?",
+               "pid task_us start_us ready_us result back_us seq"),
+    "WARN": (rf"PID ({HEX}) did not send a response \(cc: (\w+), size: (\d+), time: (-?\d+) [uµ]s\)",
+             "pid cc size warning_us"),
+    "20A": (rf"RDM PID ({HEX}) cc=({HEX}) size=(\d+) reason=(\S+) request_age_us=(-?\d+)",
+            "pid cc size reason age_us"),
+    "CTL": (r"RDMCTL (.+?): ret=(-?\d+) (NONE|NACK|ACK_TIMER|ACK_OVERFLOW|ACK)\b", "command ret result"),
+    "RDM": (r"MESS RDM: requests (\d+), answered (\d+), not answered (\d+).*?max (\d+) us.*?wait max (\d+) us.*?sent max (\d+) us",
+            "requests answered unanswered max_task max_mutex max_back"),
+    "RDM2": (r"MESS RDM2 #(\d+): to A (\d+), to A not answered (\d+) \(no handler (\d+)\)",
+             "seq directed silent no_handler"),
+    "RDM3": (r"MESS RDM3 #(\d+): .*?max (\d+) us.*?max (\d+) us.*?another task (\d+)",
+             "seq max_ready max_send busy"),
+    "RDM4": (r"MESS RDM4 #(\d+): .*?min (-?\d+) max (-?\d+) us .*?<1 ms (\d+), 1-2 ms (\d+), 2-3 ms (\d+), >=3 ms (\d+)",
+             "seq min_eop max_eop under1 one_two two_three over3")
+}
+RULES = [(k, re.compile(p, re.I), names.split()) for k,(p,names) in PATTERNS.items()]
+
+
+def parse(line):
+    for kind, regex, fields in RULES:
+        m = regex.search(line)
+        if not m:
+            continue
+        d = dict(zip(fields, m.groups("")), kind=kind)
+        if kind == "CTL":
+            for key, pattern in [("pid", rf"(?:^RDMCTL \w+ |pid=)({HEX})"),
+                                 ("sub", rf"sub ({HEX}|\d+)"), ("reason", r"reason=(\S+)")]:
+                hit = re.search(pattern, line[m.start():], re.I)
+                if hit:
+                    d[key] = hit[1]
+        if kind == "SETALL":
+            d.update(cc="SET", sub="65535")
+        if kind == "RDM":
+            seq = re.search(r"#(\d+)\s*$", line)
+            if seq:
+                d["seq"] = seq[1]
+        if "pid" in d:
+            d["pid"] = "0x" + d["pid"][2:].upper()
+        cc = d.get("cc", "").upper()
+        d["cc"] = {"0X20":"GET","0X30":"SET","0X10":"DISC"}.get(cc, cc)
+        d["result"] = d.get("result","").upper()
+        for key in list(d):
+            if key.endswith("_us"):
+                value = int(d[key])
+                if value < 0:
+                    del d[key]
+                else:
+                    d[key] = value
+        for a,b,k in [("task_us","mutex_at_us","wait_us"),("start_us","ready_us","handler_us")]:
+            if a in d and b in d and d[b] >= d[a]:
+                d[k] = d[b]-d[a]
+        return d
+
+
+def read(path):
+    events, notes, pending, seen = [], [], {}, set()
+    last = None
+    ignored = 0
+    with path.open(encoding="utf-8-sig", errors="replace") as f:
+        for i, raw in enumerate(f, 1):
+            line = ANSI.sub("", raw.strip())
+            if not line:
+                continue
+            d = parse(line)
+            if not d:
+                ignored += 1
+                if re.search(r"MESS |RDMCTL |did not send|request_age_us",line):
+                    notes.append(f"L{i} unknown format")
+                continue
+            d.update(source=path.name, line=i, raw=line)
+            kind = d["kind"]
+            if d.get("seq"):
+                n = int(d["seq"])
+                if n in seen:
+                    notes.append(f"L{i} duplicate sequence #{n} or restart; excluded")
+                    continue
+                if last is not None and n != last+1:
+                    notes.append(f"L{i} sequence #{last} → #{n}")
+                seen.add(n)
+                last = n
+            if kind == "LATE":
+                pending[d["req"]] = d
+            if kind == "LATE2":
+                p = pending.get(d["req"])
+                if p and int(p["seq"])+1 == int(d["seq"]):
+                    p.update({k:v for k,v in d.items() if k not in p})
+                    del pending[d["req"]]
+                else:
+                    notes.append(f"L{i} unmatched LATE2")
+            if kind == "RDM" and int(d["requests"]) != int(d["answered"])+int(d["unanswered"]):
+                notes.append(f"L{i} inconsistent totals")
+            if kind == "RDM2" and int(d["silent"]) > int(d["directed"]):
+                notes.append(f"L{i} invalid directed count")
+            times = [d[k] for k in ("task_us","mutex_at_us","start_us","ready_us","back_us") if k in d]
+            if times != sorted(times):
+                notes.append(f"L{i} non-monotonic timing; excluded from percentiles")
+                d["invalid"] = 1
+            if kind != "LATE2":
+                events.append(d)
+    notes.extend(f"L{x['line']} missing LATE2" for x in pending.values())
+    return events, notes, ignored
+
+
+def stats(values):
+    v = sorted(values)
+    return [len(v)] + [v[(len(v)*p-1)//100] for p in (50,95,99,100)]
+
+
+def summarize(events):
+    groups = defaultdict(list)
+    for d in events:
+        if d.get("invalid"):
+            continue
+        group = tuple(d.get(k,"") for k in ("source","kind","pid","cc","target","result","reason"))
+        for k,v in d.items():
+            if k.endswith("_us"):
+                groups[group+(k,)].append(v)
+    return [list(k)+stats(v) for k,v in sorted(groups.items())]
+
+
+def safe(value):
+    if isinstance(value,str) and value.lstrip().startswith(("=","+","-","@")):
+        return "'"+value
+    return value
+
+
+def save(path, rows):
+    with path.open("w", newline="", encoding="utf-8-sig") as f:
+        csv.writer(f).writerows([safe(x) for x in row] for row in rows)
+
+
+def esc(x):
+    return html.escape(str(x))
+
+
+def table(headers, rows, bars=False):
+    top = max((r[-1] for r in rows), default=1) if bars else 1
+    s = "<div><table><tr>"+"".join(f"<th>{esc(h)}</th>" for h in headers)+"</tr>"
+    for r in rows:
+        s += "<tr>"
+        for j,x in enumerate(r):
+            style = ""
+            if bars and j >= len(headers)-4:
+                style = f' style="background:linear-gradient(90deg,#96e3d3 {100*x/max(top,1):.2f}%,transparent 0)"'
+            s += f"<td{style}>{esc(x)}</td>"
+        s += "</tr>"
+    return s+"</table></div>"
+
+
+def analyze(paths, out):
+    if len({p.name.casefold() for p in paths}) != len(paths):
+        raise ValueError("Use unique filenames per capture")
+    events, overview, alerts = [], [], []
+    for path in paths:
+        rows, notes, ignored = read(path)
+        events.extend(rows)
+        counts = Counter(d["kind"] for d in rows)
+        ctl = Counter(d["result"] for d in rows if d["kind"]=="CTL")
+        overview.append([path.name,counts["LATE"],counts["SETALL"],counts["WARN"]+counts["20A"],
+                         counts["CTL"],ctl["NONE"],ctl["NACK"],counts["RDM"],ignored])
+        alerts.extend([path.name,n] for n in notes)
+        if not rows:
+            alerts.append([path.name,"No recognized records"])
+    out.mkdir(parents=True,exist_ok=True)
+    keys = ["source","line","kind"]+sorted(set().union(*(d.keys() for d in events))-{"source","line","kind"})
+    save(out/"events.csv",[keys]+[[d.get(k,"") for k in keys] for d in events])
+    summary = summarize(events)
+    cols = "source kind pid cc target result reason metric n P50 P95 P99 max".split()
+    save(out/"stats.csv",[cols]+summary)
+    save(out/"checks.csv",[["source","check"]]+alerts)
+    report = """<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>ESP-DMX | Latency</title><style>body{margin:4%;font:16px/1.5 system-ui;color:#162e44;background:#f4f7fb}
+div{overflow:auto;background:white;border-radius:10px;margin-bottom:24px}table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px;white-space:nowrap;border-bottom:1px solid #e4eaf3}th{background:#173651;color:white}
+tr:hover{background:#ebf4ff}small{color:#146858;font-weight:bold}p{max-width:90ch}</style>
+<small>ESP-DMX • LAT 0.1.0</small><h1>RDM-responstijden</h1>
+<p>Elke rij beschrijft één invoerbestand. Fragmenten kunnen geselecteerd zijn op trage of mislukte antwoorden.
+Tel kolommen niet bij elkaar op. Een waarschuwing en een ontbrekend controllerantwoord kunnen dezelfde aanvraag betreffen.</p>"""
+    report += table(["Bestand","LATE","SETALL","Waarsch.","CTL","CTL NONE","CTL NACK","Vensters","Genegeerd"],overview)
+    report += "<h2>Controles</h2>"+(table(["Bestand","Signaal"],alerts) if alerts else "<p>Geen afwijkingen in de uitgevoerde controles. Volledigheid onbekend.</p>")
+    report += """<h2>Tijden in µs</h2><p>Per meetpunt één schaal voor alle bestanden. P50, P95 en P99 zijn waargenomen waarden op de naar boven afgeronde rang. Bij kleine aantallen vallen hoge percentielen vaak samen met het maximum.
+YES en NO zijn resultaten van de responder. NONE komt van de controller. NACK is een antwoord.</p>
+<p>task, start, ready en back zijn tijdstippen vanaf de softwarematige ontvangstobservatie. wait is de extra tijd tot de componentmutex. back omvat ook de verzendaanroep. warning en age zijn foutmetingen. Geen van deze velden meet fysieke TX-start.</p>"""
+    for key in ("ready_us","wait_us","task_us","start_us","handler_us","back_us","warning_us","age_us","run_us","mutex_at_us"):
+        subset = [r[:7]+r[8:] for r in summary if r[7]==key]
+        if subset:
+            report += "<h3>"+key+"</h3>"+table(cols[:7]+cols[8:],subset,True)
+    details = [[d.get(k,"") for k in ("source","line","req","pid","sub","result","cores","mux","wait_us","ready_us","back_us")] for d in events if d["kind"]=="LATE"]
+    if details:
+        report += "<h2>LATE en LATE2 · eerste 100</h2>"+table("Bestand Regel Req PID Sub Result Cores Mux Wait Ready Back".split(),details[:100])
+    report += "<p>Alle details staan in events.csv. Vensters bevatten ook verkeer waarvoor stilte verwacht is. De kolom Genegeerd telt onbekende of overige tekstregels.</p></html>"
+    (out/"report.html").write_text(report,encoding="utf-8")
+    print(out/"report.html",len(events),"records,",len(alerts),"checks flagged")
+    return bool(events)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("files",type=Path,nargs="*",help="One UTF-8 capture per file")
+    cli.add_argument("--demo",action="store_true")
+    cli.add_argument("--out",type=Path,default=Path("lat-report"))
+    cli.add_argument("--version",action="version",version=VERSION)
+    args = cli.parse_args()
+    if args.demo == bool(args.files):
+        cli.error("Supply either --demo or input files")
+    paths = sorted(Path(__file__).resolve().with_name("demo").glob("*.txt")) if args.demo else args.files
+    try:
+        if any(p.resolve() in {(args.out/q).resolve() for q in ["events.csv","stats.csv","checks.csv","report.html"]} for p in paths):
+            cli.error("Output would overwrite input")
+        if not analyze(paths,args.out):
+            raise SystemExit(2)
+    except (OSError,ValueError) as exc:
+        cli.error(str(exc))

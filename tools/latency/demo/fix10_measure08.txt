@@ -1,0 +1,8 @@
+11:25:01.175 [W][dmx:622][rdm_rx]: MESS SETALL pid 0x8005: request end -> task 100 us, -> handler start 194 us, -> response ready 446 us; answered: YES; back in the task 1876 us after the request end
+11:25:01.261 [W][dmx:000][rdm_rx]: PID 0x8005 did not send a response (cc: SET, size: 26, time: 3428 us)
+11:25:01.261 [W][dmx:622][rdm_rx]: MESS SETALL pid 0x8005: request end -> task 694 us, -> handler start 1189 us, -> response ready 3274 us; answered: no; back in the task 4341 us after the request end
+11:25:01.262 [W][dmx:622][rdm_rx]: MESS SETALL pid 0x8005: request end -> task 547 us, -> handler start 750 us, -> response ready 1307 us; answered: YES; back in the task 2926 us after the request end
+11:25:01.312 [W][dmx:622][rdm_rx]: MESS SETALL pid 0x8005: request end -> task 104 us, -> handler start 198 us, -> response ready 451 us; answered: YES; back in the task 1870 us after the request end
+MESS RDM: requests 253, answered 101, not answered 152 | request end -> task: <0.5 ms 252, 0.5-1 ms 1, 1-2 ms 0, >=2 ms 0, max 671 us | rdm_mutex_ wait max 24 us | request end -> response sent max 4173 us
+MESS RDM: requests 252, answered 99, not answered 153 | request end -> task: <0.5 ms 249, 0.5-1 ms 3, 1-2 ms 0, >=2 ms 0, max 880 us | rdm_mutex_ wait max 24 us | request end -> response sent max 3789 us
+MESS RDM: requests 51, answered 50, not answered 1 | request end -> task: <0.5 ms 51, 0.5-1 ms 0, 1-2 ms 0, >=2 ms 0, max 474 us | rdm_mutex_ wait max 52 us | request end -> response sent max 3548 us

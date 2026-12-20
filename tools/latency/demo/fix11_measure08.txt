@@ -1,0 +1,9 @@
+08:35:27.400 [W][dmx:000][rdm_rx]: PID 0x8005 did not send a response (cc: SET, size: 26, time: 2376 us)
+08:35:27.400 [W][dmx:736][rdm_rx]: MESS LATE #67 req 586 pid 0x8005 cc 0x30 sub 65535 to A: answered no | since completion_observed_us: task 158, rdm_mutex_ 325, handler start 1064, ready 2062, back 5493 us | run 998 us
+08:35:27.400 [W][dmx:744][rdm_rx]: MESS LATE2 #68 req 586 | eop - completion: at task 0, after 0 us (eop at task set) | mux before: free | core 0/1 | pending valid 1 own 1 error 0 dropped before 0
+08:35:27.400 [W][dmx:756][rdm_rx]: MESS SETALL pid 0x8005: request end -> task 158 us, -> handler start 1072 us, -> response ready 2046 us; answered: no; back in the task 5493 us after the request end #69
+08:35:27.400 [W][dmx:756][rdm_rx]: MESS SETALL pid 0x8005: request end -> task 151 us, -> handler start 288 us, -> response ready 587 us; answered: YES; back in the task 2063 us after the request end #70
+08:33:03.969 [W][dmx:766][rdm_rx]: MESS RDM: requests 252, answered 99, not answered 153 | request end -> task: <0.5 ms 250, 0.5-1 ms 2, 1-2 ms 0, >=2 ms 0, max 649 us | rdm_mutex_ wait max 333 us | request end -> response sent max 4062 us #9
+08:33:03.969 [W][dmx:773][rdm_rx]: MESS RDM2 #10: to A 50, to A not answered 1 (no handler 0), other UID 3, late lines 2 | channel handler 24: <250 us 13, 250-500 us 7, 500-1000 us 4, >=1000 us 0, max 906 us
+08:33:03.969 [W][dmx:781][rdm_rx]: MESS RDM3 #11: channel handler ready after the request end: <1 ms 18, 1-1.5 ms 5, 1.5-2 ms 1, >=2 ms 0, max 1967 us | rdm_send_response() max 3843 us | driver mux held by another task 0
+08:33:03.969 [W][dmx:787][rdm_rx]: MESS RDM4 #12: eop - completion at the task min 0 max 0 us | answered to A, request end -> response sent: <1 ms 0, 1-2 ms 18, 2-3 ms 27, >=3 ms 4
