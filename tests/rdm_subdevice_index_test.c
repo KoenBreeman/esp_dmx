@@ -173,6 +173,100 @@ static void failed_first_parameter(unsigned capacity) {
   assert(!live_blocks && !guards);
 }
 
+/* Exercise the same sizes on root and sub-device storage. Only small
+ * dynamic sub-device values may share the entry allocation. */
+static void storage_matrix(void) {
+  dmx_driver_t *d = dmx_driver[0];
+  const int types[] = {DMX_PARAMETER_TYPE_DYNAMIC, DMX_PARAMETER_TYPE_NON_VOLATILE,
+                       DMX_PARAMETER_TYPE_STATIC, DMX_PARAMETER_TYPE_NULL};
+  uint8_t bytes[5] = {1, 2, 3, 4, 5};
+  for (unsigned num = 0; num <= 1; ++num) {
+    for (size_t t = 0; t < sizeof types / sizeof types[0]; ++t) {
+      for (size_t n = 0; n <= sizeof bytes; ++n) {
+        const int type = types[t];
+        const bool owned = type == DMX_PARAMETER_TYPE_DYNAMIC ||
+                           type == DMX_PARAMETER_TYPE_NON_VOLATILE;
+        const bool embedded = num && type == DMX_PARAMETER_TYPE_DYNAMIC && n && n <= 4;
+        const size_t size = type == DMX_PARAMETER_TYPE_NULL ? 0 : n;
+        void *input = type == DMX_PARAMETER_TYPE_NULL ? NULL : bytes;
+        if (type == DMX_PARAMETER_TYPE_NULL && n) continue;
+        assert(dmx_parameter_add(0, num, 0x8101, type, input, size));
+        dmx_parameter_t *p = dmx_parameter_get_entry(0, num, 0x8101);
+        assert(p && p->size == size && p->type == type);
+        assert(p->data_in_block == embedded);
+        assert(live_blocks == 2U + num + (owned && size && !embedded));
+        if (owned && size) {
+          assert(p->data && p->data != bytes && !memcmp(p->data, bytes, size));
+          assert((uintptr_t)p->data % _Alignof(max_align_t) == 0);
+        } else {
+          assert(p->data == (type == DMX_PARAMETER_TYPE_STATIC ? bytes : NULL));
+        }
+        if (num) {
+          assert(dmx_device_remove(0, num));
+        } else {
+          dmx_device_destroy_contents(&d->device.root);
+        }
+        assert(!live_blocks && !guards);
+      }
+    }
+  }
+}
+
+static void growth_failure(void) {
+  dmx_driver_t *d = dmx_driver[0];
+  uint16_t value = 17;
+  assert(dmx_device_add(0, 7));
+  dmx_device_t *node = dmx_device_get(0, 7);
+  assert(node);
+  for (unsigned i = 0; i < 17; ++i) {
+    const rdm_pid_t pid = 0x8200 + i;
+    if (i && node->parameter_count == node->parameter_capacity) {
+      const unsigned before = live_blocks;
+      dmx_parameter_t **table = node->parameters;
+      fail_table = true;
+      assert(!dmx_parameter_add(0, 7, pid, DMX_PARAMETER_TYPE_DYNAMIC, &value, sizeof value));
+      fail_table = false;
+      assert(node->parameters == table && node->parameter_capacity == i);
+      assert(node->parameter_count == i && !dmx_parameter_get_entry(0, 7, pid));
+      assert(d->device.root.next == node && live_blocks == before && !guards);
+      for (unsigned j = 0; j < i; ++j) {
+        dmx_parameter_t *old = dmx_parameter_get_entry(0, 7, 0x8200 + j);
+        assert(old && !memcmp(old->data, &value, sizeof value));
+      }
+    }
+    assert(dmx_parameter_add(0, 7, pid, DMX_PARAMETER_TYPE_DYNAMIC, &value, sizeof value));
+  }
+  assert(dmx_device_remove(0, 7));
+  assert(!live_blocks && !guards);
+}
+
+static void registration_cycles(void) {
+  const size_t capacities[] = {0, 104, 512};
+  const unsigned addresses[] = {1, 104, 105, 512};
+  uint8_t zeros[5] = {0};
+  for (unsigned i = 0; i < 1024; ++i) {
+    const unsigned port = i % 2;
+    const unsigned num = addresses[(i / 2) % 4];
+    const size_t cap = capacities[(i / 8) % 3];
+    dmx_driver_t *d = dmx_driver[port];
+    assert(dmx_sub_device_set_index_capacity(port, cap));
+    assert(dmx_parameter_add(port, num, 0x8300, DMX_PARAMETER_TYPE_DYNAMIC, NULL, 2));
+    assert(dmx_parameter_add(port, num, 0x8301, DMX_PARAMETER_TYPE_NON_VOLATILE, NULL, 5));
+    dmx_parameter_t *small = dmx_parameter_get_entry(port, num, 0x8300);
+    dmx_parameter_t *nvs = dmx_parameter_get_entry(port, num, 0x8301);
+    assert(small && small->data_in_block && !memcmp(small->data, zeros, 2));
+    assert(nvs && !nvs->data_in_block && !memcmp(nvs->data, zeros, 5));
+    /* Model a staged value without requiring the NVS backend on the host. */
+    nvs->type = DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED;
+    ++d->device.parameter_count.staged;
+    assert(dmx_device_remove(port, num));
+    assert(!d->device.parameter_count.staged && !dmx_device_get(port, num));
+    assert(!d->device.root.next && live_blocks == (cap != 0));
+    assert(dmx_sub_device_set_index_capacity(port, 0));
+    assert(!live_blocks && !guards);
+  }
+}
+
 int main(void) {
   dmx_driver_t a = {0}, b = {0};
   assert(!dmx_sub_device_set_index_capacity(0, 4));
@@ -184,6 +278,9 @@ int main(void) {
   assert(!dmx_sub_device_set_index_capacity(DMX_NUM_MAX, 1));
   assert(!dmx_sub_device_set_index_capacity(0, RDM_SUB_DEVICE_MAX));
   assert(!dmx_sub_device_set_index_capacity(0, SIZE_MAX));
+  storage_matrix();
+  growth_failure();
+  registration_cycles();
   failed_first_parameter(0);
   failed_first_parameter(4);
   failed_first_parameter(7);
