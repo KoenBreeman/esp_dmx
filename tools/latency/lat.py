@@ -6,7 +6,9 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-VERSION = "0.1.0"
+import k14
+
+VERSION = "0.2.0"
 HEX = r"0x[0-9a-f]+"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 PATTERNS = {
@@ -24,6 +26,7 @@ PATTERNS = {
              "pid cc size warning_us"),
     "20A": (rf"RDM PID ({HEX}) cc=({HEX}) size=(\d+) reason=(\S+) request_age_us=(-?\d+)",
             "pid cc size reason age_us"),
+    "LOOP_WARN": (r"dmx took a long time for an operation \((\d+) ms\)", "duration_ms"),
     "CTL": (r"RDMCTL (.+?): ret=(-?\d+) (NONE|NACK|ACK_TIMER|ACK_OVERFLOW|ACK)\b", "command ret result"),
     "RDM": (r"MESS RDM: requests (\d+), answered (\d+), not answered (\d+).*?max (\d+) us.*?wait max (\d+) us.*?sent max (\d+) us",
             "requests answered unanswered max_task max_mutex max_back"),
@@ -38,6 +41,13 @@ RULES = [(k, re.compile(p, re.I), names.split()) for k,(p,names) in PATTERNS.ite
 
 
 def parse(line):
+    if 'K14' in line:
+        try:
+            record = k14.parse(line)
+        except ValueError:
+            return None
+        if record:
+            return record
     for kind, regex, fields in RULES:
         m = regex.search(line)
         if not m:
@@ -75,7 +85,8 @@ def parse(line):
 
 def read(path):
     events, notes, pending, seen = [], [], {}, set()
-    last = None
+    last = {}
+    requests = set()
     ignored = 0
     with path.open(encoding="utf-8-sig", errors="replace") as f:
         for i, raw in enumerate(f, 1):
@@ -85,20 +96,27 @@ def read(path):
             d = parse(line)
             if not d:
                 ignored += 1
-                if re.search(r"MESS |RDMCTL |did not send|request_age_us",line):
+                if re.search(r"MESS |RDMCTL |did not send|request_age_us|K14[WSLRab] ",line):
                     notes.append(f"L{i} unknown format")
                 continue
             d.update(source=path.name, line=i, raw=line)
             kind = d["kind"]
-            if d.get("seq"):
+            if d.get("seq") not in (None, ""):
                 n = int(d["seq"])
-                if n in seen:
+                family = "K14" if kind.startswith("K14") else "MESS"
+                if (family,n) in seen:
                     notes.append(f"L{i} duplicate sequence #{n} or restart; excluded")
                     continue
-                if last is not None and n != last+1:
-                    notes.append(f"L{i} sequence #{last} → #{n}")
-                seen.add(n)
-                last = n
+                if family in last and n != last[family]+1:
+                    notes.append(f"L{i} sequence #{last[family]} → #{n}")
+                seen.add((family,n))
+                last[family] = n
+            if kind in ("K14R","K14-loss"):
+                identity = (kind,d.get("run"),d.get("devices"),d["req"])
+                if identity in requests:
+                    notes.append(f"L{i} duplicate request or restart; excluded")
+                    continue
+                requests.add(identity)
             if kind == "LATE":
                 pending[d["req"]] = d
             if kind == "LATE2":
@@ -119,6 +137,7 @@ def read(path):
             if kind != "LATE2":
                 events.append(d)
     notes.extend(f"L{x['line']} missing LATE2" for x in pending.values())
+    k14.check(events, notes)
     return events, notes, ignored
 
 
@@ -133,6 +152,9 @@ def summarize(events):
         if d.get("invalid"):
             continue
         group = tuple(d.get(k,"") for k in ("source","kind","pid","cc","target","result","reason"))
+        sub = d.get("sub","")
+        scope = {"0":"root","65535":"ALL"}.get(sub,"sub") if d["kind"] in ("K14R","K14-loss") else ""
+        group += (scope,)
         for k,v in d.items():
             if k.endswith("_us"):
                 groups[group+(k,)].append(v)
@@ -178,7 +200,7 @@ def analyze(paths, out):
         counts = Counter(d["kind"] for d in rows)
         ctl = Counter(d["result"] for d in rows if d["kind"]=="CTL")
         overview.append([path.name,counts["LATE"],counts["SETALL"],counts["WARN"]+counts["20A"],
-                         counts["CTL"],ctl["NONE"],ctl["NACK"],counts["RDM"],ignored])
+                         counts["CTL"],ctl["NONE"],ctl["NACK"],counts["RDM"],counts["LOOP_WARN"],sum(v for k,v in counts.items() if k.startswith("K14")),ignored])
         alerts.extend([path.name,n] for n in notes)
         if not rows:
             alerts.append([path.name,"No recognized records"])
@@ -186,26 +208,27 @@ def analyze(paths, out):
     keys = ["source","line","kind"]+sorted(set().union(*(d.keys() for d in events))-{"source","line","kind"})
     save(out/"events.csv",[keys]+[[d.get(k,"") for k in keys] for d in events])
     summary = summarize(events)
-    cols = "source kind pid cc target result reason metric n P50 P95 P99 max".split()
+    cols = "source kind pid cc target result reason scope metric n P50 P95 P99 max".split()
     save(out/"stats.csv",[cols]+summary)
     save(out/"checks.csv",[["source","check"]]+alerts)
     report = """<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>ESP-DMX | Latency</title><style>body{margin:4%;font:16px/1.5 system-ui;color:#162e44;background:#f4f7fb}
 div{overflow:auto;background:white;border-radius:10px;margin-bottom:24px}table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:8px;white-space:nowrap;border-bottom:1px solid #e4eaf3}th{background:#173651;color:white}
-tr:hover{background:#ebf4ff}small{color:#146858;font-weight:bold}p{max-width:90ch}</style>
-<small>ESP-DMX • LAT 0.1.0</small><h1>RDM-responstijden</h1>
+tr:hover{background:#ebf4ff}small{color:#146858;font-weight:bold}p{max-width:90ch}summary{cursor:pointer;padding:12px 0;font-weight:bold}details{border-bottom:1px solid #ccd7e0}h2{margin-top:32px}</style>
+<small>ESP-DMX • LAT 0.2.0</small><h1>RDM-responstijden</h1>
 <p>Elke rij beschrijft één invoerbestand. Fragmenten kunnen geselecteerd zijn op trage of mislukte antwoorden.
 Tel kolommen niet bij elkaar op. Een waarschuwing en een ontbrekend controllerantwoord kunnen dezelfde aanvraag betreffen.</p>"""
-    report += table(["Bestand","LATE","SETALL","Waarsch.","CTL","CTL NONE","CTL NACK","Vensters","Genegeerd"],overview)
+    report += table(["Bestand","LATE","SETALL","Waarsch.","CTL","CTL NONE","CTL NACK","Vensters","Loopwarn.","K14","Genegeerd"],overview)
+    report += k14.report(events, table, stats)
     report += "<h2>Controles</h2>"+(table(["Bestand","Signaal"],alerts) if alerts else "<p>Geen afwijkingen in de uitgevoerde controles. Volledigheid onbekend.</p>")
     report += """<h2>Tijden in µs</h2><p>Per meetpunt één schaal voor alle bestanden. P50, P95 en P99 zijn waargenomen waarden op de naar boven afgeronde rang. Bij kleine aantallen vallen hoge percentielen vaak samen met het maximum.
 YES en NO zijn resultaten van de responder. NONE komt van de controller. NACK is een antwoord.</p>
-<p>task, start, ready en back zijn tijdstippen vanaf de softwarematige ontvangstobservatie. wait is de extra tijd tot de componentmutex. back omvat ook de verzendaanroep. warning en age zijn foutmetingen. Geen van deze velden meet fysieke TX-start.</p>"""
-    for key in ("ready_us","wait_us","task_us","start_us","handler_us","back_us","warning_us","age_us","run_us","mutex_at_us"):
-        subset = [r[:7]+r[8:] for r in summary if r[7]==key]
+<p>task, start, ready en back zijn tijdstippen vanaf de softwarematige ontvangstobservatie. wait loopt van ontvangstterugkeer tot de componentmutex, inclusief de meetcode. dispatch loopt van de mutex tot handlerstart, return van handlereinde tot terugkeer. without_handler meet de periode van mutex tot terugkeer zonder geregistreerde handler. back omvat ook de verzendaanroep. warning en age zijn foutmetingen. Geen van deze velden meet fysieke TX-start.</p>"""
+    for key in ("ready_us","wait_us","task_us","start_us","handler_us","dispatch_us","return_us","without_handler_us","back_us","warning_us","age_us","run_us","mutex_at_us"):
+        subset = [r[:8]+r[9:] for r in summary if r[8]==key]
         if subset:
-            report += "<h3>"+key+"</h3>"+table(cols[:7]+cols[8:],subset,True)
+            report += f"<details><summary>{key} · {len(subset)} groepen</summary>"+table(cols[:8]+cols[9:],subset,True)+"</details>"
     details = [[d.get(k,"") for k in ("source","line","req","pid","sub","result","cores","mux","wait_us","ready_us","back_us")] for d in events if d["kind"]=="LATE"]
     if details:
         report += "<h2>LATE en LATE2 · eerste 100</h2>"+table("Bestand Regel Req PID Sub Result Cores Mux Wait Ready Back".split(),details[:100])

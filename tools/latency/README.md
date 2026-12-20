@@ -1,4 +1,4 @@
-# ESP-DMX Latency Analysis Toolkit 0.1.0
+# ESP-DMX Latency Analysis Toolkit 0.2.0
 
 Offline host tool for Python 3.9+. No pip packages, firmware changes, hardware or network required. From the repository root in PowerShell, use the following commands. Replace py -3 with python3 on Linux.
 
@@ -13,7 +13,7 @@ Use a fresh output directory. Reports replace existing files of the same name th
 
 ## Reading the results
 
-- report.html compares distributions without pooling files. stats.csv groups by filename, log family, PID, command class, destination class, result and reason. Percentiles use nearest rank ceil(p*n). Small samples and selected slow events cannot describe the whole run.
+- report.html compares distributions without pooling files. stats.csv groups by filename, log family, PID, command class, destination class, result, reason and K14 subdevice scope. Percentiles use nearest rank ceil(p*n). Small samples and selected slow events cannot describe the whole run.
 - events.csv retains subdevice and request identifiers where available. CTL NONE is an observation on the controller. NACK counts as a reply. Do not infer a missing warning from a partial capture. No cross-board time matching is attempted. Discovery and broadcasts may legitimately be silent.
 - MESS LATE2 merges only with a preceding LATE of matching request number and consecutive sequence. Its raw line is available in the original input. Repeated sequence numbers are excluded and flagged. Sequence discontinuities can indicate excerpt boundaries. SETALL and LATE can overlap. Do not sum families. Unknown measurement formats are flagged.
 - task_us, mutex_at_us, start_us, ready_us and back_us are cumulative offsets. wait_us = mutex_at_us minus task_us. handler_us = ready_us minus start_us. Negative sentinel times are omitted. run_us is the reported handler duration. back_us includes transmission work. No wire timing is inferred.
@@ -28,3 +28,31 @@ Selected published lines by RamsetTV from KoenBreeman/ESPHome_fork PR 5, in publ
 - The 20A parser follows src/rdm/responder.c at 1b101d01 and has a synthetic test. No production capture for this format was available.
 
 No automatic attribution to scheduler, driver, ESPHome or hardware. No decoding of binary trace FIFOs. A complete capture of fast and slow requests with stable identifiers and synchronized timestamps is needed for latency diagnosis across boards.
+
+## K14 support in 0.2.0
+
+Source: [RamsetTV, K14a and K14b, PR 5](https://github.com/KoenBreeman/ESPHome_fork/pull/5#issuecomment-7876571076).
+K14a measures the default task configuration. K14b sets the task affinity to core 1. Both use ESPHome 5a08b0b2 and driver 64c9c096.
+Keep configuration, board and run in the filename. A core sample of 1 alone cannot identify K14b.
+
+~~~powershell
+py -3 -B tools/latency/lat.py .\K14a_104_A.txt .\K14b_104_A.txt --out "$env:TEMP\lat-k14"
+~~~
+
+Input is one UTF-8 text file per boot and per device, with one complete record per line. Capture the closing summary after the last round. Keep board B in its own file for new measurements. Output CSV fields should be read by column name. stats.csv adds scope (root, sub or ALL) for K14 requests. events.csv includes the original line and request number, PID, CC, subdevice and transaction number where present.
+
+| Input | Interpretation |
+|---|---|
+| K14W | Number of wrapped definitions, failures, wrapping time in microseconds, reported core affinity, priority, subdevice count and ring capacity |
+| K14R | One request. sent becomes result YES or NO. buffer_rsp describes the TX buffer. nack is meaningful for NACK. hc=2 means multiple calls, with timing for the last invocation. |
+| K14L | A recorded long loop. Duration and sections are in microseconds. The HTML publication share uses sum(pub) / sum(total) for recorded loops. |
+| K14S | Batch count, first and last request numbers, batch and section maxima, cumulative ring overflow, long loops and lost loop observations. Do not sum cumulative counters. |
+| K14a / K14b loss table | Selected failures only. Split by run and device count. Only these input rows explicitly distinguish silent and lost. |
+
+For K14R, dst=A indicates this device, B broadcast, O another UID. A '-' denotes an invalid request. A DUB response obligation needs more information than the destination field. The tool does not calculate an overall loss rate. Core digits represent RX return, before send call, handler entry and after send call. A dash means no handler sample. A core transition cannot locate a preemption.
+
+The task, mutex, handler start, ready and back offsets correspond to rx, mx, he, hr and dn. The tool derives wait_us (mx-rx, including instrumentation), dispatch_us (he-mx), handler_us (hr-he), return_us (dn-hr, including possible TX) and without_handler_us (dn-mx if no handler was observed). Missing offsets stay blank. Invalid timing is excluded from distributions. A 2000 us marker in the loss table helps inspect fix 11 timing. It is not a measured rejection reason.
+
+K14R completion and K14L start times use the same device clock truncated to milliseconds. The HTML uses recorded intervals, independent of printing order. 'inside' requires overlap even allowing for truncation, 'boundary' is ambiguous and 'unobserved' may include missing loops. Use captures shorter than one 32-bit millisecond wrap. Split at a wrap or restart. Repeated K14 sequence numbers and repeated request IDs within the same capture are flagged and skipped. A gap alone does not establish a dropped DMX frame.
+
+The demo includes all 60 selected failures and two excerpts (four K14R records and one K14L, with accompanying controller and warning lines). The excerpts deliberately overlap the failure list. The individual records and failure list are analyzed separately. Sequence gaps and a missing final K14S are expected for these excerpts. K14W and K14S tests use synthetic examples derived from the author's format strings.

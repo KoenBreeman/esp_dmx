@@ -1,0 +1,11 @@
+23:46:37.594 [I][dmxtest:125][rdmctl]: RDMCTL GET DEVICE_INFO root: ret=19 ACK pid=0x0060 pdl=19 footprint=0 sub_device_count=104 sensor_count=0 start=65535
+23:46:37.594 [I][dmxtest:127][rdmctl]: RDMCTL GET SUPPORTED_PARAMETERS root: ret=0 NONE(no response) err=1 size=0
+23:46:37.786 [W][component:447]: dmx took a long time for an operation (69 ms), max is 50 ms
+23:46:37.786 [W][dmx:000][rdm_rx]: PID 0x0050 did not send a response (cc: GET, size: 32, time: 4724 us)
+23:46:45.286 [I][k14:766]: K14L #4 t=63300 total=69071 rxcb=1 drain=248 reg=1 s2n=0 n2s=23 wrap=1 tmo=0 pub=68797 new=1 upd=512 s2nrun=0 timeout=0
+23:46:53.557 [I][k14:784]: K14R #221 n=210 t=63302 cc=20 pid=0060 sub=0 tn=209 dst=A sent=1 rsp=1 nack=0 hsz=45 core=1111 hc=1 fl=79 rx=263 mx=306 he=492 hr=1105 dn=3663
+23:46:53.557 [I][k14:784]: K14R #222 n=211 t=63331 cc=20 pid=0050 sub=0 tn=210 dst=A sent=0 rsp=1 nack=0 hsz=32 core=1111 hc=1 fl=78 rx=310 mx=345 he=507 hr=4549 dn=5609
+23:51:29.231 [I][dmxtest:125][rdmctl]: RDMCTL GET 0x804b sub 75: ret=2 ACK pid=0x804b pdl=2 value=88
+23:51:29.231 [I][dmxtest:127][rdmctl]: RDMCTL GET 0x804c sub 76: ret=0 NONE(no response) err=1 size=0
+23:51:46.930 [I][k14:784]: K14R #1550 n=1269 t=354942 cc=20 pid=804B sub=75 tn=244 dst=A sent=1 rsp=1 nack=0 hsz=28 core=1111 hc=1 fl=79 rx=98 mx=141 he=211 hr=403 dn=2007
+23:51:46.963 [I][k14:784]: K14R #1551 n=1270 t=354970 cc=20 pid=804C sub=76 tn=245 dst=A sent=0 rsp=0 nack=0 hsz=-1 core=11-1 hc=0 fl=70 rx=2570 mx=2668 he=-1 hr=-1 dn=2850
