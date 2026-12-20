@@ -8,6 +8,30 @@ class Tests(unittest.TestCase):
     def demo(self,name):
         return lat.read(Path(__file__).with_name("demo")/(name+".txt"))
 
+    def test_review_regressions(self):
+        lines = (Path(__file__).with_name("demo") / "k14b_104_excerpt.txt").read_text().splitlines()
+        loop, req = lines[4:6]
+        import re
+        def change(line, **fields):
+            for k, v in fields.items():
+                line = re.sub(rf"\b{k}=\S+", f"{k}={v}", line)
+            return line
+        with TemporaryDirectory() as t:
+            p = Path(t) / "capture.txt"
+            p.write_text(loop + "\n" + change(req, fl="78", t=63330) + "\n")
+            rows, notes, _ = lat.read(p)
+            self.assertTrue(rows[-1]["invalid"])
+            self.assertEqual(rows[-1]["loop_match"], "inside")
+            p.write_text(change(req, dn=2000000000) + "\n")
+            self.assertTrue(lat.read(p)[0][0]["invalid"])
+            p.write_text(change(loop, t=4294967290) + "\n" + change(req, t=5) + "\n")
+            self.assertTrue(any("device clock" in n for n in lat.read(p)[1]))
+            p.write_text((req + "\n") * 200)
+            out = Path(t) / "out"
+            lat.analyze([p], out)
+            self.assertIn("Eerste 100 van", (out / "report.html").read_text(encoding="utf-8"))
+            self.assertGreaterEqual(len((out / "checks.csv").read_text().splitlines()), 200)
+
     def test_merge(self):
         rows, notes, ignored = self.demo("fix11_measure104")
         self.assertEqual((len(rows),notes,ignored),(6,[],0))
@@ -171,6 +195,21 @@ class K14Tests(unittest.TestCase):
         self.assertNotIn('ready_us',rows[1])
         self.assertEqual((rows[2]['ready_us'],rows[2]['return_us']),(1010,3199))
 
+    def test_k16_request(self):
+        line = 'K14R #15 n=14 t=60234 cc=20 pid=00C0 sub=0 tn=13 dst=A sent=0 rsp=1 nack=0 hsz=43 core=0000 hc=1 fl=78 rx=610 mx=667 he=1065 hr=1946 dn=3186 ex=13.7 si=2019 s1=2272 s2=2294 sf=- so=0 wt=0 nv=- ri=- rf=- sc=0 sq=-'
+        d = lat.parse(line)
+        self.assertEqual((d['reason'], d['send_exit'], d['si']), ('send_failed', 'deadline', 2019))
+        self.assertIsNone(lat.parse(line.replace('ex=13.7', 'ex=13.99')))
+        self.assertIsNone(lat.parse(line.replace(' sq=-', '')))
+
+    def test_k16_counter(self):
+        line = 'K16N #2 up=120008 calls=151 guard=0 mux_busy=0 not_owner=0 wait_sent=0 no_notify=0 too_early=0 deadline=4 final_disabled=0 final_controller=0 final_stale=0 final_expired=0 final_rx_int=0 final_rx_fifo=0 sent=147'
+        rows, notes, ignored = self.capture(line)
+        self.assertEqual((len(rows), notes, ignored), (1, [], 0))
+        self.assertEqual(rows[0]['deadline'], 4)
+        rows, notes, _ = self.capture(line.replace('calls=151', 'calls=152'))
+        self.assertTrue(rows[0]['invalid'])
+
     def test_k15_exit_codes(self):
         expected = ('guard mux_busy controller_busy no_pending not_owner lease_invalid not_rdm stale expired '
                     'answerless_ineligible not_target no_response send_failed tx_timeout sent').split()
@@ -216,7 +255,7 @@ class K14Tests(unittest.TestCase):
             with (out/'events.csv').open(encoding='utf-8-sig') as f:
                 self.assertEqual(len(list(csv.DictReader(f))),5)
             report = (out/'report.html').read_text(encoding='utf-8')
-            for value in ('0.3.0','send_failed','expired','K15Z','n &lt; 100','Geen automatisch verliespercentage'):
+            for value in ('0.3.1','send_failed','expired','K15Z','n &lt; 100','Geen automatisch verliespercentage'):
                 self.assertIn(value,report)
 
 

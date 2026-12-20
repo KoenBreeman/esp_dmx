@@ -8,7 +8,7 @@ from pathlib import Path
 
 import k14
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 HEX = r"0x[0-9a-f]+"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 PATTERNS = {
@@ -41,7 +41,7 @@ RULES = [(k, re.compile(p, re.I), names.split()) for k,(p,names) in PATTERNS.ite
 
 
 def parse(line):
-    if 'K14' in line or 'K15' in line:
+    if 'K14' in line or 'K15' in line or 'K16' in line:
         try:
             record = k14.parse(line)
         except ValueError:
@@ -96,14 +96,14 @@ def read(path):
             d = parse(line)
             if not d:
                 ignored += 1
-                if re.search(r"MESS |RDMCTL |did not send|request_age_us|K14[WSLRab] |K15(?:Z|a|z(?:max)?) ",line):
+                if re.search(r"MESS |RDMCTL |did not send|request_age_us|K14[WSLRab] |K15(?:Z|a|z(?:max)?) |K16N ",line):
                     notes.append(f"L{i} unknown format")
                 continue
             d.update(source=path.name, line=i, raw=line)
             kind = d["kind"]
             if d.get("seq") not in (None, ""):
                 n = int(d["seq"])
-                family = "K15Z" if kind == "K15Z" else "K14" if kind.startswith("K14") else "MESS"
+                family = kind if kind in ("K15Z", "K16N") else "K14" if kind.startswith("K14") else "MESS"
                 if (family,n) in seen:
                     notes.append(f"L{i} duplicate sequence #{n} or restart; excluded")
                     continue
@@ -111,13 +111,15 @@ def read(path):
                     notes.append(f"L{i} sequence #{last[family]} → #{n}")
                 seen.add((family,n))
                 last[family] = n
-            if kind in ("K14R","K14-loss","K15-loss"):
+            if kind in ("K14R","K14-loss","K15-loss","LATE"):
                 identity = (kind,d.get("run"),d.get("devices"),d["req"])
                 if identity in requests:
                     notes.append(f"L{i} duplicate request or restart; excluded")
                     continue
                 requests.add(identity)
             if kind == "LATE":
+                if d["req"] in pending:
+                    notes.append(f"L{pending[d['req']]['line']} missing LATE2")
                 pending[d["req"]] = d
             if kind == "LATE2":
                 p = pending.get(d["req"])
@@ -152,8 +154,11 @@ def summarize(events):
         if d.get("invalid"):
             continue
         group = tuple(d.get(k,"") for k in ("source","kind","pid","cc","target","result","reason"))
+        if d["kind"] == "K14R":
+            detail = "/".join(filter(None, (d.get("reason"), d.get("send_exit"), d["buffer_rsp"], "multi-handler" if d.get("hc") == 2 else "")))
+            group = group[:6] + (detail,)
         sub = d.get("sub","")
-        scope = {"0":"root","65535":"ALL"}.get(sub,"sub") if d["kind"] in ("K14R","K14-loss","K15-loss") else ""
+        scope = {"0":"root","65535":"ALL"}.get(sub,"sub") if d["kind"] in ("K14R","K14-loss","K15-loss","LATE") else ""
         group += (scope,)
         for k,v in d.items():
             if k.endswith("_us"):
@@ -224,7 +229,9 @@ Tel kolommen niet bij elkaar op. Een waarschuwing en een ontbrekend controlleran
 Ontbrekende records of onvolledige vensters kunnen aantallen vertekenen.</p>"""
     report += table(["Bestand","LATE","SETALL","Waarsch.","CTL","CTL NONE","CTL NACK","Vensters","Loopwarn.","K14 (+ex)","K15-lijst","K15Z","Genegeerd"],overview)
     report += k14.report(events, table, stats)
-    report += "<h2>Controles</h2>"+(table(["Bestand","Signaal"],alerts) if alerts else "<p>Geen afwijkingen in de uitgevoerde controles. Volledigheid onbekend.</p>")
+    report += "<h2>Controles</h2>"+(table(["Bestand","Signaal"],alerts[:100]) if alerts else "<p>Geen afwijkingen in de uitgevoerde controles. Volledigheid onbekend.</p>")
+    if len(alerts) > 100:
+        report += f"<p>Eerste 100 van {len(alerts)} controles. Alle meldingen staan in checks.csv.</p>"
     report += """<h2>Tijden in µs</h2><p>Per meetpunt één schaal voor alle bestanden. P50, P95 en P99 zijn waargenomen waarden op de naar boven afgeronde rang.
 <strong>n &lt; 100: P99 is het maximum; n &lt; 20: ook P95.</strong> Dit zijn geen schattingen van de volledige populatie.
 YES en NO zijn resultaten van de responder. NONE komt van de controller. NACK is een antwoord.</p>

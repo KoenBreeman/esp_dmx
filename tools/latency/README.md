@@ -1,4 +1,4 @@
-# ESP-DMX Latency Analysis Toolkit 0.3.0
+# ESP-DMX Latency Analysis Toolkit 0.3.1
 
 Offline host tool for Python 3.9+. No pip packages, firmware changes, hardware or network required. From the repository root in PowerShell, use the following commands. Replace py -3 with python3 on Linux.
 
@@ -64,3 +64,11 @@ Source: [RamsetTV, K15a and K15z, PR 5](https://github.com/KoenBreeman/ESPHome_f
 K15Z totals are checked against the sum of exit counters, and decreases are flagged (restart or wrap). Only the latest observed counter snapshot per file is shown in HTML; all snapshots remain in events.csv. Counter values include earlier traffic since boot and can precede delayed printed request records. Never sum them or add them to the individual records or selected loss rows. The selected loss list has no due-request denominator. no_response may be expected silence; send_failed does not identify a specific failure branch inside dmx_send_num(). No automatic loss rate, statistical significance or causal attribution is attempted.
 
 The original demo is unchanged. Regression tests use selected published K15 loss rows plus synthetic K14R ex/K15Z lines based on the test patch. All 75 published loss rows were checked separately; full raw K15 logs have not been validated. K15 exit reasons are specific to RamsetTV's K15z instrumentation, not a generic driver enum.
+
+## K16 support in 0.3.1
+
+K14R accepts the K16 compound `ex=responder.send` code and eleven additional
+fields. K16N snapshots are checked separately from K15Z. Raw send exits and
+cumulative counters are not loss rates. Missing records remain flagged.
+
+Review: K14R statistics separate buffer response, exit reason and multi-handler samples; LATE statistics separate root/sub/ALL. HTML shows at most 100 checks; checks.csv retains all. Clock wrap or restart warnings require splitting captures before interpreting loop matches.
