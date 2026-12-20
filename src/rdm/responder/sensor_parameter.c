@@ -192,11 +192,14 @@ bool rdm_register_sensor_value(dmx_port_t dmx_num, uint8_t sensor_count,
     return false;
   }
 
-  rdm_sensors_t *sensors = rdm_get_sensors(dmx_num, RDM_SUB_DEVICE_ROOT);
-  if (sensors == NULL) {
+  // An existing PID keeps its original storage. The definition array also
+  // depends on this count, so reject changes before touching either table.
+  dmx_parameter_t *entry = dmx_parameter_get_entry(dmx_num, RDM_SUB_DEVICE_ROOT, pid);
+  if (entry == NULL || entry->type != DMX_PARAMETER_TYPE_DYNAMIC ||
+      entry->size != size || entry->data == NULL) {
     return false;
   }
-
+  rdm_sensors_t *sensors = entry->data;
   sensors->sensor_count = sensor_count;
 
   for (int i = 0; i < sensor_count; ++i) {

@@ -386,7 +386,10 @@ bool dmx_device_remove(dmx_port_t dmx_num, dmx_device_num_t device_num);
 dmx_device_t *dmx_device_get(dmx_port_t dmx_num, dmx_device_num_t device_num);
 
 /**
- * @brief Adds a parameter to the DMX driver, if there is space available.
+ * @brief Adds a parameter if the device does not already have that PID.
+ * @note With a valid input type an existing PID returns true and keeps its
+ * storage type, size and value. Callers that depend on a specific layout
+ * must check the existing entry before writing to its data.
  *
  * @param dmx_num The DMX port number.
  * @param device_num The sub-device number.

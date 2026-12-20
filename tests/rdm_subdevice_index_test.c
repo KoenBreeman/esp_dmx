@@ -267,6 +267,101 @@ static void registration_cycles(void) {
   }
 }
 
+/* Exercise the production sensor registration path with the registry above.
+ * Only the surrounding driver, metadata setters and wire I/O are mocked. */
+#include "../src/rdm/responder/sensor_parameter.c"
+
+bool dmx_driver_is_installed(dmx_port_t port) {
+  return dmx_driver_is_accessible(port);
+}
+bool dmx_parameter_exists(dmx_port_t port, rdm_sub_device_t sub, rdm_pid_t pid) {
+  return dmx_parameter_get_entry(port, sub, pid) != NULL;
+}
+void *dmx_parameter_get_data(dmx_port_t port, rdm_sub_device_t sub, rdm_pid_t pid) {
+  dmx_parameter_t *p = dmx_parameter_get_entry(port, sub, pid);
+  return p ? p->data : NULL;
+}
+bool rdm_definition_set(dmx_port_t port, rdm_sub_device_t sub, rdm_pid_t pid,
+                        const rdm_parameter_definition_t *definition) {
+  dmx_parameter_t *p = dmx_parameter_get_entry(port, sub, pid);
+  if (!p) return false;
+  p->definition = definition;
+  return true;
+}
+bool rdm_callback_set(dmx_port_t port, rdm_sub_device_t sub, rdm_pid_t pid,
+                      rdm_callback_t cb, void *context) {
+  dmx_parameter_t *p = dmx_parameter_get_entry(port, sub, pid);
+  if (!p) return false;
+  p->callback = cb;
+  p->context = context;
+  return true;
+}
+size_t rdm_read_pd_with_lease(dmx_port_t port, const dmx_rx_lease_t *lease,
+                              const char *format, void *pd, size_t size) {
+  (void)port; (void)lease; (void)format; (void)pd; (void)size;
+  abort();
+}
+size_t rdm_write_ack(dmx_port_t port, const rdm_header_t *header,
+                     const char *format, const void *pd, size_t size) {
+  (void)port; (void)header; (void)format; (void)pd; (void)size;
+  abort();
+}
+size_t rdm_write_nack_reason(dmx_port_t port, const rdm_header_t *header,
+                             rdm_nr_t reason) {
+  (void)port; (void)header; (void)reason;
+  abort();
+}
+
+static void repeated_registration(void) {
+  dmx_device_t *root = &dmx_driver[0]->device.root;
+  uint16_t original = 123, replacement = 456;
+  const rdm_pid_t pid = 0x8100;
+  assert(dmx_parameter_add(0, 7, pid, DMX_PARAMETER_TYPE_DYNAMIC, &original, 2));
+  dmx_parameter_t *p = dmx_parameter_get_entry(0, 7, pid);
+  assert(p && p->data_in_block);
+  void *data = p->data;
+  const unsigned before = allocs;
+  assert(dmx_parameter_add(0, 7, pid, DMX_PARAMETER_TYPE_DYNAMIC, &replacement, 2));
+  assert(dmx_parameter_add(0, 7, pid, DMX_PARAMETER_TYPE_STATIC, &replacement, 2));
+  assert(dmx_parameter_add(0, 7, pid, DMX_PARAMETER_TYPE_NULL, NULL, 0));
+  assert(allocs == before && dmx_device_get(0, 7)->parameter_count == 1);
+  assert(p == dmx_parameter_get_entry(0, 7, pid) && data == p->data);
+  assert(p->type == DMX_PARAMETER_TYPE_DYNAMIC && p->size == 2 && p->data_in_block);
+  assert(!memcmp(data, &original, 2));
+  assert(dmx_device_remove(0, 7));
+
+  assert(rdm_register_sensor_value(0, 2, NULL, &original));
+  assert(rdm_register_sensor_definition(0, NULL, NULL));
+  rdm_sensor_definition_t def = {.num = 1, .type = 3};
+  assert(rdm_sensor_definition_add(0, 0, &def));
+  assert(rdm_sensor_set(0, 0, 1, 42));
+  p = dmx_parameter_get_entry(0, 0, RDM_PID_SENSOR_VALUE);
+  assert(p && p->context == &original);
+  data = p->data;
+  const unsigned blocks = live_blocks;
+  assert(!rdm_register_sensor_value(0, 1, NULL, &replacement));
+  assert(!rdm_register_sensor_value(0, 3, NULL, &replacement));
+  assert(p->data == data && p->context == &original && rdm_sensor_get_count(0, 0) == 2);
+  assert(rdm_register_sensor_value(0, 2, NULL, &replacement));
+  assert(p->context == &replacement && p->data == data && live_blocks == blocks);
+  rdm_sensor_value_t value;
+  assert(rdm_sensor_get(0, 0, 1, &value) == sizeof value);
+  assert(value.present_value == 42 && value.sensor_num == 1);
+  memset(&def, 0, sizeof def);
+  assert(rdm_sensor_definition_get(0, 0, 1, &def));
+  assert(def.num == 1 && def.type == 3);
+  dmx_device_destroy_contents(root);
+
+  /* Even an exact byte count cannot make borrowed storage writable. */
+  uint8_t external[sizeof(rdm_sensors_t) + sizeof(rdm_sensor_value_t)] = {0};
+  assert(dmx_parameter_add(0, 0, RDM_PID_SENSOR_VALUE, DMX_PARAMETER_TYPE_STATIC,
+                           external, sizeof external));
+  assert(!rdm_register_sensor_value(0, 1, NULL, NULL));
+  assert(external[0] == 0);
+  dmx_device_destroy_contents(root);
+  assert(!guards && !live_blocks);
+}
+
 int main(void) {
   dmx_driver_t a = {0}, b = {0};
   assert(!dmx_sub_device_set_index_capacity(0, 4));
@@ -278,6 +373,7 @@ int main(void) {
   assert(!dmx_sub_device_set_index_capacity(DMX_NUM_MAX, 1));
   assert(!dmx_sub_device_set_index_capacity(0, RDM_SUB_DEVICE_MAX));
   assert(!dmx_sub_device_set_index_capacity(0, SIZE_MAX));
+  repeated_registration();
   storage_matrix();
   growth_failure();
   registration_cycles();

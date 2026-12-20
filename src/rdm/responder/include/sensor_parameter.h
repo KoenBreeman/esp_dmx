@@ -41,13 +41,14 @@ bool rdm_register_sensor_definition(dmx_port_t dmx_num, rdm_callback_t cb,
  * set within the user's main function.
  *
  * @param dmx_num The DMX port number.
- * @param sensor_count The number of sensors to register with the parameter.
+ * @param sensor_count Number of sensors. The first registration fixes this
+ * count for the lifetime of the parameter. Repeating the same count updates
+ * the callback and context while preserving sensor readings.
  * @param cb A callback which is called upon receiving a request for this PID.
  * @param[inout] context A pointer to context which is used in the user
  * callback.
  * @return true if the PID response was registered.
- * @return false if there is not enough memory to register additional
- * parameters.
+ * @return false on failure, including a change of sensor count.
  */
 bool rdm_register_sensor_value(dmx_port_t dmx_num, uint8_t sensor_count,
                                rdm_callback_t cb, void *context);

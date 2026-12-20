@@ -36,6 +36,8 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 
 ### Fixed
 
+- Reject changes to an already registered RDM sensor count before writing to the original sensor array. Same-count registration preserves readings and can refresh the callback context (22K).
+
 - Publish an implicitly created sub-device only after its first parameter succeeds. Failed registration frees the unpublished device and leaves existing devices intact (22I).
 
 - Read the MAC-derived RDM device ID without an unaligned 32-bit load during driver installation.
