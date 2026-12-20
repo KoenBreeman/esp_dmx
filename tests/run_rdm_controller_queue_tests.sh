@@ -14,7 +14,8 @@ timeout 15s "$build_dir/controller_api"
 
 echo 'Building and running: RDM Controller Queue Integration Test...'
 cc -std=c11 -Wall -Wextra -Werror -DDMX_HOST_TEST=1 \
-  -Isrc -Itests tests/rdm_controller_queue_integration_test.c \
+  -Itests/driver_semaphore_test_mocks -Itests -Isrc -include tests/assert.h \
+  tests/rdm_controller_queue_integration_test.c src/rdm/controller/queue.c \
   -o "$build_dir/controller_integration"
 timeout 15s "$build_dir/controller_integration"
 

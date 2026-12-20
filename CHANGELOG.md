@@ -8,6 +8,8 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 
 ### Added
 
+- Test the production QUEUED_MESSAGE controller wrapper across raw ACK and ACK_OVERFLOW payload lengths, including transport errors and empty replies. Extend host ISR coverage for queue response identity, ACK_TIMER, NACK and sub-device boundaries.
+
 - Optional per-port sub-device index via `dmx_sub_device_set_index_capacity(port, highest)` in `dmx/include/parameter.h`. Zero keeps list-only lookup. Allocation failure preserves the current lookup mode. Device ownership and enumeration order are unchanged.
 
 - Add opt-in shared manufacturer PID enumeration for the built-in SUPPORTED_PARAMETERS responder (fix 22A). The root hides shared prototypes, and sub-devices page through them in registration order. Per-device enumeration remains the default.

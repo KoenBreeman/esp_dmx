@@ -13,7 +13,9 @@
 enum dub_case { SILENCE, VALID, BAD_MASK, BAD_CHECKSUM, BAD_DELIMITER,
                 OUT_OF_RANGE, UNRELATED_RDM,
                 NORMAL_TIMER, NORMAL_TIMER_BAD_PDL, NORMAL_NACK, NORMAL_OVERFLOW, NORMAL_WRONG_PID,
-                QUEUE_GET, QUEUE_EMPTY, QUEUE_SET, QUEUE_OVERFLOW, QUEUE_WRONG_TN, QUEUE_WRONG_UID };
+                QUEUE_GET, QUEUE_EMPTY, QUEUE_SET, QUEUE_OVERFLOW, QUEUE_WRONG_TN, QUEUE_WRONG_UID,
+                QUEUE_TIMER, QUEUE_NACK, QUEUE_BAD_NACK, QUEUE_FOREIGN_TIMER,
+                QUEUE_BAD_DEST, QUEUE_BAD_SUB, QUEUE_GET_ALL, QUEUE_SET_ALL };
 static enum dub_case scenario;
 static unsigned sent;
 size_t dmx_tx_read(dmx_port_t p, size_t off, void *dst, size_t n) {
@@ -54,7 +56,24 @@ static void inject_normal_response(void) {
   uint8_t cc = request[20] + 1;
   uint8_t type = RDM_RESPONSE_TYPE_ACK;
   size_t pdl = 2;
-  if (scenario == QUEUE_EMPTY) {
+  if (scenario == QUEUE_TIMER || scenario == QUEUE_FOREIGN_TIMER) {
+    type = RDM_RESPONSE_TYPE_ACK_TIMER;
+    if (scenario == QUEUE_TIMER) {
+      reply_pid = RDM_PID_QUEUED_MESSAGE;
+      sub_device = RDM_SUB_DEVICE_ROOT;
+    }
+  } else if (scenario == QUEUE_NACK || scenario == QUEUE_BAD_NACK) {
+    type = RDM_RESPONSE_TYPE_NACK_REASON;
+    if (scenario == QUEUE_BAD_NACK) pdl = 3;
+  } else if (scenario == QUEUE_BAD_SUB) {
+    sub_device = RDM_SUB_DEVICE_MAX;
+  } else if (scenario == QUEUE_GET_ALL || scenario == QUEUE_SET_ALL) {
+    sub_device = RDM_SUB_DEVICE_ALL;
+    if (scenario == QUEUE_SET_ALL) {
+      cc = RDM_CC_SET_COMMAND_RESPONSE;
+      pdl = 0;
+    }
+  } else if (scenario == QUEUE_EMPTY) {
     reply_pid = RDM_PID_STATUS_MESSAGE; sub_device = 0; pdl = 0;
   } else if (scenario == QUEUE_SET) {
     cc = RDM_CC_SET_COMMAND_RESPONSE; pdl = 0;
@@ -75,6 +94,7 @@ static void inject_normal_response(void) {
   frame[15] = request[15]; frame[16] = type; frame[17] = 3;
   frame[18] = sub_device >> 8; frame[19] = sub_device;
   if (scenario == QUEUE_WRONG_TN) ++frame[15];
+  if (scenario == QUEUE_BAD_DEST) frame[8] ^= 1;
   if (scenario == QUEUE_WRONG_UID) frame[14] ^= 1;
   if (pdl > 0) frame[24] = 0;
   if (pdl > 1) frame[25] = scenario == NORMAL_TIMER ? 20 : 2;
@@ -202,9 +222,42 @@ static void test_queued_responses(void) {
   CHECK(sent == 1); check_idle();
 }
 
+static void test_queue_matching(void) {
+  const rdm_uid_t dest = {0x05e0, 0x01020304};
+  for (int c = QUEUE_TIMER; c <= QUEUE_SET_ALL; ++c) {
+    hm_reset(false);
+    scenario = (enum dub_case)c;
+    sent = 0;
+    rdm_ack_t ack = {0};
+    rdm_queued_message_t msg;
+    memset(&msg, 0xff, sizeof msg);
+    const size_t result = rdm_get_queued_message(0, &dest, RDM_STATUS_WARNING, &msg, &ack);
+    CHECK(sent == 1);
+    if (c == QUEUE_SET_ALL) {
+      CHECK(result == 1 && ack.err == DMX_OK && msg.pdl == 0);
+      CHECK(msg.cc == RDM_CC_SET_COMMAND_RESPONSE && msg.sub_device == RDM_SUB_DEVICE_ALL);
+      CHECK(msg.pid == RDM_PID_DMX_START_ADDRESS && msg.status_type == RDM_STATUS_WARNING);
+    } else {
+      CHECK(result == 0 && msg.pid == 0 && msg.pdl == 0 && msg.pd[0] == 0);
+      if (c == QUEUE_TIMER) {
+        CHECK(ack.err == DMX_OK && ack.type == RDM_RESPONSE_TYPE_ACK_TIMER);
+        CHECK(ack.pid == RDM_PID_QUEUED_MESSAGE && ack.timer == dmx_ms_to_ticks(200));
+      } else if (c == QUEUE_NACK) {
+        CHECK(ack.err == DMX_OK && ack.type == RDM_RESPONSE_TYPE_NACK_REASON);
+        CHECK(ack.pid == RDM_PID_DMX_START_ADDRESS && ack.sub_device == 7);
+        CHECK(ack.nack_reason == RDM_NR_HARDWARE_FAULT);
+      } else {
+        CHECK(ack.err == DMX_ERR_TIMEOUT && ack.type == RDM_RESPONSE_TYPE_NONE);
+      }
+    }
+    check_idle();
+  }
+}
+
 int main(void) {
   TF_RUN(test_dub_outcomes);
   TF_RUN(test_normal_responses);
   TF_RUN(test_queued_responses);
+  TF_RUN(test_queue_matching);
   return tf_finish(0, 0, 0);
 }
