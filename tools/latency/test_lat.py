@@ -63,6 +63,16 @@ WRAP = ("K14W #1: definitions wrapped: 11 unique, 115 entries replaced, 0 failed
         "721 us | rdm_rx core affinity -1 priority 2 | sub-devices 104 | ring 512 records")
 SUMMARY = ("K14S #3: records 1 (n 210..210), ring overflow 0, batch max 44 us | loop max us: "
            "total 800 rxcb 0 drain 20 reg 4 s2n 1 n2s 1 wrap 0 tmo 1 pub 773 | long loops 0 (not stored 0)")
+# Published K15 loss rows, with original spacing and missing-handler markers.
+K15_LOSSES = (
+    "K15a    104 n=1467  GET  pid 0x0060 sub 1     lost   core 11-1 | rx   395 mx   474 he     - hr     - dn  5512 | exit -           | NACK expected",
+    " K15z      8 n=2085  SET  pid 0x8005 sub 65535 silent core 11-1 | rx  1673 mx  1737 he     - hr     - dn  2112 | exit expired     | SET 0xFFFF (ALL)",
+    " K15zmax 104 n=505   GET  pid 0x00C0 sub 0     lost   core 1110 | rx   213 mx   260 he   450 hr  1010 dn  4209 | exit send_failed | SOFTWARE_VERSION_LABEL",
+)
+# Synthetic K15Z line, following the published printf format and enum.
+COUNTERS = ("K15Z #2 up=60000 calls=4 guard=0 mux_busy=0 controller_busy=0 no_pending=0 not_owner=0 "
+            "lease_invalid=0 not_rdm=0 stale=0 expired=1 answerless_ineligible=0 not_target=0 no_response=1 "
+            "send_failed=1 tx_timeout=0 sent=1")
 
 
 class K14Tests(unittest.TestCase):
@@ -151,6 +161,63 @@ class K14Tests(unittest.TestCase):
             report = (out/'report.html').read_text(encoding='utf-8')
             self.assertIn("4042",report)
             self.assertIn("99.60%",report)
+
+    def test_k15_published_losses(self):
+        rows, notes, ignored = self.capture(*K15_LOSSES)
+        self.assertEqual((len(rows),notes,ignored),(3,[],0))
+        self.assertEqual([r.get('reason') for r in rows],[None,'expired','send_failed'])
+        self.assertEqual([r['run'] for r in rows],['K15a','K15z','K15zmax'])
+        self.assertEqual(rows[1]['without_handler_us'],375)
+        self.assertNotIn('ready_us',rows[1])
+        self.assertEqual((rows[2]['ready_us'],rows[2]['return_us']),(1010,3199))
+
+    def test_k15_exit_codes(self):
+        expected = ('guard mux_busy controller_busy no_pending not_owner lease_invalid not_rdm stale expired '
+                    'answerless_ineligible not_target no_response send_failed tx_timeout sent').split()
+        for code, reason in enumerate(expected, 1):
+            line = self.req if code == 15 else self.req.replace('sent=1','sent=0').replace('fl=79','fl=78')
+            d = lat.parse(line+f' ex={code}')
+            self.assertEqual((d['kind'],d['exit_code'],d['reason']),('K14R',code,reason))
+            self.assertNotIn('inconsistent',d)
+        for code in (0,16,-1):
+            self.assertIsNone(lat.parse(self.req+f' ex={code}'))
+        self.assertTrue(lat.parse(self.req+' ex=13')['inconsistent'])
+
+    def test_k15_counter_namespace(self):
+        rows,notes,ignored = self.capture(WRAP,COUNTERS,self.req+' ex=15',SUMMARY)
+        self.assertEqual((len(rows),notes,ignored),(4,[],0))
+        self.assertEqual((rows[1]['calls'],rows[1]['expired']),(4,1))
+        self.assertEqual(rows[2]['reason'],'sent')
+
+    def test_k15_bad_counters(self):
+        rows,notes,ignored = self.capture(COUNTERS,COUNTERS.replace('#2','#3').replace('calls=4','calls=5'),
+                                          COUNTERS.replace('#2','#4').replace('up=60000','up=10'))
+        self.assertEqual((len(rows),len(notes),ignored),(3,2,0))
+        self.assertTrue(all(r.get('invalid') for r in rows[1:]))
+        for bad in (COUNTERS.replace(' sent=1',''), COUNTERS+' sent=1', COUNTERS.replace('expired=1','expired=-1')):
+            self.assertIsNone(lat.parse(bad))
+
+    def test_k15_malformed_and_handler_sentinel(self):
+        for bad in (self.req+' ex=', self.req+' ex=15 garbage', self.req+' ex=15 ex=15'):
+            self.assertIsNone(lat.parse(bad))
+        rows,notes,ignored = self.capture(self.req.replace('hr=1105','hr=-1')+' ex=15')
+        self.assertTrue(rows[0]['invalid'])
+        self.assertEqual(lat.summarize(rows),[])
+        self.assertEqual(ignored,0)
+        self.assertTrue(any('invalid timing' in n for n in notes))
+
+    def test_k15_exports(self):
+        import csv
+        with TemporaryDirectory() as tmp:
+            p = Path(tmp)/'k15.txt'
+            p.write_text('\n'.join((*K15_LOSSES,COUNTERS,self.req+' ex=15')),encoding='utf-8')
+            out = p.parent/'out'
+            self.assertTrue(lat.analyze([p],out))
+            with (out/'events.csv').open(encoding='utf-8-sig') as f:
+                self.assertEqual(len(list(csv.DictReader(f))),5)
+            report = (out/'report.html').read_text(encoding='utf-8')
+            for value in ('0.3.0','send_failed','expired','K15Z','n &lt; 100','Geen automatisch verliespercentage'):
+                self.assertIn(value,report)
 
 
 if __name__=="__main__":

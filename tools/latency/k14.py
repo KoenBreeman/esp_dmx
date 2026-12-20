@@ -1,13 +1,13 @@
-"""Decode RamsetTV K14 instrumentation and the separate published loss table."""
+"""Decode RamsetTV K14/K15 instrumentation and published loss tables."""
 from bisect import bisect_right
-from collections import defaultdict
+from collections import Counter, defaultdict
 import re
 
-RX = re.compile(r'\bK14([RLWS]) #(\d{1,10})\b')
+RX = re.compile(r'\b(K14[RLWS]|K15Z) #(\d{1,10})\b')
 LOSS = re.compile(
-    r'^\s*(K14[ab])\s+(\d+)\s+n=(\d+)\s+(\w+) pid (0x[\da-fA-F]+) sub (\d+)\s+'
+    r'^\s*(K14[ab]|K15a|K15z(?:max)?)\s+(\d+)\s+n=(\d+)\s+(\w+)\s+pid (0x[\da-fA-F]+) sub (\d+)\s+'
     r'(lost|silent)\s+core ([01]{2}[01-][01]) \| rx\s+(-?\d+) mx\s+(-?\d+) '
-    r'he\s+(-?\d+) hr\s+(-?\d+) dn\s+(-?\d+) \| (.+)$')
+    r'he\s+(-?\d+|-) hr\s+(-?\d+|-) dn\s+(-?\d+) \| (?:exit\s+(\w+|-)\s+\| )?(.+)$')
 WRAP = re.compile(
     r': definitions wrapped: (\d+) unique, (\d+) entries replaced, (\d+) failed, '
     r'(\d+) us \| rdm_rx core affinity (-?\d+) priority (\d+) \| sub-devices (\d+) \| ring (\d+) records')
@@ -18,11 +18,14 @@ SUMMARY = re.compile(
 STAGES = 'task_us mutex_at_us start_us ready_us back_us'.split()
 SECTIONS = 'rxcb drain reg s2n n2s wrap tmo pub'.split()
 RESPONSES = {0:'NONE', 1:'ACK', 2:'ACK_TIMER', 3:'NACK', 4:'ACK_OVERFLOW', 16:'DUB'}
+# Numeric ex is the enum in the K15z responder.h patch, not a TX failure subreason.
+EXITS = ('calls guard mux_busy controller_busy no_pending not_owner lease_invalid not_rdm '
+         'stale expired answerless_ineligible not_target no_response send_failed tx_timeout sent').split()
 
 
 def timing(d, values):
     for k, v in zip(STAGES, values):
-        if int(v) >= 0:
+        if v != '-' and int(v) >= 0:
             d[k] = int(v)
     for i, key in enumerate(('wait_us', 'dispatch_us', 'handler_us', 'return_us')):
         a, b = STAGES[i:i+2]
@@ -39,15 +42,23 @@ def parse(line):
     m = LOSS.match(line)
     if m:
         run, count, req, cc, pid, sub, result, cores, *rest = m.groups()
-        d = dict(kind='K14-loss', run=run, devices=count, req=int(req), cc=cc,
-                 pid=pid, sub=sub, result=result, cores=cores, label=rest[-1],
+        reason = rest[-2]
+        if (run.startswith('K15') != bool(reason) or
+                reason not in (None, '-', *EXITS[1:]) or
+                (run.startswith('K15z') and reason == '-')):
+            return None
+        d = dict(kind=run[:3]+'-loss', run=run, devices=count, req=int(req), cc=cc,
+                 pid='0x'+pid[2:].upper(), sub=sub, result=result, cores=cores, label=rest[-1],
                  target=run+'/'+count)
-        return timing(d, rest[:-1])
+        if reason and reason != '-':
+            d['reason'] = reason
+        return timing(d, rest[:-2])
     m = RX.search(line)
     if not m:
         return None
     kind, seq = m.groups()
-    d = dict(kind='K14'+kind, seq=int(seq))
+    d = dict(kind=kind, seq=int(seq))
+    kind = kind[-1]
     s = line[m.end():]
     if kind in 'WS':
         if kind == 'W':
@@ -61,10 +72,15 @@ def parse(line):
             return None
         d.update(zip(keys.split(), map(int, match.groups())))
         return d
-    keys = ('n t cc pid sub tn dst sent rsp nack hsz core hc fl rx mx he hr dn' if kind == 'R'
-            else 't total rxcb drain reg s2n n2s wrap tmo pub new upd s2nrun timeout').split()
+    keys = (['up']+EXITS if kind == 'Z' else
+            ('n t cc pid sub tn dst sent rsp nack hsz core hc fl rx mx he hr dn' if kind == 'R'
+             else 't total rxcb drain reg s2n n2s wrap tmo pub new upd s2nrun timeout').split())
+    if not re.fullmatch(r'\s*(?:\w+=[-\w]+\s*)+', s):
+        return None
     pairs = re.findall(r'\b(\w+)=([-\w]+)', s)
     fields = dict(pairs)
+    if kind == 'R' and 'ex' in fields:
+        keys.append('ex')
     if set(fields) != set(keys) or len(pairs) != len(keys):
         return None
     for k,v in fields.items():
@@ -73,7 +89,9 @@ def parse(line):
         if not re.fullmatch(r'-?\d{1,10}', v):
             return None
         fields[k] = int(v)
-    if fields['t'] < 0:
+    if kind == 'Z':
+        return dict(d, **fields) if all(0 <= v <= 0xffffffff for v in fields.values()) else None
+    if not 0 <= fields['t'] <= 0xffffffff:
         return None
     d['t_ms'] = fields.pop('t')
     if kind == 'L':
@@ -96,9 +114,16 @@ def parse(line):
              buffer_rsp=RESPONSES.get(f['rsp'],'UNKNOWN'), nack=f['nack'], hsz=f['hsz'],
              hc=f['hc'], flags=f['fl'], valid=int(bool(flags & 32)), own=int(bool(flags & 64)),
              rx_error=int(bool(flags & 128)), wrapped=int(bool(flags & 16)))
+    if 'ex' in f:
+        if not 0 < f['ex'] < len(EXITS):
+            return None
+        d.update(exit_code=f['ex'], reason=EXITS[f['ex']])
+        if (d['reason'] == 'sent') != bool(f['sent']):
+            d['inconsistent'] = 1
     if bool(flags & 8) != bool(f['hc']) or flags & 1 != f['sent'] or bool(f['hc']) == (f['core'][2]=='-'):
         d['inconsistent'] = 1
-    if min(f['rx'],f['mx'],f['dn']) < 0 or (f['hc'] and min(f['he'],f['hr']) < 0):
+    if (min(f['rx'],f['mx'],f['dn']) < 0 or
+            any((f[k] >= 0) != bool(f['hc']) for k in ('he', 'hr'))):
         d['invalid'] = 1
     return timing(d, [f[k] for k in ('rx','mx','he','hr','dn')])
 
@@ -109,6 +134,7 @@ def check(rows, notes):
     starts = [l[0] for l in loops]
     batch = []
     prev = None
+    counters = None
     for d in rows:
         kind = d['kind']
         def warn(msg):
@@ -117,16 +143,24 @@ def check(rows, notes):
             warn("wrapper failures: "+str(d['failed']))
         elif kind == 'K14L' and sum(d[k] for k in SECTIONS) != d['total']:
             warn("loop section sum differs from total")
+        elif kind == 'K15Z':
+            if d['calls'] != sum(d[k] for k in EXITS[1:]):
+                warn('K15Z calls differ from sum of exits')
+                d['invalid'] = 1
+            if counters and (d['up'] < counters['up'] or any(d[k] < counters[k] for k in EXITS)):
+                warn('K15Z counters decreased (restart or wrap); do not combine snapshots')
+                d['invalid'] = 1
+            counters = d
         elif kind == 'K14S':
             if d['overflow'] or d['not_stored']:
                 warn(f"ring overflow {d['overflow']}, loops not stored {d['not_stored']}")
             if len(batch) != d['records'] or (batch and (batch[0], batch[-1]) != (d['first'], d['last'])):
-                warn("incomplete or inconsistent K14S batch")
+                warn(f"incomplete or inconsistent K14S batch ({len(batch)} records seen, {d['records']} reported)")
             batch = []
         elif kind == 'K14R':
             if d.get('inconsistent'):
                 d['invalid'] = 1
-                warn('flags differ from sent or handler fields')
+                warn('flags or exit code differ from sent or handler fields')
             if d.get('invalid'):
                 warn('missing or invalid timing')
             if d['hc'] == 2:
@@ -153,7 +187,7 @@ def report(events, table, stats):
     raw, misses, loops, meta, groups = [], [], [], [], defaultdict(list)
     for r in events:
         k = r['kind']
-        if k == 'K14-loss':
+        if k in ('K14-loss', 'K15-loss'):
             groups[r['source'], r['run'], r['devices']].append(r)
         elif k == 'K14R':
             raw.append(r)
@@ -161,9 +195,12 @@ def report(events, table, stats):
             loops.append(r)
         elif k in ('K14S','K14W'):
             meta.append(r)
-    if not (raw or groups or loops or meta):
+    snapshots = {r['source']:r for r in events if r['kind']=='K15Z'}
+    exits = Counter((r['source'], r['kind'], r['target'] if r['kind']=='K15-loss' else '', r['reason']) for r in events
+                    if r['kind'] in ('K14R','K15-loss') and r.get('reason') and not r.get('invalid'))
+    if not (raw or groups or loops or meta or snapshots):
         return ''
-    out = '<h2>K14 · meetgegevens</h2>'
+    out = '<h2>K14 / K15 · meetgegevens</h2>'
     if groups:
         out += ('<p>De gepubliceerde verlieslijst bevat alleen missers. De aantallen geven geen verliespercentage. '
                 'Voorbeelden uit de ruwe logs kunnen ook in deze lijst staan.</p>')
@@ -173,9 +210,19 @@ def report(events, table, stats):
                            sum('ready_us' in r for r in rs),sum(r['core_before']=='0' for r in rs)])
         out += table(['Bestand','Proef','Subdevices','Gemist','Stil','Stil, mx ≥ 2 ms','Met handler','Core 0 vóór aanroep'],misses)
         out += '<details><summary>Alle geselecteerde missers · µs</summary>'
-        out += table(['Bestand','Proef','Subdevices','n','PID','Sub','CC','Status','Cores','RX','MX','HE','HR','DN'],
-                     [[r.get(k,'') for k in 'source run devices req pid sub cc result cores task_us mutex_at_us start_us ready_us back_us'.split()]
+        out += table(['Bestand','Proef','Subdevices','n','PID','Sub','CC','Status','Exit','Cores','RX','MX','HE','HR','DN'],
+                     [[r.get(k,'') for k in 'source run devices req pid sub cc result reason cores task_us mutex_at_us start_us ready_us back_us'.split()]
                       for rs in groups.values() for r in rs])+'</details>'
+    if exits or snapshots:
+        out += ('<h3>K15 · exitcodes</h3><p>Exitcodes van geldige records en cumulatieve tellers sinds boot zijn aparte bronnen. '
+                'Tel ze niet op. no_response kan verwachte stilte zijn; send_failed noemt geen specifieke TX-failure-tak.</p>')
+        if exits:
+            out += table(['Bestand','Type','Proef/subdevices','Exit','Records'], [[*key,count] for key,count in sorted(exits.items())])
+        if snapshots:
+            out += '<p>Laatste beschikbare K15Z per bestand, niet noodzakelijk het einde van de proef. Controleer Controles bij afwijkingen.</p>'
+            out += table(['Bestand','#','Calls','Controle']+EXITS[1:],
+                         [[r['source'],r['seq'],r['calls'],'Afwijking' if r.get('invalid') else 'OK']+
+                          [r[k] for k in EXITS[1:]] for r in snapshots.values()])
     if meta:
         out += table('Bestand Type # Affiniteit Prioriteit Subdevices Wrapfouten Records Overloop Loopverlies'.split(),
                      [[r.get(k,'') for k in 'source kind seq affinity priority devices failed records overflow not_stored'.split()]
@@ -190,7 +237,7 @@ def report(events, table, stats):
     if raw:
         out += ('<h3>Verzoeken op het apparaat</h3><p>YES en NO tonen de retourwaarde van rdm_send_response(). '
                 'Een ACK in de TX-buffer bewijst geen verzending. Stilte kan verwacht zijn bij broadcasts en discovery. '
-                'De kolom Loop vergelijkt apparaattijden met geregistreerde lange loops. '
+                'De kolom Loop vergelijkt de ontvangstobservatie met geregistreerde lange loops. '
                 'boundary is onzeker door afronding, unobserved betekent geen waargenomen overlap.</p>')
         pairs = defaultdict(list)
         for r in raw:
@@ -210,7 +257,7 @@ def report(events, table, stats):
         out += '<details><summary>Core vóór de verzendaanroep · alle PID’s samen · µs</summary>'
         out += table('Bestand Doel Core Result Meetpunt n P50 P95 P99 Max'.split(),timings)+'</details>'
         out += '<h3>Eerste 100 K14R-regels · µs</h3>'+table(
-            'Bestand n PID Sub CC Doel Result TX-buffer Cores Loop RX MX HE HR DN'.split(),
-            [[r.get(k,'') for k in 'source req pid sub cc target result buffer_rsp cores loop_match task_us mutex_at_us start_us ready_us back_us'.split()]
+            'Bestand n PID Sub CC Doel Result Exit TX-buffer Cores Loop RX MX HE HR DN'.split(),
+            [[r.get(k,'') for k in 'source req pid sub cc target result reason buffer_rsp cores loop_match task_us mutex_at_us start_us ready_us back_us'.split()]
              for r in raw[:100]])
     return out

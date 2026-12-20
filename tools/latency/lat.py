@@ -8,7 +8,7 @@ from pathlib import Path
 
 import k14
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 HEX = r"0x[0-9a-f]+"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 PATTERNS = {
@@ -41,7 +41,7 @@ RULES = [(k, re.compile(p, re.I), names.split()) for k,(p,names) in PATTERNS.ite
 
 
 def parse(line):
-    if 'K14' in line:
+    if 'K14' in line or 'K15' in line:
         try:
             record = k14.parse(line)
         except ValueError:
@@ -96,14 +96,14 @@ def read(path):
             d = parse(line)
             if not d:
                 ignored += 1
-                if re.search(r"MESS |RDMCTL |did not send|request_age_us|K14[WSLRab] ",line):
+                if re.search(r"MESS |RDMCTL |did not send|request_age_us|K14[WSLRab] |K15(?:Z|a|z(?:max)?) ",line):
                     notes.append(f"L{i} unknown format")
                 continue
             d.update(source=path.name, line=i, raw=line)
             kind = d["kind"]
             if d.get("seq") not in (None, ""):
                 n = int(d["seq"])
-                family = "K14" if kind.startswith("K14") else "MESS"
+                family = "K15Z" if kind == "K15Z" else "K14" if kind.startswith("K14") else "MESS"
                 if (family,n) in seen:
                     notes.append(f"L{i} duplicate sequence #{n} or restart; excluded")
                     continue
@@ -111,7 +111,7 @@ def read(path):
                     notes.append(f"L{i} sequence #{last[family]} → #{n}")
                 seen.add((family,n))
                 last[family] = n
-            if kind in ("K14R","K14-loss"):
+            if kind in ("K14R","K14-loss","K15-loss"):
                 identity = (kind,d.get("run"),d.get("devices"),d["req"])
                 if identity in requests:
                     notes.append(f"L{i} duplicate request or restart; excluded")
@@ -153,7 +153,7 @@ def summarize(events):
             continue
         group = tuple(d.get(k,"") for k in ("source","kind","pid","cc","target","result","reason"))
         sub = d.get("sub","")
-        scope = {"0":"root","65535":"ALL"}.get(sub,"sub") if d["kind"] in ("K14R","K14-loss") else ""
+        scope = {"0":"root","65535":"ALL"}.get(sub,"sub") if d["kind"] in ("K14R","K14-loss","K15-loss") else ""
         group += (scope,)
         for k,v in d.items():
             if k.endswith("_us"):
@@ -200,7 +200,8 @@ def analyze(paths, out):
         counts = Counter(d["kind"] for d in rows)
         ctl = Counter(d["result"] for d in rows if d["kind"]=="CTL")
         overview.append([path.name,counts["LATE"],counts["SETALL"],counts["WARN"]+counts["20A"],
-                         counts["CTL"],ctl["NONE"],ctl["NACK"],counts["RDM"],counts["LOOP_WARN"],sum(v for k,v in counts.items() if k.startswith("K14")),ignored])
+                         counts["CTL"],ctl["NONE"],ctl["NACK"],counts["RDM"],counts["LOOP_WARN"],
+                         sum(v for k,v in counts.items() if k.startswith("K14")),counts["K15-loss"],counts["K15Z"],ignored])
         alerts.extend([path.name,n] for n in notes)
         if not rows:
             alerts.append([path.name,"No recognized records"])
@@ -216,13 +217,16 @@ def analyze(paths, out):
 div{overflow:auto;background:white;border-radius:10px;margin-bottom:24px}table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:8px;white-space:nowrap;border-bottom:1px solid #e4eaf3}th{background:#173651;color:white}
 tr:hover{background:#ebf4ff}small{color:#146858;font-weight:bold}p{max-width:90ch}summary{cursor:pointer;padding:12px 0;font-weight:bold}details{border-bottom:1px solid #ccd7e0}h2{margin-top:32px}</style>
-<small>ESP-DMX • LAT 0.2.0</small><h1>RDM-responstijden</h1>
+<small>ESP-DMX • LAT """+esc(VERSION)+"""</small><h1>RDM-responstijden</h1>
 <p>Elke rij beschrijft één invoerbestand. Fragmenten kunnen geselecteerd zijn op trage of mislukte antwoorden.
-Tel kolommen niet bij elkaar op. Een waarschuwing en een ontbrekend controllerantwoord kunnen dezelfde aanvraag betreffen.</p>"""
-    report += table(["Bestand","LATE","SETALL","Waarsch.","CTL","CTL NONE","CTL NACK","Vensters","Loopwarn.","K14","Genegeerd"],overview)
+Tel kolommen niet bij elkaar op. Een waarschuwing en een ontbrekend controllerantwoord kunnen dezelfde aanvraag betreffen.
+<strong>Geen automatisch verliespercentage of causaliteitsbewijs.</strong> Geselecteerde missers zijn geen representatieve steekproef.
+Ontbrekende records of onvolledige vensters kunnen aantallen vertekenen.</p>"""
+    report += table(["Bestand","LATE","SETALL","Waarsch.","CTL","CTL NONE","CTL NACK","Vensters","Loopwarn.","K14 (+ex)","K15-lijst","K15Z","Genegeerd"],overview)
     report += k14.report(events, table, stats)
     report += "<h2>Controles</h2>"+(table(["Bestand","Signaal"],alerts) if alerts else "<p>Geen afwijkingen in de uitgevoerde controles. Volledigheid onbekend.</p>")
-    report += """<h2>Tijden in µs</h2><p>Per meetpunt één schaal voor alle bestanden. P50, P95 en P99 zijn waargenomen waarden op de naar boven afgeronde rang. Bij kleine aantallen vallen hoge percentielen vaak samen met het maximum.
+    report += """<h2>Tijden in µs</h2><p>Per meetpunt één schaal voor alle bestanden. P50, P95 en P99 zijn waargenomen waarden op de naar boven afgeronde rang.
+<strong>n &lt; 100: P99 is het maximum; n &lt; 20: ook P95.</strong> Dit zijn geen schattingen van de volledige populatie.
 YES en NO zijn resultaten van de responder. NONE komt van de controller. NACK is een antwoord.</p>
 <p>task, start, ready en back zijn tijdstippen vanaf de softwarematige ontvangstobservatie. wait loopt van ontvangstterugkeer tot de componentmutex, inclusief de meetcode. dispatch loopt van de mutex tot handlerstart, return van handlereinde tot terugkeer. without_handler meet de periode van mutex tot terugkeer zonder geregistreerde handler. back omvat ook de verzendaanroep. warning en age zijn foutmetingen. Geen van deze velden meet fysieke TX-start.</p>"""
     for key in ("ready_us","wait_us","task_us","start_us","handler_us","dispatch_us","return_us","without_handler_us","back_us","warning_us","age_us","run_us","mutex_at_us"):

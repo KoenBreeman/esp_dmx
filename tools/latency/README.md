@@ -1,4 +1,4 @@
-# ESP-DMX Latency Analysis Toolkit 0.2.0
+# ESP-DMX Latency Analysis Toolkit 0.3.0
 
 Offline host tool for Python 3.9+. No pip packages, firmware changes, hardware or network required. From the repository root in PowerShell, use the following commands. Replace py -3 with python3 on Linux.
 
@@ -13,7 +13,7 @@ Use a fresh output directory. Reports replace existing files of the same name th
 
 ## Reading the results
 
-- report.html compares distributions without pooling files. stats.csv groups by filename, log family, PID, command class, destination class, result, reason and K14 subdevice scope. Percentiles use nearest rank ceil(p*n). Small samples and selected slow events cannot describe the whole run.
+- report.html compares distributions without pooling files. stats.csv groups by filename, log family, PID, command class, destination class, result, reason and K14/K15 subdevice scope. Percentiles use nearest rank ceil(p*n); P99 equals max for n < 100 and P95 equals max for n < 20. Small samples and selected slow events cannot describe the whole run.
 - events.csv retains subdevice and request identifiers where available. CTL NONE is an observation on the controller. NACK counts as a reply. Do not infer a missing warning from a partial capture. No cross-board time matching is attempted. Discovery and broadcasts may legitimately be silent.
 - MESS LATE2 merges only with a preceding LATE of matching request number and consecutive sequence. Its raw line is available in the original input. Repeated sequence numbers are excluded and flagged. Sequence discontinuities can indicate excerpt boundaries. SETALL and LATE can overlap. Do not sum families. Unknown measurement formats are flagged.
 - task_us, mutex_at_us, start_us, ready_us and back_us are cumulative offsets. wait_us = mutex_at_us minus task_us. handler_us = ready_us minus start_us. Negative sentinel times are omitted. run_us is the reported handler duration. back_us includes transmission work. No wire timing is inferred.
@@ -56,3 +56,11 @@ The task, mutex, handler start, ready and back offsets correspond to rx, mx, he,
 K14R completion and K14L start times use the same device clock truncated to milliseconds. The HTML uses recorded intervals, independent of printing order. 'inside' requires overlap even allowing for truncation, 'boundary' is ambiguous and 'unobserved' may include missing loops. Use captures shorter than one 32-bit millisecond wrap. Split at a wrap or restart. Repeated K14 sequence numbers and repeated request IDs within the same capture are flagged and skipped. A gap alone does not establish a dropped DMX frame.
 
 The demo includes all 60 selected failures and two excerpts (four K14R records and one K14L, with accompanying controller and warning lines). The excerpts deliberately overlap the failure list. The individual records and failure list are analyzed separately. Sequence gaps and a missing final K14S are expected for these excerpts. K14W and K14S tests use synthetic examples derived from the author's format strings.
+
+## K15 support in 0.3.0
+
+Source: [RamsetTV, K15a and K15z, PR 5](https://github.com/KoenBreeman/ESPHome_fork/pull/5#issuecomment-7888280092). K15a retains the K14 formats; K15z adds `ex=<number>` to K14R and independent K15Z cumulative counter lines. LAT exports the numeric exit_code and the decoded reason according to the test patch's enum. The published K15a, K15z and K15zmax loss rows are accepted as K15-loss (including bare '-' handler timestamps). Preserve the build/configuration in the filename.
+
+K15Z totals are checked against the sum of exit counters, and decreases are flagged (restart or wrap). Only the latest observed counter snapshot per file is shown in HTML; all snapshots remain in events.csv. Counter values include earlier traffic since boot and can precede delayed printed request records. Never sum them or add them to the individual records or selected loss rows. The selected loss list has no due-request denominator. no_response may be expected silence; send_failed does not identify a specific failure branch inside dmx_send_num(). No automatic loss rate, statistical significance or causal attribution is attempted.
+
+The original demo is unchanged. Regression tests use selected published K15 loss rows plus synthetic K14R ex/K15Z lines based on the test patch. All 75 published loss rows were checked separately; full raw K15 logs have not been validated. K15 exit reasons are specific to RamsetTV's K15z instrumentation, not a generic driver enum.
