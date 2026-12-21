@@ -241,7 +241,9 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
   // Source UID + port identify the controller; sub-device is part of the key.
   // TN is echoed by each response, not used as a continuation index.
   driver->rdm.supported.staged = false;
-  if (header.pid != RDM_PID_SUPPORTED_PARAMETERS ||
+  if ((header.pid != RDM_PID_SUPPORTED_PARAMETERS &&
+       header.pid != RDM_PID_SUPPORTED_PARAMETERS_ENHANCED) ||
+      driver->rdm.supported.pid != header.pid ||
       header.cc != RDM_CC_GET_COMMAND || header.pdl != 0 ||
       header.sub_device >= RDM_SUB_DEVICE_MAX || answerless ||
       !rdm_uid_is_eq(&driver->rdm.supported.source, &header.src_uid) ||
@@ -250,6 +252,7 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
       driver->rdm.supported.sub_device != header.sub_device) {
     driver->rdm.supported.next = 0;
   }
+  driver->rdm.supported.pid = header.pid;
   driver->rdm.supported.source = header.src_uid;
   driver->rdm.supported.destination = header.dest_uid;
   driver->rdm.supported.port_id = header.port_id;
@@ -267,8 +270,15 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
         dmx_num, &header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
   } else if (header.pdl > RDM_PD_SIZE_MAX) {
     packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_FORMAT_ERROR);
-  } else if (header.sub_device == RDM_SUB_DEVICE_ALL &&
-             header.cc == RDM_CC_GET_COMMAND) {
+  } else if ((header.cc == RDM_CC_GET_COMMAND ||
+              header.cc == RDM_CC_SET_COMMAND) &&
+             (header.message_count & 0x03u)) {
+    packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_DATA_OUT_OF_RANGE);
+  } else if (header.cc == RDM_CC_GET_COMMAND &&
+             (header.sub_device == RDM_SUB_DEVICE_ALL ||
+              (header.sub_device != RDM_SUB_DEVICE_ROOT &&
+               (header.pid == RDM_PID_QUEUED_MESSAGE ||
+                header.pid == RDM_PID_PARAMETER_DESCRIPTION)))) {
     // GET requests cannot address all sub-devices, regardless of PID support.
     packet_size =
         rdm_write_nack_reason(dmx_num, &header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
@@ -277,16 +287,27 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
              !dmx_sub_device_exists(dmx_num, header.sub_device)) {
     // Validate that the subdevice exists for non-root, non-all requests
     packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+  } else if (header.sub_device == RDM_SUB_DEVICE_ALL) {
+    packet_size = rdm_set_all_locked(dmx_num, driver, &header, current_lease,
+                                     answerless);
   } else {
-    // ALL requests use the ROOT definition for PID metadata. Keep header intact
-    // so the response handler sees the original ALL sub-device address.
-    const rdm_sub_device_t definition_sub_device =
-        header.sub_device == RDM_SUB_DEVICE_ALL ? RDM_SUB_DEVICE_ROOT
-                                               : header.sub_device;
     const rdm_parameter_definition_t *def =
-        rdm_definition_get(dmx_num, definition_sub_device, header.pid);
-    if (def == NULL) {
-      // Unknown PID
+        rdm_definition_get(dmx_num, header.sub_device, header.pid);
+    if (!def && header.sub_device != RDM_SUB_DEVICE_ROOT &&
+        (header.pid == RDM_PID_SUPPORTED_PARAMETERS ||
+         header.pid == RDM_PID_SUPPORTED_PARAMETERS_ENHANCED ||
+         header.pid == RDM_PID_DEVICE_INFO ||
+         header.pid == RDM_PID_LANGUAGE_CAPABILITIES)) {
+      def = rdm_definition_get(dmx_num, RDM_SUB_DEVICE_ROOT, header.pid);
+    }
+    uint8_t personality = 0;
+    if (def && def->personalities) {
+      const dmx_parameter_t *mode =
+          dmx_parameter_get_entry(dmx_num, header.sub_device, RDM_PID_DMX_PERSONALITY);
+      if (mode && mode->data && mode->size) personality = *(const uint8_t *)mode->data;
+    }
+    if (!rdm_parameter_applies(def, personality)) {
+      // Unknown PID or unavailable in the addressed personality
       packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_UNKNOWN_PID);
     } else {
       // Validate the header against definition information

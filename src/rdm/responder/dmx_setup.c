@@ -9,6 +9,17 @@
 #include "rdm/include/driver.h"
 #include "rdm/responder/include/utils.h"
 
+static rdm_nr_t personality_validate_all(dmx_port_t port, rdm_sub_device_t sd,
+                                        const void *value, size_t size) {
+  rdm_dmx_personality_t personality;
+  if (size != 1) return RDM_NR_FORMAT_ERROR;
+  if (dmx_parameter_copy(port, sd, RDM_PID_DMX_PERSONALITY, &personality,
+                         sizeof(personality)) != sizeof(personality))
+    return RDM_NR_ALL_CALL_SET_FAIL;
+  const uint8_t target = *(const uint8_t *)value;
+  return target && target <= personality.count ? 0 : RDM_NR_DATA_OUT_OF_RANGE;
+}
+
 static size_t rdm_rhd_set_dmx_personality(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
     const rdm_header_t *header, const dmx_rx_lease_t *lease) {
@@ -17,12 +28,6 @@ static size_t rdm_rhd_set_dmx_personality(
   if (header->pdl != 1 || !rdm_read_pd_with_lease(dmx_num, lease, definition->set.request.format, &personality_num,
                    sizeof(personality_num))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
-  }
-
-  // Ensure the requested personality number is within range
-  if (personality_num == 0 ||
-      personality_num > dmx_get_personality_count(dmx_num)) {
-    return rdm_write_nack_reason(dmx_num, header, RDM_NR_DATA_OUT_OF_RANGE);
   }
 
   // For subdevices, clone the parameter from root on first access
@@ -37,6 +42,9 @@ static size_t rdm_rhd_set_dmx_personality(
   if (!dmx_parameter_copy(dmx_num, header->sub_device, header->pid,
                           &personality, sizeof(personality))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
+  }
+  if (personality_num == 0 || personality_num > personality.count) {
+    return rdm_write_nack_reason(dmx_num, header, RDM_NR_DATA_OUT_OF_RANGE);
   }
   personality.current = personality_num;
   if (!dmx_parameter_set(dmx_num, header->sub_device, header->pid, &personality,
@@ -159,7 +167,8 @@ bool rdm_register_dmx_personality(dmx_port_t dmx_num, uint8_t personality_count,
       .min_value = 0,
       .units = RDM_UNITS_NONE,
       .prefix = RDM_PREFIX_NONE,
-      .description = NULL};
+      .description = NULL,
+      .validate_all = personality_validate_all};
   rdm_definition_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition);
 
   return rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
@@ -266,6 +275,16 @@ static bool start_address_fits(uint16_t address, size_t footprint) {
          footprint <= (size_t)(DMX_PACKET_SIZE_MAX - address);
 }
 
+static rdm_nr_t start_address_validate_all(dmx_port_t port,
+                                          rdm_sub_device_t sd,
+                                          const void *value, size_t size) {
+  uint16_t address;
+  if (size != sizeof(address)) return RDM_NR_FORMAT_ERROR;
+  memcpy(&address, value, sizeof(address));
+  return start_address_fits(address, start_address_footprint(port, sd)) ?
+      0 : RDM_NR_DATA_OUT_OF_RANGE;
+}
+
 static size_t rdm_rhd_get_set_start_address(
     dmx_port_t port, const rdm_parameter_definition_t *definition,
     const rdm_header_t *header, const dmx_rx_lease_t *lease) {
@@ -284,20 +303,7 @@ static size_t rdm_rhd_get_set_start_address(
                                &address, sizeof(address)) != sizeof(address)) {
       return rdm_write_nack_reason(port, header, RDM_NR_FORMAT_ERROR);
     }
-    if (sd == RDM_SUB_DEVICE_ALL) {
-      if (!start_address_fits(address, start_address_footprint(port, 0))) {
-        return rdm_write_nack_reason(port, header, RDM_NR_DATA_OUT_OF_RANGE);
-      }
-      // Match the existing SET ALL target selection before any write.
-      for (rdm_sub_device_t i = 1; i < RDM_SUB_DEVICE_MAX; ++i) {
-        if (!dmx_sub_device_exists(port, i)) continue;
-        const dmx_parameter_t *entry = dmx_parameter_get_entry(port, i, header->pid);
-        if (entry && entry->definition != definition) continue;
-        if (!start_address_fits(address, start_address_footprint(port, i))) {
-          return rdm_write_nack_reason(port, header, RDM_NR_DATA_OUT_OF_RANGE);
-        }
-      }
-    } else if (dmx_sub_device_exists(port, sd) &&
+    if (dmx_sub_device_exists(port, sd) &&
                !start_address_fits(address, start_address_footprint(port, sd))) {
       return rdm_write_nack_reason(port, header, RDM_NR_DATA_OUT_OF_RANGE);
     }
@@ -349,7 +355,8 @@ bool rdm_register_dmx_start_address(dmx_port_t dmx_num, rdm_callback_t cb,
       .min_value = 1,
       .units = RDM_UNITS_NONE,
       .prefix = RDM_PREFIX_NONE,
-      .description = NULL};
+      .description = NULL,
+      .validate_all = start_address_validate_all};
   rdm_definition_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition);
 
   return rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);

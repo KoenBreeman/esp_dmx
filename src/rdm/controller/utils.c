@@ -66,8 +66,11 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
     return 0;
   }
   assert(request->dest_uid != NULL);
-  assert(request->sub_device < RDM_SUB_DEVICE_MAX ||
-         request->sub_device == RDM_SUB_DEVICE_ALL);
+  if (request->sub_device > RDM_SUB_DEVICE_WIRE_MAX &&
+      (request->sub_device != RDM_SUB_DEVICE_ALL ||
+       request->cc != RDM_CC_SET_COMMAND)) {
+    return 0;
+  }
   assert(request->pid > 0);
   assert(rdm_cc_is_valid(request->cc) && rdm_cc_is_request(request->cc));
   assert(request->sub_device != RDM_SUB_DEVICE_ALL ||
@@ -408,7 +411,7 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
           header.pid != 0 && header.pid != RDM_PID_QUEUED_MESSAGE &&
           (header.cc == RDM_CC_GET_COMMAND_RESPONSE ||
            header.cc == RDM_CC_SET_COMMAND_RESPONSE) &&
-          (header.sub_device < RDM_SUB_DEVICE_MAX ||
+          (header.sub_device <= RDM_SUB_DEVICE_WIRE_MAX ||
            (header.sub_device == RDM_SUB_DEVICE_ALL &&
             header.cc == RDM_CC_SET_COMMAND_RESPONSE)) &&
           header.response_type != RDM_RESPONSE_TYPE_ACK_TIMER;

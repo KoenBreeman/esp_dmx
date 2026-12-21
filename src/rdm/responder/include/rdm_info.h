@@ -19,7 +19,7 @@ extern "C" {
 /**
  * @brief Registers the RDM_PID_SUPPORTED_PARAMETERS parameter. This parameter
  * is required when supported parameters beyond the minimum required parameters.
- * This function is automatically called when installing the DMX driver.
+ * Registers both classic and enhanced discovery. Called during installation.
  *
  * @param dmx_num The DMX port number.
  * @param cb A callback which is called upon receiving a request for this PID.
@@ -36,11 +36,10 @@ bool rdm_register_supported_parameters(dmx_port_t dmx_num, rdm_callback_t cb,
  * @brief Select a common SUPPORTED_PARAMETERS list for homogeneous sub-devices.
  *
  * The built-in handler advertises registered root PIDs in [first, last] on
- * each sub-device using that handler. Its root response and the local root
- * getter omit those prototypes. This replaces per-sub-device enumeration.
- * Only use for a common list without other reportable local PIDs. This does
- * not register PIDs, install definitions on sub-devices or change dispatch.
- * Assign the built-in root definition to each participating sub-device.
+ * sub-device lists alongside explicitly implemented sub-device PIDs.
+ * The classic root list and local root getter omit those prototypes.
+ * This only changes reporting. Register the actual implementation on each
+ * addressed sub-device before accepting requests for its PID.
  *
  * Set both bounds to zero for the default per-device behavior. Otherwise
  * both must be manufacturer-specific PIDs in ascending or equal order.

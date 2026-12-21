@@ -14,7 +14,7 @@ void dmx_uart_txfifo_reset(dmx_port_t p) { (void)p; }
 #include "lifecycle_extract.inc"
 
 static size_t tx_size, tx_calls;
-static bool fail_start, fail_done;
+static bool fail_start, fail_done, fail_nvs;
 static uint8_t tn;
 static const rdm_parameter_definition_t *normal_def;
 static rdm_parameter_definition_t bad_def;
@@ -23,7 +23,7 @@ bool dmx_driver_is_accessible(dmx_port_t p) { return p == 0; }
 uint8_t rdm_queue_size(dmx_port_t p) { (void)p; return 3; }
 bool dmx_nvs_set(dmx_port_t p, rdm_sub_device_t s, rdm_pid_t pid,
                  const void *data, size_t n) {
-  (void)p; (void)s; (void)pid; (void)data; (void)n; return true;
+  (void)p; (void)s; (void)pid; (void)data; (void)n; return !fail_nvs;
 }
 size_t dmx_send_num_with_reason(dmx_port_t p, size_t n, const char **reason) {
   *reason = NULL;
@@ -32,8 +32,11 @@ size_t dmx_send_num_with_reason(dmx_port_t p, size_t n, const char **reason) {
 bool dmx_wait_sent(dmx_port_t p, TickType_t t) { (void)p; (void)t; return !fail_done; }
 
 static void cleanup(void) {
-  while (hm_driver.device.root.next)
-    assert(dmx_device_remove(0, hm_driver.device.root.next->num));
+  while (hm_driver.device.root.next) {
+    dmx_device_t *last = hm_driver.device.root.next;
+    while (last->next) last = last->next;
+    assert(dmx_device_remove(0, last->num));
+  }
   for (size_t i = 0; i < hm_driver.device.root.parameter_count; ++i)
     free(hm_driver.device.root.parameters[i]);
   free(hm_driver.device.root.parameters);
@@ -42,12 +45,13 @@ static void cleanup(void) {
 }
 static void add(rdm_sub_device_t sd, rdm_pid_t pid) {
   assert(dmx_parameter_add(0, sd, pid, DMX_PARAMETER_TYPE_STATIC, NULL, 0));
+  if (normal_def) assert(rdm_definition_set(0, sd, pid, normal_def));
 }
 static void fill(rdm_sub_device_t sd, size_t count) {
   add(sd, RDM_PID_DEVICE_INFO);
   for (size_t i = 0; i < count; ++i) {
-    if (i == 42) add(sd, RDM_PID_IDENTIFY_DEVICE);
-    if (i == 115) add(sd, RDM_PID_SOFTWARE_VERSION_LABEL);
+    if (sd == 0 && i == 42) add(sd, RDM_PID_IDENTIFY_DEVICE);
+    if (sd == 0 && i == 115) add(sd, RDM_PID_SOFTWARE_VERSION_LABEL);
     add(sd, (rdm_pid_t)(0x8001 + i));
   }
   add(sd, RDM_PID_DISC_MUTE);
@@ -220,6 +224,10 @@ static void t_storage(void) {
   CHECK(dmx_parameter_add(0, 1, 0x8002, DMX_PARAMETER_TYPE_NON_VOLATILE, NULL, 2));
   CHECK(dmx_parameter_set(0, 1, 0x8002, &address, 2) == 2);
   CHECK(hm_driver.device.parameter_count.staged == 1);
+  fail_nvs = true;
+  CHECK(dmx_parameter_commit(0) == 0);
+  CHECK(hm_driver.device.parameter_count.staged == 1);
+  fail_nvs = false;
   CHECK(dmx_parameter_commit(0) == 0x8002);
   CHECK(hm_driver.device.parameter_count.staged == 0);
   CHECK(dmx_parameter_copy(0, 1, 0x8001, &readback, 2) == 2 && readback == address);
@@ -282,7 +290,7 @@ static void t_shared(void) {
   page(512, 9, 1, 0, 115, true);
   page(512, 9, 1, 115, 1, false);
   CHECK(rdm_set_shared_subdevice_pid_range(0, 0, 0));
-  page(512, 9, 1, 511, 1, false);
+  page(512, 9, 1, 0, 0, false);
   CHECK(dmx_sub_device_set_index_capacity(0, 0));
   CHECK(!hm_guards && !hm_mutex_depth && !hm_leases);
   cleanup();
@@ -298,7 +306,7 @@ static void t_shared_registration_order(void) {
     RDM_PID_QUEUED_MESSAGE, RDM_PID_MANUFACTURER_LABEL, RDM_PID_DEVICE_LABEL
   };
   const rdm_pid_t expected_root[] = {
-    RDM_PID_QUEUED_MESSAGE, RDM_PID_MANUFACTURER_LABEL, RDM_PID_DEVICE_LABEL
+    RDM_PID_MANUFACTURER_LABEL, RDM_PID_DEVICE_LABEL
   };
   unsigned requests = 0;
   /* Retain every existing count and extend to the 256/512 scale points. */
@@ -334,12 +342,14 @@ static void t_shared_registration_order(void) {
         assert(rdm_set_shared_subdevice_pid_range(0, 0x8001, 0x8000 + count));
         assert(dmx_sub_device_set_index_capacity(0, indexed ? count : 0));
 
+        for (unsigned sd = 1; sd <= count; ++sd) assert(dmx_device_add(0, sd));
         for (unsigned i = 0; i < count; ++i) {
           const uint16_t sd = expected[i] - 0x8000;
           /* Leave one root prototype absent until the retry; the sub-device
            * still exists. Model registration state, not concurrent activity. */
           if (order != 3 || i + 1 < count) add(0, expected[i]);
-          add(sd, expected[i]);
+          assert(dmx_parameter_add(0, sd, expected[i], DMX_PARAMETER_TYPE_STATIC,
+                                   NULL, 0));
           shared_device(sd);
         }
         for (unsigned phase = 0; phase <= (unsigned)(order == 3); ++phase) {
@@ -348,8 +358,8 @@ static void t_shared_registration_order(void) {
             add(0, expected[count - 1]);
             add(0, expected[count - 1]); /* Must not append a duplicate. */
           }
-          CHECK(hm_driver.device.root.parameter_count == 11 + registered);
-          page_expected(0, 9, 1, 0, 3, false, expected_root);
+          CHECK(hm_driver.device.root.parameter_count == 12 + registered);
+          page_expected(0, 9, 1, 0, 2, false, expected_root);
           ++requests;
           for (unsigned sd = 1; sd <= count; ++sd) {
             size_t first = 0;

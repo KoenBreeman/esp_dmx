@@ -329,6 +329,11 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
 
   // Initialize the root device.
   driver->device.index = NULL;
+  driver->device.tail = NULL;
+  driver->device.preparing_set_all = false;
+  driver->device.nvs_commit_active = false;
+  driver->device.value_generation = 0;
+  memset(driver->device.default_language, 0, sizeof(driver->device.default_language));
   driver->device.index_capacity = 0;
   driver->device.root.num = RDM_SUB_DEVICE_ROOT;
   driver->device.root.next = NULL;
@@ -474,9 +479,7 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
           dmx_num, rdm_default_identify_cb, NULL) &&
       (!uses_dmx ||
        rdm_register_dmx_start_address(dmx_num, NULL, NULL)) &&
-      (config->queue_size_max == 0 ||
-       rdm_register_queued_message(
-           dmx_num, config->queue_size_max, NULL, NULL)) &&
+      rdm_register_queued_message(dmx_num, config->queue_size_max, NULL, NULL) &&
       rdm_register_manufacturer_label(
           dmx_num, RDM_MANUFACTURER_LABEL, NULL, NULL) &&
       (!uses_dmx ||
@@ -590,6 +593,7 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
 
   dmx_device_destroy_contents(&driver->device.root);
   free(driver->device.index);
+  free(driver->rdm.supported.sub_pids);
 
   // Free all sub-devices and their parameters.
   dmx_device_t *device = driver->device.root.next;
@@ -647,6 +651,11 @@ bool dmx_driver_disable(dmx_port_t dmx_num) {
 
   /* Serialize disable with TX preparation and bus configuration. */
   if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
+    return false;
+  }
+
+  if (driver->device.preparing_set_all) {
+    xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
 

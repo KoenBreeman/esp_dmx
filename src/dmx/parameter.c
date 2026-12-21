@@ -149,6 +149,44 @@ size_t dmx_parameter_copy(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
   return size;
 }
 
+static dmx_parameter_t *snapshot_entry(dmx_port_t port,
+                                        const dmx_parameter_snapshot_item_t *item) {
+  return dmx_parameter_get_entry(port, item->sub_device, item->pid);
+}
+
+bool dmx_parameter_copy_snapshot(dmx_port_t port,
+    const dmx_parameter_snapshot_item_t *items, size_t count,
+    uint64_t *generation) {
+  if (!generation || (count && !items) || (unsigned)port >= DMX_NUM_MAX)
+    return false;
+  DMX_DRIVER_GUARD_OR_RETURN(port, false);
+  dmx_driver_t *driver = dmx_driver[port];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  bool success = false;
+  if (driver->device.preparing_set_all) goto done;
+  for (size_t i = 0; i < count; ++i) {
+    const dmx_parameter_snapshot_item_t *item = &items[i];
+    if (!item->pid || item->sub_device >= RDM_SUB_DEVICE_MAX ||
+        !item->destination || !item->size) goto done;
+    const dmx_parameter_t *entry = snapshot_entry(port, item);
+    if (!entry || !entry->data || entry->size != item->size ||
+        (entry->type != DMX_PARAMETER_TYPE_DYNAMIC &&
+         entry->type != DMX_PARAMETER_TYPE_NON_VOLATILE &&
+         entry->type != DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED)) goto done;
+  }
+  for (size_t i = 0; i < count; ++i) {
+    const dmx_parameter_t *entry = snapshot_entry(port, &items[i]);
+    taskENTER_CRITICAL(DMX_SPINLOCK(port));
+    memcpy(items[i].destination, entry->data, items[i].size);
+    taskEXIT_CRITICAL(DMX_SPINLOCK(port));
+  }
+  *generation = driver->device.value_generation;
+  success = true;
+done:
+  xSemaphoreGiveRecursive(driver->mux);
+  return success;
+}
+
 size_t dmx_parameter_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                          rdm_pid_t pid, const void *source, size_t size) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
@@ -163,7 +201,11 @@ size_t dmx_parameter_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY);
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return 0;
+  if (driver->device.preparing_set_all) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return 0;
+  }
 
   dmx_parameter_t *entry = dmx_parameter_get_entry(dmx_num, sub_device, pid);
   if (entry == NULL || entry->data == NULL) {
@@ -184,6 +226,12 @@ size_t dmx_parameter_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
   }
 
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  ++driver->device.value_generation;
+  if (pid == RDM_PID_DMX_PERSONALITY) {
+    driver->rdm.supported.next = 0;
+    driver->rdm.supported.staged = false;
+  }
+
 
   xSemaphoreGiveRecursive(driver->mux);
   return size;
@@ -200,8 +248,13 @@ rdm_pid_t dmx_parameter_commit(dmx_port_t dmx_num) {
   rdm_pid_t pid = 0;
   size_t size = 0;
   void *data_copy = NULL;
+  uint64_t generation = 0;
 
-  xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY);
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return 0;
+  if (driver->device.preparing_set_all || driver->device.nvs_commit_active) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return 0;
+  }
 
   if (driver->device.parameter_count.staged == 0) {
     xSemaphoreGiveRecursive(driver->mux);
@@ -230,8 +283,8 @@ rdm_pid_t dmx_parameter_commit(dmx_port_t dmx_num) {
       memcpy(data_copy, parameter->data, parameter->size);
       taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
-      parameter->type = DMX_PARAMETER_TYPE_NON_VOLATILE;
-      --driver->device.parameter_count.staged;
+      generation = driver->device.value_generation;
+      driver->device.nvs_commit_active = true;
 
       sub_device = device->num;
       pid = parameter->pid;
@@ -242,10 +295,19 @@ rdm_pid_t dmx_parameter_commit(dmx_port_t dmx_num) {
 
   xSemaphoreGiveRecursive(driver->mux);
 
-  if (pid > 0) {
-    dmx_nvs_set(dmx_num, sub_device, pid, data_copy, size);
-  }
-
+  if (pid == 0) return 0;
+  const bool persisted = dmx_nvs_set(dmx_num, sub_device, pid, data_copy, size);
   free(data_copy);
-  return pid;
+
+  xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY);
+  if (persisted && generation == driver->device.value_generation) {
+    dmx_parameter_t *entry = dmx_parameter_get_entry(dmx_num, sub_device, pid);
+    if (entry && entry->type == DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED) {
+      entry->type = DMX_PARAMETER_TYPE_NON_VOLATILE;
+      --driver->device.parameter_count.staged;
+    }
+  }
+  driver->device.nvs_commit_active = false;
+  xSemaphoreGiveRecursive(driver->mux);
+  return persisted ? pid : 0;
 }

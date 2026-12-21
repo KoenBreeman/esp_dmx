@@ -74,7 +74,7 @@ static size_t rdm_rhd_get_queued_message(
       definition->get.request.format, &status_type, sizeof(status_type))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }
-  if (status_type < RDM_STATUS_GET_LAST_MESSAGE || status_type > RDM_STATUS_ERROR) {
+  if (status_type > RDM_STATUS_ERROR) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_DATA_OUT_OF_RANGE);
   }
 
@@ -82,7 +82,12 @@ static size_t rdm_rhd_get_queued_message(
    * by a legacy application handler on this same task. */
   dmx_driver_t *driver = dmx_driver[dmx_num];
   rdm_queue_t *queue = driver->rdm.queue;
-  if (!queue || queue->busy) return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
+  if (!queue) {
+    rdm_header_t status_request = *header;
+    status_request.pid = RDM_PID_STATUS_MESSAGE;
+    return rdm_write_ack(dmx_num, &status_request, NULL, NULL, 0);
+  }
+  if (queue->busy) return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
   queue->busy = true;
   queue->staged = queue->staged_pop = false;
 
@@ -97,6 +102,8 @@ static size_t rdm_rhd_get_queued_message(
     return rdm_queue_stage(dmx_num, driver, header, &reply, false);
   }
   if (!queue->count) {
+    if (status_type == RDM_STATUS_NONE)
+      return rdm_queue_stage(dmx_num, driver, header, &reply, false);
     const rdm_parameter_definition_t *status = rdm_definition_get(
         dmx_num, RDM_SUB_DEVICE_ROOT, RDM_PID_STATUS_MESSAGE);
     if (status && status->get.handler) {
@@ -124,6 +131,7 @@ static size_t rdm_rhd_get_queued_message(
       (!legacy->get.request.format || !legacy->get.request.format[0]) &&
       entry->pid != RDM_PID_QUEUED_MESSAGE &&
       entry->pid != RDM_PID_SUPPORTED_PARAMETERS &&
+      entry->pid != RDM_PID_SUPPORTED_PARAMETERS_ENHANCED &&
       entry->pid != RDM_PID_STATUS_MESSAGE) {
     rdm_header_t request = *header;
     request.pid = entry->pid;
@@ -148,7 +156,6 @@ bool rdm_register_queued_message(dmx_port_t dmx_num, uint32_t max_count,
                                  rdm_callback_t cb, void *context) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
-  DMX_CHECK(max_count > 0, false, "max_count error");
   DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
 
   // Ensure max_count fits in uint16_t (queue->max_size is uint16_t)
@@ -161,7 +168,13 @@ bool rdm_register_queued_message(dmx_port_t dmx_num, uint32_t max_count,
   dmx_driver_t *const driver = _dmx_driver_guard.driver;
   if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
   rdm_queue_t *queue = driver->rdm.queue;
-  if (queue == NULL) {
+  if (queue == NULL && max_count == 0) {
+    if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
+                           DMX_PARAMETER_TYPE_NULL, NULL, 0)) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return false;
+    }
+  } else if (queue == NULL) {
     const size_t size = sizeof(rdm_queue_t) + sizeof(rdm_queue_entry_t) * max_count;
     if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
                            DMX_PARAMETER_TYPE_DYNAMIC, NULL, size)) {
@@ -307,7 +320,7 @@ bool rdm_queue_push_response(dmx_port_t dmx_num, rdm_pid_t pid,
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   if (!pid || pid == RDM_PID_QUEUED_MESSAGE || pid == RDM_PID_STATUS_MESSAGE ||
       (cc != RDM_CC_GET_COMMAND_RESPONSE && cc != RDM_CC_SET_COMMAND_RESPONSE) ||
-      (sub_device >= RDM_SUB_DEVICE_MAX &&
+      (sub_device > RDM_SUB_DEVICE_WIRE_MAX &&
        !(sub_device == RDM_SUB_DEVICE_ALL && cc == RDM_CC_SET_COMMAND_RESPONSE)) ||
       (type != RDM_RESPONSE_TYPE_ACK && type != RDM_RESPONSE_TYPE_NACK_REASON) ||
       (type == RDM_RESPONSE_TYPE_NACK_REASON && pdl != 2) ||

@@ -22,10 +22,6 @@ bool rdm_queue_push(dmx_port_t port, rdm_pid_t pid) {
   queued_pid = pid;
   return true;
 }
-uint8_t rdm_sensor_get_count(dmx_port_t port, rdm_sub_device_t sd) {
-  (void)port; (void)sd;
-  return 0;
-}
 size_t dmx_nvs_get(dmx_port_t port, rdm_sub_device_t sd, rdm_pid_t pid,
                    void *data, size_t size) {
   (void)port; (void)sd; (void)pid; (void)data; (void)size;
@@ -51,8 +47,11 @@ static void reset(void) {
   queued_pid = 0;
 }
 static void cleanup(void) {
-  while (hm_driver.device.root.next)
-    assert(dmx_device_remove(0, hm_driver.device.root.next->num));
+  while (hm_driver.device.root.next) {
+    dmx_device_t *last = hm_driver.device.root.next;
+    while (last->next) last = last->next;
+    assert(dmx_device_remove(0, last->num));
+  }
   dmx_device_destroy_contents(&hm_driver.device.root);
 }
 static void request(rdm_cc_t cc, rdm_pid_t pid, uint16_t sd,
@@ -125,7 +124,7 @@ static void address(void) {
   expect_nack(RDM_NR_DATA_OUT_OF_RANGE);
   CHECK(dmx_set_current_personality(0, 1));
   address_request(RDM_SUB_DEVICE_ALL, 504);
-  expect_nack(RDM_NR_DATA_OUT_OF_RANGE);
+  expect_nack(RDM_NR_ALL_CALL_SET_FAIL);
   CHECK(dmx_get_start_address(0) == 503);
   address_request(RDM_SUB_DEVICE_ALL, 502);
   expect_response(RDM_RESPONSE_TYPE_ACK, 0);
@@ -152,6 +151,13 @@ static void address(void) {
   CHECK(!dmx_set_start_address(0, 1));
   cleanup();
 }
+static const char supported_languages[][2] = {{'e','n'}, {'n','l'}, {'f','r'}};
+
+static bool register_test_languages(void) {
+  return rdm_register_language_with_capabilities(0, "en", supported_languages,
+      sizeof(supported_languages) / sizeof(supported_languages[0]), NULL, NULL);
+}
+
 static void language(void) {
   reset();
   assert(rdm_register_device_label(0, "Fixture", NULL, NULL));
@@ -161,7 +167,7 @@ static void language(void) {
   CHECK(!rdm_register_language(0, "e", NULL, NULL));
   CHECK(!rdm_register_language(0, "eng", NULL, NULL));
   CHECK(!rdm_register_language(0, "1n", NULL, NULL));
-  CHECK(rdm_register_language(0, "en", NULL, NULL));
+  CHECK(register_test_languages());
   CHECK(rdm_set_language(0, "nl"));
   char code[3] = {0};
   CHECK(rdm_get_language(0, code) == sizeof(code) && !strcmp(code, "nl"));
@@ -172,8 +178,12 @@ static void language(void) {
   CHECK(!strcmp(dmx_parameter_get_data(0, 0, RDM_PID_DEVICE_LABEL), "Fixture"));
   dmx_parameter_t *entry = dmx_parameter_get_entry(0, 0, RDM_PID_LANGUAGE);
   if (entry) {
-    request(RDM_CC_SET_COMMAND, RDM_PID_LANGUAGE, 0, "en", 2);
+    request(RDM_CC_SET_COMMAND, RDM_PID_LANGUAGE, 0, "fr", 2);
     expect_response(RDM_RESPONSE_TYPE_ACK, 0);
+    request(RDM_CC_SET_COMMAND, RDM_PID_LANGUAGE, 0, empty, 2);
+    expect_response(RDM_RESPONSE_TYPE_ACK, 0);
+    request(RDM_CC_GET_COMMAND, RDM_PID_LANGUAGE, 0, NULL, 0);
+    CHECK(response_word() == ('e' << 8 | 'n'));
     request(RDM_CC_SET_COMMAND, RDM_PID_LANGUAGE, 0, "e1", 2);
     expect_nack(RDM_NR_DATA_OUT_OF_RANGE);
     void *data = entry->data;
@@ -190,7 +200,7 @@ static void language(void) {
 static void language_null(void) {
   reset();
   // An old build incorrectly accepts "eng", so still enter its NULL path.
-  if (!rdm_register_language(0, "en", NULL, NULL))
+  if (!register_test_languages())
     assert(rdm_register_language(0, "eng", NULL, NULL));
   char old[3], current[3];
   assert(rdm_get_language(0, old) == 3);
@@ -204,15 +214,53 @@ static void language_null(void) {
 }
 static void language_all(void) {
   reset();
-  assert(rdm_register_language(0, "en", NULL, NULL));
+  assert(register_test_languages());
   assert(dmx_device_add(0, 1));
+  request(RDM_CC_SET_COMMAND, RDM_PID_LANGUAGE, RDM_SUB_DEVICE_ALL, "fr", 2);
+  expect_nack(RDM_NR_ALL_CALL_SET_FAIL);
+  assert(rdm_subdevice_parameter_clone(0, 1, RDM_PID_LANGUAGE));
   request(RDM_CC_SET_COMMAND, RDM_PID_LANGUAGE, RDM_SUB_DEVICE_ALL, "fr", 2);
   expect_response(RDM_RESPONSE_TYPE_ACK, 0);
   request(RDM_CC_GET_COMMAND, RDM_PID_LANGUAGE, 1, NULL, 0);
   expect_response(RDM_RESPONSE_TYPE_ACK, 2);
   CHECK(response_word() == ('f' << 8 | 'r'));
+  const uint8_t defaults[] = {0, 0};
+  request(RDM_CC_SET_COMMAND, RDM_PID_LANGUAGE, RDM_SUB_DEVICE_ALL,
+          defaults, sizeof(defaults));
+  expect_response(RDM_RESPONSE_TYPE_ACK, 0);
+  request(RDM_CC_GET_COMMAND, RDM_PID_LANGUAGE, 1, NULL, 0);
+  CHECK(response_word() == ('e' << 8 | 'n'));
+  request(RDM_CC_GET_COMMAND, RDM_PID_LANGUAGE_CAPABILITIES, 1, NULL, 0);
+  expect_response(RDM_RESPONSE_TYPE_ACK, sizeof(supported_languages));
+  CHECK(!memcmp(hm_driver.dmx.data + 24, supported_languages, sizeof(supported_languages)));
   cleanup();
 }
+static void target_info_and_sensor_all(void) {
+  reset();
+  assert(rdm_register_device_info(0, 123, 456, 789, NULL, NULL));
+  assert(dmx_device_add(0, 1));
+  assert(dmx_device_add(0, 2));
+  assert(rdm_register_sensor_value(0, 1, NULL, NULL));
+  assert(rdm_subdevice_parameter_clone(0, 2, RDM_PID_SENSOR_VALUE));
+  CHECK(rdm_sensor_set(0, 0, 0, 17));
+  CHECK(rdm_sensor_set(0, 2, 0, 23));
+  const uint8_t all = RDM_SENSOR_NUM_MAX;
+  request(RDM_CC_SET_COMMAND, RDM_PID_SENSOR_VALUE, RDM_SUB_DEVICE_ALL, &all, 1);
+  expect_response(RDM_RESPONSE_TYPE_ACK, 9);
+  static const uint8_t sensor_response[] = {RDM_SENSOR_NUM_MAX, 0, 0, 0, 0, 0, 0, 0, 0};
+  CHECK(!memcmp(hm_driver.dmx.data + 24, sensor_response, sizeof(sensor_response)));
+  rdm_sensor_value_t value;
+  CHECK(rdm_sensor_get(0, 0, 0, &value) && value.recorded_value == 0);
+  CHECK(rdm_sensor_get(0, 2, 0, &value) && value.recorded_value == 23);
+  request(RDM_CC_GET_COMMAND, RDM_PID_DEVICE_INFO, 2, NULL, 0);
+  expect_response(RDM_RESPONSE_TYPE_ACK, sizeof(rdm_device_info_t));
+  CHECK(hm_driver.dmx.data[24] == 1 && hm_driver.dmx.data[25] == 0);
+  CHECK(hm_driver.dmx.data[38] == 0xff && hm_driver.dmx.data[39] == 0xff);
+  CHECK(hm_driver.dmx.data[40] == 0 && hm_driver.dmx.data[41] == 2);
+  CHECK(hm_driver.dmx.data[42] == 1);
+  cleanup();
+}
+
 static void reset_callback(dmx_port_t port, rdm_header_t *req,
                            rdm_header_t *res, void *ctx) {
   (void)port; (void)req; (void)res; (void)ctx;
@@ -259,6 +307,7 @@ int main(int argc, char **argv) {
     if (argc == 1) {
       TF_RUN(language_null);
       TF_RUN(language_all);
+      TF_RUN(target_info_and_sensor_all);
     }
   }
   return tf_finish(0,0,0);

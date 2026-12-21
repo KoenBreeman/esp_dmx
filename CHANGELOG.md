@@ -8,6 +8,10 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 
 ### Added
 
+- Add enhanced RDM supported-parameter discovery, controller fallback to classic, and coherent parameter snapshots with a write generation (Fix22U). See [RDM transaction and integration contract](docs/Fix22U-RDM-contract.md).
+- Validate ALL SET before committing its subdevice values, exclude the root and retain committed state when the ACK is lost. Register subdevices contiguously, decouple local storage from wire addresses, and echo the requested address in out-of-range NACKs.
+- Restore LANGUAGE to the registered default on a wire SET of `0x0000`. Advertise the configured language capabilities and use the addressed values for DEVICE_INFO.
+
 - Exercise 104, 256 and 512 ESPHome-shaped sub-device registries, indexed and list-only, with requested-allocation accounting, duplicate registration, removal and recreation. Extend shared PID wire-page tests to 256 and 512 channels (22N). Host allocation counts exclude target allocator overhead, application objects and wire timing; no production defaults or channel limits are changed.
 
 - Cover ESPHome-style shared SUPPORTED_PARAMETERS lists for 1–104 sub-devices, registration order, delayed root prototypes and duplicate registration with and without the index (22M).

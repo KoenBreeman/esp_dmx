@@ -69,6 +69,22 @@ size_t rdm_send_get_software_version_label(dmx_port_t dmx_num,
                                            char *software_version_label,
                                            size_t size, rdm_ack_t *ack);
 
+/** One entry from a classic or enhanced supported-parameter list. */
+typedef struct {
+  rdm_pid_t pid;
+  uint16_t support;
+} rdm_supported_parameter_t;
+
+/**
+ * Read a complete bounded supported-parameter list. A legacy UNKNOWN_PID on
+ * the first enhanced request falls back to classic, with support set to zero.
+ * Other failures and insufficient capacity return false and set count to
+ * zero. The caller supplies capacity for the entire list.
+ */
+bool rdm_send_get_supported_parameters(dmx_port_t port, const rdm_uid_t *uid,
+    rdm_sub_device_t sd, rdm_supported_parameter_t *entries, size_t capacity,
+    size_t *count, bool *enhanced, rdm_ack_t *ack);
+
 #ifdef __cplusplus
 }
 #endif

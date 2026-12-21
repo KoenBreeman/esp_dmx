@@ -344,14 +344,19 @@ size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
   DMX_CHECK(
       header->message_len >= 24 && header->message_len == 24 + header->pdl, 0,
       "header->message_len error");
-  DMX_CHECK(header->sub_device < RDM_SUB_DEVICE_MAX ||
-                header->sub_device == RDM_SUB_DEVICE_ALL,
-            0, "header->sub_device error");
   DMX_CHECK(rdm_cc_is_valid(header->cc), 0, "header->cc error");
   DMX_CHECK(header->pdl <= 231, 0, "header->pdl error");
   if (rdm_cc_is_request(header->cc)) {
+    DMX_CHECK(header->sub_device <= RDM_SUB_DEVICE_WIRE_MAX ||
+                  (header->sub_device == RDM_SUB_DEVICE_ALL &&
+                   header->cc == RDM_CC_SET_COMMAND),
+              0, "header->sub_device error");
     DMX_CHECK(header->port_id > 0, 0, "header->port_id error");
   } else {
+    DMX_CHECK(header->sub_device <= RDM_SUB_DEVICE_WIRE_MAX ||
+                  header->sub_device == RDM_SUB_DEVICE_ALL ||
+                  header->response_type == RDM_RESPONSE_TYPE_NACK_REASON,
+              0, "header->sub_device error");
     DMX_CHECK(rdm_response_type_is_valid(header->response_type), 0,
               "header->response_type error");
   }

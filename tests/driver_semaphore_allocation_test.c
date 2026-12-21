@@ -221,8 +221,9 @@ int main(void)
         assert(!dmx_driver[0]->device.index);
         assert(!dmx_driver[0]->device.index_capacity);
         assert(!dmx_device_get(0, 512));
+        assert(!dmx_device_add(0, 512));
         assert(dmx_sub_device_set_index_capacity(0, 512));
-        assert(dmx_device_add(0, 512));
+        for (int sd = 1; sd <= 512; ++sd) assert(dmx_device_add(0, sd));
         assert(dmx_device_get(0, 512));
         uint16_t address = 512;
         assert(dmx_parameter_add(0, 512, 0x8001, DMX_PARAMETER_TYPE_DYNAMIC,

@@ -15,7 +15,7 @@ size_t rdm_send_get_dmx_start_address(dmx_port_t dmx_num,
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dest_uid != NULL, 0, "dest_uid is null");
   DMX_CHECK(!rdm_uid_is_broadcast(dest_uid), 0, "dest_uid error");
-  DMX_CHECK(sub_device < RDM_SUB_DEVICE_MAX, 0, "sub_device error");
+  DMX_CHECK(sub_device <= RDM_SUB_DEVICE_WIRE_MAX, 0, "sub_device error");
   DMX_CHECK(dmx_start_address != NULL, 0, "dmx_start_address is null");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
@@ -39,7 +39,7 @@ bool rdm_send_set_dmx_start_address(dmx_port_t dmx_num,
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dest_uid != NULL, 0, "dest_uid is null");
-  DMX_CHECK(sub_device < RDM_SUB_DEVICE_MAX || sub_device == RDM_SUB_DEVICE_ALL,
+  DMX_CHECK(sub_device <= RDM_SUB_DEVICE_WIRE_MAX || sub_device == RDM_SUB_DEVICE_ALL,
             0, "sub_device error");
   DMX_CHECK(dmx_start_address < 513, 0, "dmx_start_address is invalid");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");

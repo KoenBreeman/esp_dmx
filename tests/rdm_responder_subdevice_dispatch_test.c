@@ -141,10 +141,22 @@ const rdm_parameter_definition_t *rdm_definition_get(
     return &sub_definition;
   return NULL;
 }
+size_t rdm_set_all_locked(dmx_port_t p, dmx_driver_t *driver,
+                          const rdm_header_t *h, const dmx_rx_lease_t *lease,
+                          bool answerless);
 size_t rdm_write_nack_reason(dmx_port_t port, const rdm_header_t *header,
                              rdm_nr_t reason) {
   (void)port; written_nack = reason; written_header = *header; return 26;
 }
+size_t rdm_set_all_locked(dmx_port_t p, dmx_driver_t *driver,
+                          const rdm_header_t *h, const dmx_rx_lease_t *lease,
+                          bool answerless) {
+  (void)driver;
+  (void)lease;
+  if (answerless) return 0;
+  return rdm_write_nack_reason(p, h, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+}
+
 size_t rdm_write_ack(dmx_port_t port, const rdm_header_t *header,
                      const char *format, const void *pd, size_t pdl) {
   (void)port; (void)format; (void)pd; (void)pdl;
@@ -266,8 +278,8 @@ int main(void) {
 
   reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_SET_COMMAND, 0x1234, false);
   CHECK(rdm_send_response_with_lease(0, &test_lease), "ALL SET sends response");
-  CHECK(set_handler_calls == 1 && written_header.sub_device == RDM_SUB_DEVICE_ALL,
-        "ALL SET invokes root handler with original ALL header");
+  CHECK(set_handler_calls == 0 && written_header.sub_device == RDM_SUB_DEVICE_ALL,
+        "ALL SET retains its address without invoking root PID handler");
 
   reset_request(RDM_SUB_DEVICE_ROOT, RDM_CC_GET_COMMAND, 0x1234, false);
   CHECK(rdm_send_response_with_lease(0, &test_lease) && get_handler_calls == 1,
@@ -313,7 +325,7 @@ int main(void) {
         definition_lookup_calls == 0 && get_handler_calls == 0,
         "subdevice 65535 GET returns NACK 9 before lookup");
   reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_SET_COMMAND, 0x1234, false);
-  CHECK(rdm_send_response_with_lease(0, &test_lease) && set_handler_calls == 1 &&
+  CHECK(rdm_send_response_with_lease(0, &test_lease) && set_handler_calls == 0 &&
         written_header.sub_device == RDM_SUB_DEVICE_ALL,
         "subdevice 65535 SET retains ALL dispatch and request header");
 
@@ -359,10 +371,10 @@ int main(void) {
   reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_SET_COMMAND, 0x1234, true);
   request.dest_uid.man_id = driver.uid.man_id;
   CHECK(!rdm_send_response_with_lease(0, &test_lease) &&
-        set_handler_calls == 1 && send_count == before,
+        set_handler_calls == 0 && send_count == before,
         "manufacturer broadcast SET ALL dispatches once without TX");
   CHECK(!rdm_send_response_with_lease(0, &test_lease) &&
-        set_handler_calls == 1 && send_count == before,
+        set_handler_calls == 0 && send_count == before,
         "manufacturer broadcast SET ALL cannot be replayed");
 
   reset_request(RDM_SUB_DEVICE_ROOT, RDM_CC_SET_COMMAND, 0x1234, true);

@@ -1,5 +1,6 @@
 #include "include/utils.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "dmx/include/driver.h"
@@ -133,132 +134,239 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
        (strcmp(format, "d$") == 0 && header->pdl != 4))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }
-  if (header->sub_device != RDM_SUB_DEVICE_ALL) {
-    // Ensure the sub-device exists
-    if (!dmx_sub_device_exists(dmx_num, header->sub_device)) {
+  if (header->sub_device == RDM_SUB_DEVICE_ALL) {
+    return rdm_write_nack_reason(dmx_num, header,
+        header->cc == RDM_CC_GET_COMMAND ? RDM_NR_SUB_DEVICE_OUT_OF_RANGE :
+                                          RDM_NR_ALL_CALL_SET_FAIL);
+  }
+  // Ensure the sub-device exists
+  if (!dmx_sub_device_exists(dmx_num, header->sub_device)) {
+    return rdm_write_nack_reason(dmx_num, header,
+                                 RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+  }
+
+  if (header->cc == RDM_CC_GET_COMMAND &&
+      definition->get.request.format == NULL && header->pdl != 0) {
+    return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
+  }
+
+  // For subdevices, clone the parameter from root on first access
+  if (header->sub_device != RDM_SUB_DEVICE_ROOT) {
+    if (!rdm_subdevice_parameter_clone(dmx_num, header->sub_device, header->pid)) {
       return rdm_write_nack_reason(dmx_num, header,
                                    RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
     }
+  }
 
-    if (header->cc == RDM_CC_GET_COMMAND &&
-        definition->get.request.format == NULL && header->pdl != 0) {
-      return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
-    }
+  // Ensure the sub-device has the requested parameter
+  if (!dmx_parameter_exists(dmx_num, header->sub_device, header->pid)) {
+    return rdm_write_nack_reason(dmx_num, header,
+                                 RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+  }
 
-    // For subdevices, clone the parameter from root on first access
-    if (header->sub_device != RDM_SUB_DEVICE_ROOT) {
-      if (!rdm_subdevice_parameter_clone(dmx_num, header->sub_device, header->pid)) {
-        return rdm_write_nack_reason(dmx_num, header,
-                                     RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
-      }
-    }
-
-    // Ensure the sub-device has the requested parameter
-    if (!dmx_parameter_exists(dmx_num, header->sub_device, header->pid)) {
-      return rdm_write_nack_reason(dmx_num, header,
-                                   RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
-    }
-
-    // Handle the GET or SET command
-    if (header->cc == RDM_CC_GET_COMMAND) {
-      // Get the parameter and write it to the RDM bus
-      size_t pdl = dmx_parameter_size(dmx_num, header->sub_device, header->pid);
-      const void *pd =
-          dmx_parameter_get_data(dmx_num, header->sub_device, header->pid);
-      format = definition->get.response.format;
-      return rdm_write_ack(dmx_num, header, format, pd, pdl);
-    } else {
-      // Get the parameter from the request and write it to the RDM driver
-      uint8_t pd[231];
-      format = definition->set.request.format;
-      size_t size = read_simple_set(dmx_num, lease, format, pd, header->pdl);
-      if (size == 0 ||
-          size > dmx_parameter_size(dmx_num, header->sub_device, header->pid)) {
-        return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
-      }
-      if (dmx_parameter_set(dmx_num, header->sub_device, header->pid, pd, size) != size) {
-        return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
-      }
-      return rdm_write_ack(dmx_num, header, NULL, NULL, 0);
-    }
-
+  // Handle the GET or SET command
+  if (header->cc == RDM_CC_GET_COMMAND) {
+    // Get the parameter and write it to the RDM bus
+    size_t pdl = dmx_parameter_size(dmx_num, header->sub_device, header->pid);
+    const void *pd =
+        dmx_parameter_get_data(dmx_num, header->sub_device, header->pid);
+    format = definition->get.response.format;
+    return rdm_write_ack(dmx_num, header, format, pd, pdl);
   } else {
-    // Return early if a GET command is received with RDM_SUB_DEVICE_ALL
-    if (header->cc == RDM_CC_GET_COMMAND) {
-      // Must return NACK with RDM_NR_SUB_DEVICE_OUT_OF_RANGE
-      return rdm_write_nack_reason(dmx_num, header,
-                                   RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
-    }
-
-    // Iterate through all sub-devices and update the parameter
-    // Only update devices that actually have the parameter defined
+    // Get the parameter from the request and write it to the RDM driver
     uint8_t pd[231];
     format = definition->set.request.format;
     size_t size = read_simple_set(dmx_num, lease, format, pd, header->pdl);
-    if (size == 0) {
+    if (size == 0 ||
+        size > dmx_parameter_size(dmx_num, header->sub_device, header->pid)) {
       return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
     }
-
-    // Preflight every target before changing any parameter.
-    dmx_parameter_t *root_entry =
-        dmx_parameter_get_entry(dmx_num, RDM_SUB_DEVICE_ROOT, header->pid);
-
-    if (root_entry == NULL || root_entry->data == NULL || size > root_entry->size) {
+    if (dmx_parameter_set(dmx_num, header->sub_device, header->pid, pd, size) != size) {
       return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
-    }
-
-    for (int i = RDM_SUB_DEVICE_ROOT + 1; i < RDM_SUB_DEVICE_MAX; ++i) {
-      if (!dmx_sub_device_exists(dmx_num, i)) {
-        continue;
-      }
-
-      dmx_parameter_t *entry =
-          dmx_parameter_get_entry(dmx_num, i, header->pid);
-
-      if (entry == NULL || entry->definition != definition) {
-        continue;
-      }
-
-      if (entry->data == NULL || size > entry->size ||
-          entry->data == root_entry->data) {
-        return rdm_write_nack_reason(dmx_num, header,
-                                    RDM_NR_HARDWARE_FAULT);
-      }
-    }
-
-    // Always update root device.
-    if (dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, header->pid, pd, size) !=
-        size) {
-      return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
-    }
-    // Clone missing parameters and update all existing sub-devices.
-    for (int i = RDM_SUB_DEVICE_ROOT + 1; i < RDM_SUB_DEVICE_MAX; ++i) {
-      if (!dmx_sub_device_exists(dmx_num, i)) {
-        continue;
-      }
-
-      dmx_parameter_t *entry =
-          dmx_parameter_get_entry(dmx_num, i, header->pid);
-
-      if (entry == NULL) {
-        if (!rdm_subdevice_parameter_clone(dmx_num, i, header->pid)) {
-          return rdm_write_nack_reason(dmx_num, header,
-                                      RDM_NR_HARDWARE_FAULT);
-        }
-
-        entry = dmx_parameter_get_entry(dmx_num, i, header->pid);
-      }
-
-      if (entry == NULL || entry->definition != definition) {
-        continue;
-      }
-
-      if (dmx_parameter_set(dmx_num, i, header->pid, pd, size) != size) {
-        return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
-      }
     }
     return rdm_write_ack(dmx_num, header, NULL, NULL, 0);
   }
+
+}
+
+static bool all_value_in_range(const rdm_parameter_definition_t *def,
+                               const uint8_t *value, size_t size) {
+  if (def->min_value == 0 && def->max_value == 0) return true;
+  size_t width;
+  bool signed_value;
+  switch (def->ds) {
+    case RDM_DS_UNSIGNED_BYTE:
+    case RDM_DS_SIGNED_BYTE:
+      width = 1;
+      signed_value = def->ds == RDM_DS_SIGNED_BYTE;
+      break;
+    case RDM_DS_UNSIGNED_WORD:
+    case RDM_DS_SIGNED_WORD:
+      width = 2;
+      signed_value = def->ds == RDM_DS_SIGNED_WORD;
+      break;
+    case RDM_DS_UNSIGNED_DWORD:
+    case RDM_DS_SIGNED_DWORD:
+      width = 4;
+      signed_value = def->ds == RDM_DS_SIGNED_DWORD;
+      break;
+    default:
+      return true;
+  }
+  if (size % width) return false;
+  const int64_t minimum = signed_value ? (int64_t)(int32_t)def->min_value : def->min_value;
+  const int64_t maximum = signed_value ? (int64_t)(int32_t)def->max_value : def->max_value;
+  for (size_t i = 0; i < size; i += width) {
+    uint32_t item;
+    if (width == 1) {
+      item = value[i];
+    } else if (width == 2) {
+      uint16_t word;
+      memcpy(&word, &value[i], sizeof(word));
+      item = word;
+    } else {
+      memcpy(&item, &value[i], sizeof(item));
+    }
+    const int64_t n = signed_value ?
+        (width == 1 ? (int8_t)item : width == 2 ? (int16_t)item : (int32_t)item) :
+        (int64_t)item;
+    if (n < minimum || n > maximum) return false;
+  }
+  return true;
+}
+
+static dmx_parameter_t *find_participant(dmx_device_t *device, rdm_pid_t pid) {
+  for (size_t i = 0; i < device->parameter_count; ++i) {
+    if (device->parameters[i]->pid == pid) return device->parameters[i];
+  }
+  return NULL;
+}
+
+size_t rdm_set_all_locked(dmx_port_t port, dmx_driver_t *driver,
+                          const rdm_header_t *header,
+                          const dmx_rx_lease_t *lease, bool answerless) {
+  dmx_device_t *first = driver->device.root.next;
+  if (first == NULL || header->cc != RDM_CC_SET_COMMAND) {
+    return rdm_write_nack_reason(port, header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+  }
+
+  const bool sensor = header->pid == RDM_PID_SENSOR_VALUE ||
+                      header->pid == RDM_PID_RECORD_SENSORS;
+  dmx_parameter_t *initial = find_participant(first, header->pid);
+  if (sensor && !initial) {
+    for (dmx_device_t *device = first->next; device && !initial; device = device->next)
+      initial = find_participant(device, header->pid);
+  }
+  const rdm_parameter_definition_t *def = initial ? initial->definition : NULL;
+  if (def == NULL || (def->pid_cc != RDM_CC_GET_SET && def->pid_cc != RDM_CC_SET) ||
+      (def->set.handler != rdm_simple_response_handler && !def->validate_all) ||
+      (def->set.response.format != NULL && header->pid != RDM_PID_SENSOR_VALUE) ||
+      def->set.request.format == NULL || (def->apply_all && !def->validate_all)) {
+    return rdm_write_nack_reason(port, header, RDM_NR_ALL_CALL_SET_FAIL);
+  }
+
+  const bool language = header->pid == RDM_PID_LANGUAGE;
+  const char *format = language ? "bb" : def->set.request.format;
+  uint8_t value[RDM_PD_SIZE_MAX];
+  const size_t size = read_simple_set(port, lease, format, value, header->pdl);
+  if (!size || header->pdl > def->pdl_size ||
+      (strcmp(format, "b$") == 0 && header->pdl != 1) ||
+      (strcmp(format, "w$") == 0 && header->pdl != 2) ||
+      (strcmp(format, "d$") == 0 && header->pdl != 4) ||
+      (language && header->pdl != 2)) {
+    return rdm_write_nack_reason(port, header, RDM_NR_FORMAT_ERROR);
+  }
+
+  /* LANGUAGE is stored as a terminated pair. Resolve the reset sentinel
+   * once, and keep embedded zeros invalid. */
+  size_t write_size = size;
+  if (language) {
+    if (!value[0] && !value[1]) {
+      memcpy(value, driver->device.default_language, 2);
+    }
+    value[2] = 0;
+    write_size = 3;
+  }
+
+  if (!all_value_in_range(def, value, write_size))
+    return rdm_write_nack_reason(port, header, RDM_NR_ALL_CALL_SET_FAIL);
+
+  driver->device.preparing_set_all = true;
+  rdm_nr_t failure = 0;
+  for (dmx_device_t *device = first; device; device = device->next) {
+    const dmx_parameter_t *entry = find_participant(device, header->pid);
+    /* E1.20 sensor ALL applies to implementing sub-devices. */
+    if (sensor && !entry) continue;
+    const dmx_parameter_t *mode = def->personalities ?
+        find_participant(device, RDM_PID_DMX_PERSONALITY) : NULL;
+    const uint8_t personality = mode && mode->data && mode->size ?
+        *(const uint8_t *)mode->data : 0;
+    if (!entry || entry->definition != def ||
+        !rdm_parameter_applies(def, personality) ||
+        (!def->apply_all &&
+         (!entry->data || entry->size < write_size ||
+          (entry->type != DMX_PARAMETER_TYPE_DYNAMIC &&
+           entry->type != DMX_PARAMETER_TYPE_NON_VOLATILE &&
+           entry->type != DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED)))) {
+      failure = RDM_NR_ALL_CALL_SET_FAIL;
+      break;
+    }
+    if (def->validate_all) {
+      const rdm_nr_t result = def->validate_all(port, device->num, value, write_size);
+      if (result != 0) {
+        failure = sensor ? result : RDM_NR_ALL_CALL_SET_FAIL;
+        break;
+      }
+    }
+  }
+
+  size_t packet_size = 0;
+  if (!failure && !answerless) {
+    if (header->pid == RDM_PID_SENSOR_VALUE) {
+      const rdm_sensor_value_t reply = {.sensor_num = value[0]};
+      packet_size = rdm_write_ack(port, header, "bwwww$", &reply, sizeof(reply));
+      if (packet_size != 26 + sizeof(reply)) failure = RDM_NR_ALL_CALL_SET_FAIL;
+    } else {
+      packet_size = rdm_write_ack(port, header, NULL, NULL, 0);
+      if (packet_size != 26) failure = RDM_NR_ALL_CALL_SET_FAIL;
+    }
+  }
+
+  bool current = answerless;
+  if (!answerless && !failure) {
+    taskENTER_CRITICAL(DMX_SPINLOCK(port));
+    current = dmx_rdm_request_is_current_locked(driver, lease);
+    taskEXIT_CRITICAL(DMX_SPINLOCK(port));
+    current = current && dmx_rdm_request_is_recent(lease);
+  }
+
+  if (!failure && current) {
+    /* Only these prevalidated owned entries can participate. No handler,
+     * allocation, queue operation or flash write can fail mid-commit. */
+    for (dmx_device_t *device = first; device; device = device->next) {
+      dmx_parameter_t *entry = find_participant(device, header->pid);
+      if (sensor && !entry) continue;
+      if (def->apply_all) {
+        def->apply_all(port, device->num, value, write_size);
+        continue;
+      }
+      taskENTER_CRITICAL(DMX_SPINLOCK(port));
+      memcpy(entry->data, value, write_size);
+      if (entry->type == DMX_PARAMETER_TYPE_NON_VOLATILE) {
+        entry->type = DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED;
+        ++driver->device.parameter_count.staged;
+      }
+      taskEXIT_CRITICAL(DMX_SPINLOCK(port));
+    }
+    ++driver->device.value_generation;
+    if (header->pid == RDM_PID_DMX_PERSONALITY) {
+      driver->rdm.supported.next = 0;
+      driver->rdm.supported.staged = false;
+    }
+  }
+  driver->device.preparing_set_all = false;
+  if (failure) return rdm_write_nack_reason(port, header, failure);
+  return current ? packet_size : 0;
 }
 
 
@@ -291,13 +399,49 @@ bool rdm_definition_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
          (definition->prefix >= RDM_PREFIX_DECA &&
           definition->prefix <= RDM_PREFIX_YOTTA));
 
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  if (driver->device.preparing_set_all) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return false;
+  }
   dmx_parameter_t *entry = dmx_parameter_get_entry(dmx_num, sub_device, pid);
   if (entry == NULL) {
+    xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
 
+  if (sub_device != RDM_SUB_DEVICE_ROOT && entry->definition == NULL) {
+    const size_t i = rdm_sub_pid_lower_bound(driver, pid);
+    const size_t count = driver->rdm.supported.sub_count;
+    if (i == count || driver->rdm.supported.sub_pids[i].pid != pid) {
+      if (count == driver->rdm.supported.sub_capacity) {
+        const size_t capacity = count ? count * 2 : 8;
+        rdm_sub_pid_t *pids = realloc(driver->rdm.supported.sub_pids,
+                                      capacity * sizeof(*pids));
+        if (!pids) {
+          xSemaphoreGiveRecursive(driver->mux);
+          return false;
+        }
+        driver->rdm.supported.sub_pids = pids;
+        driver->rdm.supported.sub_capacity = capacity;
+      }
+      rdm_sub_pid_t *pids = driver->rdm.supported.sub_pids;
+      memmove(&pids[i + 1], &pids[i], (count - i) * sizeof(*pids));
+      pids[i] = (rdm_sub_pid_t){.pid = pid};
+      ++driver->rdm.supported.sub_count;
+    }
+    ++driver->rdm.supported.sub_pids[i].devices;
+  }
+  if (entry->definition != definition &&
+      (sub_device != RDM_SUB_DEVICE_ROOT ||
+       driver->rdm.supported.pid == RDM_PID_SUPPORTED_PARAMETERS_ENHANCED)) {
+    driver->rdm.supported.next = 0;
+    driver->rdm.supported.staged = false;
+  }
   entry->definition = definition;
 
+  xSemaphoreGiveRecursive(driver->mux);
   return true;
 }
 
@@ -318,14 +462,22 @@ bool rdm_callback_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   assert(pid > 0);
 
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  if (driver->device.preparing_set_all) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return false;
+  }
   dmx_parameter_t *entry = dmx_parameter_get_entry(dmx_num, sub_device, pid);
   if (entry == NULL) {
+    xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
 
   entry->callback = callback;
   entry->context = context;
 
+  xSemaphoreGiveRecursive(driver->mux);
   return true;
 }
 
@@ -337,16 +489,14 @@ bool rdm_subdevice_parameter_clone(dmx_port_t dmx_num, rdm_sub_device_t sub_devi
   assert(pid > 0);
   assert(dmx_driver_is_installed(dmx_num));
 
-  // Get the root parameter
-  dmx_parameter_t *root_entry = dmx_parameter_get_entry(dmx_num, RDM_SUB_DEVICE_ROOT, pid);
-  if (root_entry == NULL) {
-    return false;  // Parameter doesn't exist on root
-  }
-
-  // Check if the subdevice parameter already exists
+  // An explicitly implemented subdevice PID does not require a root prototype.
   dmx_parameter_t *sub_entry = dmx_parameter_get_entry(dmx_num, sub_device, pid);
   if (sub_entry != NULL) {
-    return true;  // Already exists, nothing to do
+    return true;
+  }
+  dmx_parameter_t *root_entry = dmx_parameter_get_entry(dmx_num, RDM_SUB_DEVICE_ROOT, pid);
+  if (root_entry == NULL) {
+    return false;
   }
 
   // dmx_parameter_add owns copies for dynamic and non-volatile values, while

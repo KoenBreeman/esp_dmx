@@ -17,13 +17,19 @@ struct rdm_product_info_t {
   uint32_t software_version_id;  // The unique software verion id of the device.
 };
 
+static size_t get_device_info_locked(dmx_port_t port, rdm_sub_device_t sd,
+                                     rdm_device_info_t *info);
+
 static size_t rdm_rhd_get_device_info(dmx_port_t dmx_num,
                                       const rdm_parameter_definition_t *def,
                                       const rdm_header_t *header,
                                       const dmx_rx_lease_t *lease) {
   (void)lease;  /* Not used for GET_COMMAND responses */
+  if (header->pdl != 0) {
+    return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
+  }
   rdm_device_info_t device_info;
-  size_t pdl = rdm_get_device_info(dmx_num, &device_info);
+  size_t pdl = get_device_info_locked(dmx_num, header->sub_device, &device_info);
   if (pdl != sizeof(device_info)) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
   }
@@ -35,6 +41,43 @@ static size_t rdm_rhd_get_device_info(dmx_port_t dmx_num,
 static bool language_code_is_valid(const char *code) {
   return code != NULL && code[0] >= 'a' && code[0] <= 'z' &&
          code[1] >= 'a' && code[1] <= 'z';
+}
+
+static bool language_supported(dmx_port_t port, const char *value) {
+  if (!language_code_is_valid(value)) return false;
+  const dmx_parameter_t *entry = dmx_parameter_get_entry(
+      port, RDM_SUB_DEVICE_ROOT, RDM_PID_LANGUAGE_CAPABILITIES);
+  if (!entry || !entry->data) return false;
+  const char *codes = entry->data;
+  for (size_t i = 0; i + 1 < entry->size; i += 2)
+    if (!memcmp(codes + i, value, 2)) return true;
+  return false;
+}
+
+static size_t language_capabilities_handler(dmx_port_t port,
+    const rdm_parameter_definition_t *def, const rdm_header_t *header,
+    const dmx_rx_lease_t *lease) {
+  (void)lease;
+  if (header->pdl != 0)
+    return rdm_write_nack_reason(port, header, RDM_NR_FORMAT_ERROR);
+  const dmx_parameter_t *entry = dmx_parameter_get_entry(
+      port, RDM_SUB_DEVICE_ROOT, RDM_PID_LANGUAGE_CAPABILITIES);
+  if (!entry || !entry->data)
+    return rdm_write_nack_reason(port, header, RDM_NR_HARDWARE_FAULT);
+  return rdm_write_ack(port, header, def->get.response.format, entry->data,
+                       entry->size);
+}
+
+static const rdm_parameter_definition_t language_capabilities_def = {
+    .pid_cc = RDM_CC_GET, .ds = RDM_DS_ASCII,
+    .get = {.handler = language_capabilities_handler, .response.format = "b"},
+};
+
+static rdm_nr_t language_validate_all(dmx_port_t port, rdm_sub_device_t sd,
+                                       const void *value, size_t size) {
+  (void)sd;
+  return size == 3 && language_supported(port, value) ?
+      0 : RDM_NR_DATA_OUT_OF_RANGE;
 }
 
 static size_t rdm_rhd_get_set_language(
@@ -65,11 +108,11 @@ static size_t rdm_rhd_get_set_language(
                                language, sizeof(language)) != 2) {
       return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
     }
-    if (!language_code_is_valid(language)) {
-      return rdm_write_nack_reason(dmx_num, header, RDM_NR_DATA_OUT_OF_RANGE);
+    if (!language[0] && !language[1]) {
+      memcpy(language, dmx_driver[dmx_num]->device.default_language, 2);
     }
-    if (header->sub_device == RDM_SUB_DEVICE_ALL) {
-      return rdm_simple_response_handler(dmx_num, definition, header, lease);
+    if (!language_supported(dmx_num, language)) {
+      return rdm_write_nack_reason(dmx_num, header, RDM_NR_DATA_OUT_OF_RANGE);
     }
     if (header->sub_device != RDM_SUB_DEVICE_ROOT &&
         !rdm_subdevice_parameter_clone(dmx_num, header->sub_device, header->pid)) {
@@ -111,7 +154,7 @@ bool rdm_register_device_info(dmx_port_t dmx_num, uint16_t model_id,
       .ds = RDM_DS_NOT_DEFINED,
       .get = {.handler = rdm_rhd_get_device_info,
               .request.format = NULL,
-              .response.format = "x01x00wwdwbbwwb$"},
+              .response.format = "bbwwdwbbwwb$"},
       .set = {.handler = NULL, .request.format = NULL, .response.format = NULL},
       .pdl_size = 0,
       .max_value = 0,
@@ -130,35 +173,50 @@ size_t rdm_get_device_info(dmx_port_t dmx_num, rdm_device_info_t *device_info) {
   DMX_CHECK(device_info != NULL, 0, "device_info is null");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
-  // Get the product info for the device
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return 0;
+  size_t size = get_device_info_locked(dmx_num, RDM_SUB_DEVICE_ROOT, device_info);
+  xSemaphoreGiveRecursive(driver->mux);
+  return size;
+}
+
+static size_t get_device_info_locked(dmx_port_t port, rdm_sub_device_t sd,
+                                     rdm_device_info_t *info) {
+  /* Report the compatibility profile until all product-specific E1.20-2025
+   * requirements have been met. Controllers still decode the real version. */
+  *info = (rdm_device_info_t){.protocol_major = 1, .protocol_minor = 0,
+      .dmx_start_address = DMX_START_ADDRESS_NONE};
   const struct rdm_product_info_t *product_info =
-      dmx_parameter_get_data(dmx_num, RDM_SUB_DEVICE_ROOT, RDM_PID_DEVICE_INFO);
-
+      dmx_parameter_get_data(port, sd, RDM_PID_DEVICE_INFO);
+  if (!product_info && sd != RDM_SUB_DEVICE_ROOT) {
+    product_info = dmx_parameter_get_data(port, RDM_SUB_DEVICE_ROOT,
+                                          RDM_PID_DEVICE_INFO);
+  }
   if (product_info != NULL) {
-    device_info->model_id = product_info->model_id;
-    device_info->product_category = product_info->product_category;
-    device_info->software_version_id = product_info->software_version_id;
+    info->model_id = product_info->model_id;
+    info->product_category = product_info->product_category;
+    info->software_version_id = product_info->software_version_id;
   } else {
-    device_info->model_id = -1;
-    device_info->product_category = -1;
-    device_info->software_version_id = -1;
+    info->model_id = UINT16_MAX;
+    info->product_category = UINT16_MAX;
+    info->software_version_id = UINT32_MAX;
   }
-  if (!rdm_get_dmx_personality(dmx_num, &device_info->personality)) {
-    device_info->personality.count = 0;
-    device_info->personality.current = 0;
+  rdm_dmx_personality_t personality = {0};
+  dmx_parameter_copy(port, sd, RDM_PID_DMX_PERSONALITY, &personality,
+                     sizeof(personality));
+  info->personality = personality;
+  if (personality.current) {
+    info->footprint = dmx_get_footprint(port, personality.current);
   }
-  if (device_info->personality.current > 0) {
-    device_info->footprint =
-        dmx_get_footprint(dmx_num, device_info->personality.current);
-  } else {
-    device_info->footprint = 0;
+  if (info->footprint) {
+    uint16_t address = DMX_START_ADDRESS_NONE;
+    dmx_parameter_copy(port, sd, RDM_PID_DMX_START_ADDRESS, &address,
+                       sizeof(address));
+    info->dmx_start_address = address;
   }
-  device_info->dmx_start_address = dmx_get_start_address(dmx_num);
-  device_info->sub_device_count = dmx_sub_device_get_count(dmx_num);
-  device_info->sensor_count =
-      rdm_sensor_get_count(dmx_num, RDM_SUB_DEVICE_ROOT);
-
-  return sizeof(*device_info);
+  info->sub_device_count = dmx_sub_device_get_count(port);
+  info->sensor_count = rdm_sensor_get_count(port, sd);
+  return sizeof(*info);
 }
 
 bool rdm_register_device_label(dmx_port_t dmx_num, const char *device_label,
@@ -407,22 +465,51 @@ size_t rdm_get_device_model_description(dmx_port_t dmx_num,
                             device_model_description, size);
 }
 
-bool rdm_register_language(dmx_port_t dmx_num, const char *language,
-                           rdm_callback_t cb, void *context) {
+bool rdm_register_language_with_capabilities(dmx_port_t dmx_num,
+    const char *language, const char (*codes)[2], size_t count,
+    rdm_callback_t cb, void *context) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
   const rdm_pid_t pid = RDM_PID_LANGUAGE;
 
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  bool success = false;
+
   // The documented default argument is ignored on subsequent registrations.
   if (!dmx_parameter_exists(dmx_num, RDM_SUB_DEVICE_ROOT, pid)) {
-    DMX_CHECK(language_code_is_valid(language) && language[2] == '\0',
-              false, "language error");
+    if (!language_code_is_valid(language) || language[2] != '\0')
+      goto done;
+    if (!codes || count == 0 || count > RDM_PD_SIZE_MAX / 2) goto done;
+    bool found_default = false;
+    for (size_t i = 0; i < count; ++i) {
+      if (!language_code_is_valid(codes[i])) goto done;
+      if (!memcmp(codes[i], language, 2)) found_default = true;
+      for (size_t j = 0; j < i; ++j)
+        if (!memcmp(codes[i], codes[j], 2)) goto done;
+    }
+    if (!found_default ||
+        dmx_parameter_exists(dmx_num, RDM_SUB_DEVICE_ROOT,
+                             RDM_PID_LANGUAGE_CAPABILITIES)) goto done;
+    if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT,
+                           RDM_PID_LANGUAGE_CAPABILITIES,
+                           DMX_PARAMETER_TYPE_DYNAMIC, (void *)codes, count * 2))
+      goto done;
+    if (!rdm_definition_set(dmx_num, RDM_SUB_DEVICE_ROOT,
+                            RDM_PID_LANGUAGE_CAPABILITIES,
+                            &language_capabilities_def)) {
+      dmx_parameter_discard_last_root_locked(driver, RDM_PID_LANGUAGE_CAPABILITIES);
+      goto done;
+    }
+
     char pd[3] = {language[0], language[1], '\0'};
     if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
                            DMX_PARAMETER_TYPE_DYNAMIC, pd, sizeof(pd))) {
-      return false;
+      dmx_parameter_discard_last_root_locked(driver, RDM_PID_LANGUAGE_CAPABILITIES);
+      goto done;
     }
+    memcpy(driver->device.default_language, language, 2);
   }
 
   // Define the parameter
@@ -440,10 +527,24 @@ bool rdm_register_language(dmx_port_t dmx_num, const char *language,
       .min_value = 0,
       .units = RDM_UNITS_NONE,
       .prefix = RDM_PREFIX_NONE,
-      .description = NULL};
-  rdm_definition_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition);
+      .description = NULL,
+      .validate_all = language_validate_all};
+  success = rdm_definition_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition) &&
+      rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
+done:
+  xSemaphoreGiveRecursive(driver->mux);
+  return success;
+}
 
-  return rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
+bool rdm_register_language(dmx_port_t port, const char *language,
+                           rdm_callback_t cb, void *context) {
+  if (language == NULL || !language_code_is_valid(language)) {
+    return rdm_register_language_with_capabilities(port, language, NULL, 0,
+                                                    cb, context);
+  }
+  const char codes[][2] = {{language[0], language[1]}};
+  return rdm_register_language_with_capabilities(port, language, codes, 1,
+                                                  cb, context);
 }
 
 size_t rdm_get_language(dmx_port_t dmx_num, char *language) {
@@ -463,14 +564,22 @@ bool rdm_set_language(dmx_port_t dmx_num, const char *language) {
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
   // The API accepts a two-byte buffer without a terminator.
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  if (!language_supported(dmx_num, language)) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return false;
+  }
   const char pd[3] = {language[0], language[1], '\0'};
   const rdm_pid_t pid = RDM_PID_LANGUAGE;
   if (dmx_parameter_size(dmx_num, RDM_SUB_DEVICE_ROOT, pid) != sizeof(pd) ||
       dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, pd, sizeof(pd)) !=
       sizeof(pd)) {
+    xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
   rdm_queue_push(dmx_num, pid);
+  xSemaphoreGiveRecursive(driver->mux);
 
   return true;
 }

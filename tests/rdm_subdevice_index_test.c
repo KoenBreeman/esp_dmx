@@ -123,12 +123,12 @@ static void verify(unsigned port) {
 
 static void storage_test(void) {
   uint8_t input[] = {7, 9, 3, 5, 6};
-  assert(dmx_device_add(0, 7));
+  assert(dmx_device_add(0, 1));
   for (size_t n = 0; n <= 5; ++n) {
     allocs = 0;
-    assert(dmx_parameter_add(0, 7, 0x8100 + n, DMX_PARAMETER_TYPE_DYNAMIC, input, n));
+    assert(dmx_parameter_add(0, 1, 0x8100 + n, DMX_PARAMETER_TYPE_DYNAMIC, input, n));
     assert(allocs == (n > 4 ? 2U : 1U));  /* excludes table realloc */
-    dmx_parameter_t *p = dmx_parameter_get_entry(0, 7, 0x8100 + n);
+    dmx_parameter_t *p = dmx_parameter_get_entry(0, 1, 0x8100 + n);
     assert(p && p->data_in_block == (n != 0 && n <= 4));
     if (n == 0) {
       assert(!p->data);
@@ -138,30 +138,30 @@ static void storage_test(void) {
     }
   }
   /* Fill the remaining slots, then fail data allocation after table growth. */
-  dmx_device_t *device = dmx_device_get(0, 7);
+  dmx_device_t *device = dmx_device_get(0, 1);
   for (size_t i = device->parameter_count; i < device->parameter_capacity; ++i)
-    assert(dmx_parameter_add(0, 7, 0x8100 + i, DMX_PARAMETER_TYPE_NULL, NULL, 0));
+    assert(dmx_parameter_add(0, 1, 0x8100 + i, DMX_PARAMETER_TYPE_NULL, NULL, 0));
   const size_t count = device->parameter_count;
   const unsigned before = live_blocks;
   dmx_parameter_t *first = device->parameters[0];
   fail_block = true;
   fail_data = true;
-  assert(!dmx_parameter_add(0, 7, 0x8120, DMX_PARAMETER_TYPE_DYNAMIC, input, 2));
-  assert(!dmx_parameter_get_entry(0, 7, 0x8120));
+  assert(!dmx_parameter_add(0, 1, 0x8120, DMX_PARAMETER_TYPE_DYNAMIC, input, 2));
+  assert(!dmx_parameter_get_entry(0, 1, 0x8120));
   assert(device->parameter_count == count && device->parameters[0] == first);
   assert(live_blocks == before);
   fail_data = false;
-  assert(dmx_parameter_add(0, 7, 0x8120, DMX_PARAMETER_TYPE_DYNAMIC, input, 2));
-  dmx_parameter_t *fallback = dmx_parameter_get_entry(0, 7, 0x8120);
+  assert(dmx_parameter_add(0, 1, 0x8120, DMX_PARAMETER_TYPE_DYNAMIC, input, 2));
+  dmx_parameter_t *fallback = dmx_parameter_get_entry(0, 1, 0x8120);
   assert(fallback && !fallback->data_in_block && !memcmp(input, fallback->data, 2));
   assert(device->parameter_count == count + 1);
   fail_block = false;
-  assert(dmx_parameter_add(0, 7, 0x8121, DMX_PARAMETER_TYPE_STATIC, input, 2));
-  assert(dmx_parameter_get_entry(0, 7, 0x8121)->data == input);
-  assert(dmx_parameter_add(0, 7, 0x8122, DMX_PARAMETER_TYPE_NON_VOLATILE, input, 2));
-  assert(!dmx_parameter_get_entry(0, 7, 0x8122)->data_in_block);
-  assert(dmx_parameter_get_entry(0, 7, 0x8120) == fallback);
-  assert(dmx_device_remove(0, 7));
+  assert(dmx_parameter_add(0, 1, 0x8121, DMX_PARAMETER_TYPE_STATIC, input, 2));
+  assert(dmx_parameter_get_entry(0, 1, 0x8121)->data == input);
+  assert(dmx_parameter_add(0, 1, 0x8122, DMX_PARAMETER_TYPE_NON_VOLATILE, input, 2));
+  assert(!dmx_parameter_get_entry(0, 1, 0x8122)->data_in_block);
+  assert(dmx_parameter_get_entry(0, 1, 0x8120) == fallback);
+  assert(dmx_device_remove(0, 1));
 }
 
 static void failed_first_parameter(unsigned capacity) {
@@ -169,9 +169,8 @@ static void failed_first_parameter(unsigned capacity) {
   uint16_t input = 42;
   const rdm_pid_t pid = 0x8100;
   assert(dmx_sub_device_set_index_capacity(0, capacity));
-  assert(dmx_device_add(0, 1) && dmx_device_add(0, 512));
+  assert(dmx_device_add(0, 1));
   dmx_device_t *left = dmx_device_get(0, 1);
-  dmx_device_t *right = dmx_device_get(0, 512);
   enum { DEVICE, RESERVE, GROW, ENTRY, DATA, FALLBACK };
   for (int step = DEVICE; step <= FALLBACK; ++step) {
     const unsigned before = live_blocks;
@@ -184,18 +183,18 @@ static void failed_first_parameter(unsigned capacity) {
                                    : DMX_PARAMETER_TYPE_DYNAMIC;
     /* Fail both combined and fallback entry allocation in the last case. */
     fail_fallback = step == FALLBACK;
-    assert(!dmx_parameter_add(0, 7, pid, type, &input, sizeof input));
+    assert(!dmx_parameter_add(0, 2, pid, type, &input, sizeof input));
     fail_table = fail_data = fail_fallback = false;
     fail_at = 0;
-    assert(!dmx_device_get(0, 7));
-    assert(left->next == right && !right->next && d->device.root.next == left);
-    if (capacity >= 7) assert(!d->device.index[6]);
+    assert(!dmx_device_get(0, 2));
+    assert(!left->next && d->device.root.next == left);
+    if (capacity >= 2) assert(!d->device.index[1]);
     assert(live_blocks == before && !guards);
-    assert(dmx_parameter_add(0, 7, pid, DMX_PARAMETER_TYPE_DYNAMIC,
+    assert(dmx_parameter_add(0, 2, pid, DMX_PARAMETER_TYPE_DYNAMIC,
                              &input, sizeof input));
-    dmx_parameter_t *p = dmx_parameter_get_entry(0, 7, pid);
+    dmx_parameter_t *p = dmx_parameter_get_entry(0, 2, pid);
     assert(p && !memcmp(p->data, &input, sizeof input));
-    assert(dmx_device_remove(0, 7) && live_blocks == before);
+    assert(dmx_device_remove(0, 2) && live_blocks == before);
   }
   /* Explicitly created empty devices belong to the caller. */
   allocs = 0;
@@ -204,7 +203,7 @@ static void failed_first_parameter(unsigned capacity) {
   fail_at = 0;
   assert(dmx_device_get(0, 1) == left && !left->parameter_count);
   verify(0);
-  assert(dmx_device_remove(0, 1) && dmx_device_remove(0, 512));
+  assert(dmx_device_remove(0, 1));
   assert(dmx_sub_device_set_index_capacity(0, 0));
   assert(!live_blocks && !guards);
 }
@@ -251,8 +250,8 @@ static void storage_matrix(void) {
 static void growth_failure(void) {
   dmx_driver_t *d = dmx_driver[0];
   uint16_t value = 17;
-  assert(dmx_device_add(0, 7));
-  dmx_device_t *node = dmx_device_get(0, 7);
+  assert(dmx_device_add(0, 1));
+  dmx_device_t *node = dmx_device_get(0, 1);
   assert(node);
   for (unsigned i = 0; i < 17; ++i) {
     const rdm_pid_t pid = 0x8200 + i;
@@ -260,19 +259,19 @@ static void growth_failure(void) {
       const unsigned before = live_blocks;
       dmx_parameter_t **table = node->parameters;
       fail_table = true;
-      assert(!dmx_parameter_add(0, 7, pid, DMX_PARAMETER_TYPE_DYNAMIC, &value, sizeof value));
+      assert(!dmx_parameter_add(0, 1, pid, DMX_PARAMETER_TYPE_DYNAMIC, &value, sizeof value));
       fail_table = false;
       assert(node->parameters == table && node->parameter_capacity == i);
-      assert(node->parameter_count == i && !dmx_parameter_get_entry(0, 7, pid));
+      assert(node->parameter_count == i && !dmx_parameter_get_entry(0, 1, pid));
       assert(d->device.root.next == node && live_blocks == before && !guards);
       for (unsigned j = 0; j < i; ++j) {
-        dmx_parameter_t *old = dmx_parameter_get_entry(0, 7, 0x8200 + j);
+        dmx_parameter_t *old = dmx_parameter_get_entry(0, 1, 0x8200 + j);
         assert(old && !memcmp(old->data, &value, sizeof value));
       }
     }
-    assert(dmx_parameter_add(0, 7, pid, DMX_PARAMETER_TYPE_DYNAMIC, &value, sizeof value));
+    assert(dmx_parameter_add(0, 1, pid, DMX_PARAMETER_TYPE_DYNAMIC, &value, sizeof value));
   }
-  assert(dmx_device_remove(0, 7));
+  assert(dmx_device_remove(0, 1));
   assert(!live_blocks && !guards);
 }
 
@@ -286,6 +285,7 @@ static void registration_cycles(void) {
     const size_t cap = capacities[(i / 8) % 3];
     dmx_driver_t *d = dmx_driver[port];
     assert(dmx_sub_device_set_index_capacity(port, cap));
+    for (unsigned sd = 1; sd < num; ++sd) assert(dmx_device_add(port, sd));
     assert(dmx_parameter_add(port, num, 0x8300, DMX_PARAMETER_TYPE_DYNAMIC, NULL, 2));
     assert(dmx_parameter_add(port, num, 0x8301, DMX_PARAMETER_TYPE_NON_VOLATILE, NULL, 5));
     dmx_parameter_t *small = dmx_parameter_get_entry(port, num, 0x8300);
@@ -297,6 +297,7 @@ static void registration_cycles(void) {
     ++d->device.parameter_count.staged;
     assert(dmx_device_remove(port, num));
     assert(!d->device.parameter_count.staged && !dmx_device_get(port, num));
+    for (unsigned sd = num - 1; sd; --sd) assert(dmx_device_remove(port, sd));
     assert(!d->device.root.next && live_blocks == (cap != 0));
     assert(dmx_sub_device_set_index_capacity(port, 0));
     assert(!live_blocks && !guards);
@@ -325,7 +326,7 @@ static void scale_registry(unsigned count, unsigned capacity, bool indexed,
   const size_t root_base = live_bytes;
 
   assert(dmx_sub_device_set_index_capacity(0, indexed ? count : 0));
-  for (unsigned sd = count; sd > 0; --sd) {
+  for (unsigned sd = 1; sd <= count; ++sd) {
     const rdm_pid_t pid = 0x8000 + sd;
     values[sd - 1] = sd;
     const int type = sd <= dynamic_count ? DMX_PARAMETER_TYPE_DYNAMIC
@@ -366,9 +367,10 @@ static void scale_registry(unsigned count, unsigned capacity, bool indexed,
   assert(allocs == before_allocs && realloc_calls == before_realloc);
   assert(live_bytes == full && live_blocks == full_blocks);
 
-  /* Remove and recreate alternating devices while root prototypes remain.
-   * Check index/list consistency, no stale entries and identical footprint. */
-  for (unsigned sd = 2; sd <= count; sd += 2) {
+  /* Reject middle removal, then rebuild a tail range with root prototypes
+   * intact. Check index consistency, failure rollback and identical footprint. */
+  assert(!dmx_device_remove(0, 2));
+  for (unsigned sd = count; sd >= count / 2; --sd) {
     assert(dmx_device_remove(0, sd));
     assert(!dmx_device_get(0, sd));
     assert(!dmx_parameter_get_entry(0, sd, 0x8000 + sd));
@@ -385,7 +387,7 @@ static void scale_registry(unsigned count, unsigned capacity, bool indexed,
   assert(!dmx_device_get(0, missing));
   assert(live_bytes == partial_bytes && live_blocks == partial_blocks);
   verify(0);
-  for (unsigned sd = 2; sd <= count; sd += 2) {
+  for (unsigned sd = missing; sd <= count; ++sd) {
     const int type = sd <= dynamic_count ? DMX_PARAMETER_TYPE_DYNAMIC
                                          : DMX_PARAMETER_TYPE_STATIC;
     assert(dmx_parameter_add(0, sd, 0x8000 + sd, type, &values[sd - 1], sizeof(uint16_t)));
@@ -418,7 +420,14 @@ static void scale_matrix(void) {
       bool present[513] = {false};
       for (unsigned j = 0; j < count; ++j) {
         unsigned address = sparse ? 1 + j * 511 / (count - 1) : j + 1;
-        assert(dmx_device_add(0, address));
+        if (sparse) {
+          /* Legacy fixture for fallback lookup, bypassing public registration. */
+          dmx_device_t *node = dmx_device_create(0, address);
+          assert(node);
+          dmx_device_link(dmx_driver[0], node);
+        } else {
+          assert(dmx_device_add(0, address));
+        }
         present[address] = true;
       }
       const unsigned capacities[] = {0, 104, 512};
@@ -430,7 +439,7 @@ static void scale_matrix(void) {
           if (found) assert(found->num == addr);
         }
       }
-      for (unsigned addr = 1; addr <= 512; ++addr)
+      for (unsigned addr = 512; addr > 0; --addr)
         if (present[addr]) assert(dmx_device_remove(0, addr));
       assert(dmx_sub_device_set_index_capacity(0, 0));
       assert(!live_bytes && !live_blocks && !guards);
@@ -493,19 +502,19 @@ static void repeated_registration(void) {
   dmx_device_t *root = &dmx_driver[0]->device.root;
   uint16_t original = 123, replacement = 456;
   const rdm_pid_t pid = 0x8100;
-  assert(dmx_parameter_add(0, 7, pid, DMX_PARAMETER_TYPE_DYNAMIC, &original, 2));
-  dmx_parameter_t *p = dmx_parameter_get_entry(0, 7, pid);
+  assert(dmx_parameter_add(0, 1, pid, DMX_PARAMETER_TYPE_DYNAMIC, &original, 2));
+  dmx_parameter_t *p = dmx_parameter_get_entry(0, 1, pid);
   assert(p && p->data_in_block);
   void *data = p->data;
   const unsigned before = allocs;
-  assert(dmx_parameter_add(0, 7, pid, DMX_PARAMETER_TYPE_DYNAMIC, &replacement, 2));
-  assert(dmx_parameter_add(0, 7, pid, DMX_PARAMETER_TYPE_STATIC, &replacement, 2));
-  assert(dmx_parameter_add(0, 7, pid, DMX_PARAMETER_TYPE_NULL, NULL, 0));
-  assert(allocs == before && dmx_device_get(0, 7)->parameter_count == 1);
-  assert(p == dmx_parameter_get_entry(0, 7, pid) && data == p->data);
+  assert(dmx_parameter_add(0, 1, pid, DMX_PARAMETER_TYPE_DYNAMIC, &replacement, 2));
+  assert(dmx_parameter_add(0, 1, pid, DMX_PARAMETER_TYPE_STATIC, &replacement, 2));
+  assert(dmx_parameter_add(0, 1, pid, DMX_PARAMETER_TYPE_NULL, NULL, 0));
+  assert(allocs == before && dmx_device_get(0, 1)->parameter_count == 1);
+  assert(p == dmx_parameter_get_entry(0, 1, pid) && data == p->data);
   assert(p->type == DMX_PARAMETER_TYPE_DYNAMIC && p->size == 2 && p->data_in_block);
   assert(!memcmp(data, &original, 2));
-  assert(dmx_device_remove(0, 7));
+  assert(dmx_device_remove(0, 1));
 
   assert(rdm_register_sensor_value(0, 2, NULL, &original));
   assert(rdm_register_sensor_definition(0, NULL, NULL));
@@ -566,8 +575,8 @@ int main(void) {
   failed_first_parameter(4);
   failed_first_parameter(7);
   storage_test();
-  assert(dmx_device_add(0, 512));
-  assert(dmx_device_add(0, 1));
+  assert(!dmx_device_add(0, 512));
+  for (unsigned sd = 1; sd < 104; ++sd) assert(dmx_device_add(0, sd));
   fail_alloc = true;
   assert(!dmx_sub_device_set_index_capacity(0, 512));
   assert(!a.device.index && !a.device.index_capacity);
@@ -575,8 +584,7 @@ int main(void) {
   fail_alloc = false;
   assert(dmx_sub_device_set_index_capacity(0, 104));
   assert(dmx_sub_device_set_index_capacity(1, 512));
-  assert(dmx_device_add(1, 1));
-  assert(dmx_device_add(1, 512));
+  for (unsigned sd = 1; sd <= 512; ++sd) assert(dmx_device_add(1, sd));
   assert(dmx_device_get(0, 1) != dmx_device_get(1, 1));
   assert(dmx_parameter_add(0, 104, 0x8001, DMX_PARAMETER_TYPE_NULL, NULL, 0));
   assert(dmx_parameter_get_entry(0, 104, 0x8001));
@@ -600,6 +608,7 @@ int main(void) {
   assert(!dmx_device_remove(0, 104));
   verify(0);
   a.rdm.queue = NULL;
+  assert(dmx_device_remove(0, 105));
   assert(dmx_device_remove(0, 104));
   assert(!dmx_device_get(0, 104));
   assert(dmx_device_add(0, 104));
@@ -612,8 +621,8 @@ int main(void) {
   verify(1);
   for (unsigned port = 0; port < 2; ++port) {
     dmx_driver_t *d = dmx_driver[port];
-    while (d->device.root.next)
-      assert(dmx_device_remove(port, d->device.root.next->num));
+    while (d->device.tail)
+      assert(dmx_device_remove(port, d->device.tail->num));
     verify(port);
     assert(dmx_sub_device_set_index_capacity(port, 0));
     dmx_driver[port] = NULL;

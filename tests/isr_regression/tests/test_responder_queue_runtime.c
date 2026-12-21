@@ -58,7 +58,8 @@ static bool poll(uint8_t status, uint16_t sd, size_t pdl) {
   assert(rdm_receive_request(0, 0));
   bool sent = rdm_send_response(0);
   CHECK(!hm_driver.rx_pending_rdm_valid && !hm_driver.rx_responder_snapshot);
-  CHECK(!hm_driver.rdm.queue->busy && !hm_driver.rdm.queue->staged);
+  CHECK(!hm_driver.rdm.queue ||
+        (!hm_driver.rdm.queue->busy && !hm_driver.rdm.queue->staged));
   CHECK(hm_guards == 0 && hm_leases == 0 && hm_mutex_depth == 0);
   return sent;
 }
@@ -133,7 +134,7 @@ static void t_failure_boundary_lifecycle(void) {
   CHECK(!rdm_queue_push_response(0, 0x8002, 0, RDM_CC_GET_COMMAND_RESPONSE,
                                RDM_RESPONSE_TYPE_ACK_TIMER, 0, pd, 2));
   CHECK(poll(RDM_STATUS_ERROR, 0, 2)); nack(RDM_NR_FORMAT_ERROR, 0, 1);
-  CHECK(poll(RDM_STATUS_NONE, 0, 1)); nack(RDM_NR_DATA_OUT_OF_RANGE, 0, 1);
+  CHECK(poll(0xff, 0, 1)); nack(RDM_NR_DATA_OUT_OF_RANGE, 0, 1);
   CHECK(rdm_queue_size(0) == 1);
   fail_start = true;
   CHECK(!poll(RDM_STATUS_ERROR, 0, 1));
@@ -156,6 +157,18 @@ static void t_failure_boundary_lifecycle(void) {
   response(RDM_PID_STATUS_MESSAGE, 0, RDM_CC_GET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_ACK, 0, NULL, 0);
   cleanup();
 }
+static void t_empty_without_storage(void) {
+  reset(0);
+  CHECK(!hm_driver.rdm.queue);
+  CHECK(poll(RDM_STATUS_NONE, 0, 1));
+  response(RDM_PID_STATUS_MESSAGE, 0, RDM_CC_GET_COMMAND_RESPONSE,
+           RDM_RESPONSE_TYPE_ACK, 0, NULL, 0);
+  CHECK(poll(RDM_STATUS_GET_LAST_MESSAGE, 0, 1));
+  response(RDM_PID_STATUS_MESSAGE, 0, RDM_CC_GET_COMMAND_RESPONSE,
+           RDM_RESPONSE_TYPE_ACK, 0, NULL, 0);
+  cleanup();
+}
+
 static void t_saturation(void) {
   reset(256);
   for (int i=0; i<256; ++i)
@@ -210,20 +223,21 @@ static void t_remove_target(void) {
     assert(rdm_definition_set(0, i, 0x8051, &def));
   }
   try_remove = true;
-  CHECK(issue_timer_for(100, RDM_CC_GET_COMMAND, 1));
+  CHECK(issue_timer_for(100, RDM_CC_GET_COMMAND, 2));
   try_remove = false;
   const uint64_t a = ticket;
-  CHECK(issue_timer_for(100, RDM_CC_GET_COMMAND, 2));
-  const uint64_t b = ticket;
   CHECK(issue_timer_for(100, RDM_CC_GET_COMMAND, 1));
+  const uint64_t b = ticket;
+  CHECK(issue_timer_for(100, RDM_CC_GET_COMMAND, 2));
   const uint64_t c = ticket;
   CHECK(hm_driver.rdm.queue->reserved == 3 && !rdm_queue_size(0));
-  CHECK(dmx_device_remove(0, 1));
   CHECK(!dmx_device_remove(0, 1));
+  CHECK(dmx_device_remove(0, 2));
+  CHECK(!dmx_device_remove(0, 2));
   CHECK(hm_driver.rdm.queue->reserved == 1 && rdm_queue_size(0) == 2);
   CHECK(!rdm_response_pending(0, a) && !rdm_response_pending(0, c));
   CHECK(rdm_response_pending(0, b));
-  CHECK(dmx_device_add(0, 1));
+  CHECK(dmx_device_add(0, 2));
   CHECK(!rdm_complete_response(0, a, RDM_RESPONSE_TYPE_ACK, NULL, 0));
   CHECK(!rdm_complete_response(0, c, RDM_RESPONSE_TYPE_ACK, NULL, 0));
   CHECK(rdm_complete_response(0, b, RDM_RESPONSE_TYPE_ACK, NULL, 0));
@@ -234,10 +248,10 @@ static void t_remove_target(void) {
   fail_done = false;
   for (int count = 2; count >= 1; --count) {
     CHECK(poll(RDM_STATUS_ERROR, 0, 1));
-    response(0x8051, 1, RDM_CC_GET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_NACK_REASON, count, reason, 2);
+    response(0x8051, 2, RDM_CC_GET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_NACK_REASON, count, reason, 2);
   }
   CHECK(poll(RDM_STATUS_ERROR, 0, 1));
-  response(0x8051, 2, RDM_CC_GET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_ACK, 0, NULL, 0);
+  response(0x8051, 1, RDM_CC_GET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_ACK, 0, NULL, 0);
   CHECK(dmx_device_remove(0, 1));
   cleanup();
 }
@@ -320,6 +334,7 @@ static void t_timer(void) {
 }
 int main(void) {
   TF_RUN(t_timer); TF_RUN(t_remove_target);
-  TF_RUN(t_raw_and_replay); TF_RUN(t_failure_boundary_lifecycle); TF_RUN(t_saturation);
+  TF_RUN(t_raw_and_replay); TF_RUN(t_failure_boundary_lifecycle); TF_RUN(t_empty_without_storage);
+  TF_RUN(t_saturation);
   return tf_finish(0,0,0);
 }

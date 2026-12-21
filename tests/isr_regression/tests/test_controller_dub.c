@@ -17,7 +17,9 @@ enum dub_case { SILENCE, VALID, BAD_MASK, BAD_CHECKSUM, BAD_DELIMITER,
                 NORMAL_WRONG_SRC, NORMAL_WRONG_DEST, NORMAL_STALE_THEN_CURRENT,
                 QUEUE_GET, QUEUE_EMPTY, QUEUE_SET, QUEUE_OVERFLOW, QUEUE_WRONG_TN, QUEUE_WRONG_UID,
                 QUEUE_TIMER, QUEUE_NACK, QUEUE_BAD_NACK, QUEUE_FOREIGN_TIMER,
-                QUEUE_BAD_DEST, QUEUE_BAD_SUB, QUEUE_GET_ALL, QUEUE_SET_ALL };
+                QUEUE_BAD_DEST, QUEUE_BAD_SUB, QUEUE_GET_ALL, QUEUE_SET_ALL,
+                ENHANCED_TWO_PAGES, ENHANCED_DUPLICATE, ENHANCED_LEGACY,
+                ENHANCED_BAD_PDL, INFO_VERSION };
 static enum dub_case scenario;
 static unsigned sent;
 size_t dmx_tx_read(dmx_port_t p, size_t off, void *dst, size_t n) {
@@ -58,7 +60,16 @@ static void inject_normal_response(void) {
   uint8_t cc = request[20] + 1;
   uint8_t type = RDM_RESPONSE_TYPE_ACK;
   size_t pdl = 2;
-  if (scenario == QUEUE_TIMER || scenario == QUEUE_FOREIGN_TIMER) {
+  if (scenario == ENHANCED_TWO_PAGES || scenario == ENHANCED_DUPLICATE) {
+    type = sent == 1 ? RDM_RESPONSE_TYPE_ACK_OVERFLOW : RDM_RESPONSE_TYPE_ACK;
+    pdl = 4;
+  } else if (scenario == ENHANCED_LEGACY && sent == 1) {
+    type = RDM_RESPONSE_TYPE_NACK_REASON;
+  } else if (scenario == ENHANCED_BAD_PDL) {
+    pdl = 3;
+  } else if (scenario == INFO_VERSION) {
+    pdl = sizeof(rdm_device_info_t);
+  } else if (scenario == QUEUE_TIMER || scenario == QUEUE_FOREIGN_TIMER) {
     type = RDM_RESPONSE_TYPE_ACK_TIMER;
     if (scenario == QUEUE_TIMER) {
       reply_pid = RDM_PID_QUEUED_MESSAGE;
@@ -68,7 +79,7 @@ static void inject_normal_response(void) {
     type = RDM_RESPONSE_TYPE_NACK_REASON;
     if (scenario == QUEUE_BAD_NACK) pdl = 3;
   } else if (scenario == QUEUE_BAD_SUB) {
-    sub_device = RDM_SUB_DEVICE_MAX;
+    sub_device = RDM_SUB_DEVICE_WIRE_MAX + 1;
   } else if (scenario == QUEUE_GET_ALL || scenario == QUEUE_SET_ALL) {
     sub_device = RDM_SUB_DEVICE_ALL;
     if (scenario == QUEUE_SET_ALL) {
@@ -109,6 +120,17 @@ static void inject_normal_response(void) {
   if (pdl > 0) frame[24] = 0;
   if (pdl > 1) frame[25] = scenario == NORMAL_TIMER ? 20 : 2;
   if (pdl > 2) for (size_t i = 2; i < pdl; ++i) frame[24 + i] = (uint8_t)i;
+  if (scenario == ENHANCED_TWO_PAGES || scenario == ENHANCED_DUPLICATE) {
+    frame[24] = 0x81;
+    frame[25] = scenario == ENHANCED_DUPLICATE ? 1 : sent;
+    frame[26] = 0xaa; /* Reserved bits must be ignored. */
+    frame[27] = 0x43;
+  } else if (scenario == ENHANCED_LEGACY && sent == 1) {
+    frame[25] = RDM_NR_UNKNOWN_PID;
+  } else if (scenario == INFO_VERSION) {
+    frame[24] = 2;
+    frame[25] = 0;
+  }
   unsigned checksum = 0;
   for (size_t i = 0; i < len - 2; ++i) checksum += frame[i];
   frame[len - 2] = checksum >> 8; frame[len - 1] = checksum;
@@ -240,9 +262,9 @@ static void test_queued_responses(void) {
   rdm_queued_message_t message;
   CHECK(rdm_get_queued_message(0, &dest, RDM_STATUS_ERROR, &message, NULL) == 1);
   CHECK(message.pid == RDM_PID_STATUS_MESSAGE && message.pdl == 0);
-  CHECK(rdm_get_queued_message(0, &dest, RDM_STATUS_NONE, &message, NULL) == 0);
+  CHECK(rdm_get_queued_message(0, &dest, RDM_STATUS_NONE, &message, NULL) == 1);
   CHECK(rdm_get_queued_message(0, &RDM_UID_BROADCAST_ALL, RDM_STATUS_ERROR, &message, NULL) == 0);
-  CHECK(sent == 1); check_idle();
+  CHECK(sent == 2); check_idle();
 }
 
 static void test_queue_matching(void) {
@@ -277,10 +299,48 @@ static void test_queue_matching(void) {
   }
 }
 
+static void test_enhanced_controller(void) {
+  const rdm_uid_t uid = {0x05e0, 0x01020304};
+  rdm_supported_parameter_t entries[2];
+  size_t count;
+  bool enhanced;
+  rdm_ack_t ack;
+
+  hm_reset(false);
+  sent = 0;
+  scenario = ENHANCED_TWO_PAGES;
+  CHECK(rdm_send_get_supported_parameters(0, &uid, 513, entries, 2, &count,
+                                           &enhanced, &ack));
+  CHECK(sent == 2 && count == 2 && enhanced);
+  CHECK(entries[0].pid == 0x8101 && entries[1].pid == 0x8102);
+  CHECK(entries[0].support == 3 && entries[1].support == 3);
+  check_idle();
+
+  for (int c = ENHANCED_DUPLICATE; c <= ENHANCED_BAD_PDL; ++c) {
+    hm_reset(false);
+    sent = 0;
+    scenario = (enum dub_case)c;
+    CHECK(rdm_send_get_supported_parameters(0, &uid, 0, entries, 2, &count,
+                                            &enhanced, &ack) == (c == ENHANCED_LEGACY));
+    CHECK(sent == (c == ENHANCED_BAD_PDL ? 1 : 2));
+    CHECK(count == (c == ENHANCED_LEGACY ? 1 : 0));
+    CHECK(!enhanced);
+    check_idle();
+  }
+
+  hm_reset(false);
+  sent = 0;
+  scenario = INFO_VERSION;
+  rdm_device_info_t info = {0};
+  CHECK(rdm_send_get_device_info(0, &uid, 65520, &info, &ack) == sizeof(info));
+  CHECK(info.protocol_major == 2 && info.protocol_minor == 0);
+  check_idle();
+}
 int main(void) {
   TF_RUN(test_dub_outcomes);
   TF_RUN(test_normal_responses);
   TF_RUN(test_queued_responses);
   TF_RUN(test_queue_matching);
+  TF_RUN(test_enhanced_controller);
   return tf_finish(0, 0, 0);
 }

@@ -84,6 +84,7 @@ enum {
   /** @brief The sub-device maximum. All sub-devices numbers must be less than
      this value unless using RDM_SUB_DEVICE ALL.*/
   RDM_SUB_DEVICE_MAX = 513,
+  RDM_SUB_DEVICE_WIRE_MAX = 0xfff0,
   /** @brief The RDM sub-device number which can be used to address all
      sub-devices of an RDM device in a request.*/
   RDM_SUB_DEVICE_ALL = 0xffff
@@ -172,6 +173,7 @@ enum {
      Supports GET. This parameter is required if supporting parameters beyond
      the minimum required set.*/
   RDM_PID_SUPPORTED_PARAMETERS = 0x0050,
+  RDM_PID_SUPPORTED_PARAMETERS_ENHANCED = 0x0055,
   /** @brief This parameter is used to retrieve the definition of some
     manufacturer-specific PIDs. The purpose of this parameter is to allow a
     controller to retrieve enough information about the manufacturerspecific PID
@@ -361,7 +363,8 @@ enum {
   RDM_NR_SUB_DEVICE_OUT_OF_RANGE = 0x0009,
   /** @brief The proxy buffer is full and cannot store any more queued message
      or status message responses.*/
-  RDM_NR_PROXY_BUFFER_FULL = 0x000a
+  RDM_NR_PROXY_BUFFER_FULL = 0x000a,
+  RDM_NR_ALL_CALL_SET_FAIL = 0x0020
 };
 
 /** @brief Status collection messages include messages used to retrieve deferred
@@ -789,8 +792,8 @@ typedef struct __attribute__((packed)) rdm_dmx_personality_t {
 
 /** @brief Parameter for use with RDM device info requests.*/
 typedef struct __attribute__((packed)) rdm_device_info_t {
-  uint8_t : 8;  // RDM major version. Is always 1.
-  uint8_t : 8;  // RDM minor version. Is always 0.
+  uint8_t protocol_major;
+  uint8_t protocol_minor;
   /** @brief This field identifies the device model ID of the root device or
      sub-device. The manufacturer shall not use the same ID to represent more
      than one unique model type.*/

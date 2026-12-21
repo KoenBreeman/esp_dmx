@@ -21,6 +21,14 @@ bool dmx_sub_device_exists(dmx_port_t p, dmx_device_num_t n) { (void)p; (void)n;
 dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t p, dmx_device_num_t n, rdm_pid_t pid) {
   (void)p; (void)n; (void)pid; return NULL;
 }
+/* Application storage is absent in this fixture. The wire ALL coordinator
+ * is exercised with real storage by test_responder_set and the U probe. */
+size_t rdm_set_all_locked(dmx_port_t p, dmx_driver_t *driver,
+                          const rdm_header_t *h, const dmx_rx_lease_t *lease,
+                          bool answerless) {
+  (void)p; (void)driver; (void)h; (void)lease; (void)answerless;
+  return 0;
+}
 void rdm_set_boot_loader(dmx_port_t p) { (void)p; ++boot_calls; }
 size_t rdm_write_nack_reason(dmx_port_t p, const rdm_header_t *h, rdm_nr_t reason) {
   (void)p; (void)h; (void)reason; ++nack_calls; return 28;

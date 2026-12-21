@@ -38,6 +38,13 @@ void dmx_driver_guard_release(dmx_driver_guard_t *guard) {
 
 static dmx_parameter_t parameters[DEVICE_COUNT][2];
 static bool devices[DEVICE_COUNT];
+static dmx_device_t nodes[DEVICE_COUNT];
+static dmx_parameter_t *entries[DEVICE_COUNT][2];
+
+bool dmx_rdm_request_is_recent(const dmx_rx_lease_t *lease) {
+  (void)lease;
+  return true;
+}
 static size_t parameter_counts[DEVICE_COUNT];
 static uint8_t request_data[2] = {0xA5, 0x5A};
 static size_t read_size = sizeof(request_data);
@@ -63,7 +70,7 @@ static const rdm_parameter_definition_t shared_definition = {
             .handler = test_handler},
     .set = {.request = {.format = "bb"},
             .response = {.format = NULL},
-            .handler = test_handler},
+            .handler = rdm_simple_response_handler},
     .pdl_size = 2,
     .units = RDM_UNITS_NONE,
     .prefix = RDM_PREFIX_NONE,
@@ -92,9 +99,9 @@ size_t rdm_write(dmx_port_t port, const rdm_header_t *header,
   (void)port;
   (void)header;
   if (format != NULL && data != NULL && strcmp(format, "w") == 0) {
-    written_nack = *(const rdm_nr_t *)data;
+    memcpy(&written_nack, data, sizeof(uint16_t));
   }
-  return header->response_type == RDM_RESPONSE_TYPE_ACK ? 24 : 26;
+  return header->response_type == RDM_RESPONSE_TYPE_ACK ? 26 : 28;
 }
 
 bool dmx_sub_device_exists(dmx_port_t port, dmx_device_num_t device) {
@@ -162,10 +169,22 @@ size_t dmx_parameter_set(dmx_port_t port, rdm_sub_device_t device,
 }
 
 static void reset(void) {
+  for (size_t i = 0; i < DEVICE_COUNT; ++i) {
+    for (size_t j = 0; j < parameter_counts[i]; ++j) {
+      dmx_parameter_t *entry = &parameters[i][j];
+      if (entry->type == DMX_PARAMETER_TYPE_DYNAMIC ||
+          entry->type == DMX_PARAMETER_TYPE_NON_VOLATILE ||
+          entry->type == DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED) free(entry->data);
+    }
+  }
+  free(test_driver.rdm.supported.sub_pids);
+  memset(nodes, 0, sizeof(nodes));
   memset(parameters, 0, sizeof(parameters));
   memset(devices, 0, sizeof(devices));
   memset(parameter_counts, 0, sizeof(parameter_counts));
   memset(&test_driver, 0, sizeof(test_driver));
+  test_driver.mux = &test_driver;
+  test_driver.is_enabled = true;
   set_calls = fail_on_set_call = mutation_count = 0;
   written_nack = 0;
   read_size = sizeof(request_data);
@@ -184,8 +203,21 @@ static size_t all_set(void) {
       .cc = RDM_CC_SET_COMMAND,
       .pdl = sizeof(request_data),
   };
-  return rdm_simple_response_handler(TEST_PORT, &shared_definition, &header,
-                                     NULL);
+  dmx_device_t *tail = &test_driver.device.root;
+  for (size_t sd = 1; sd < DEVICE_COUNT; ++sd) {
+    if (!devices[sd]) continue;
+    tail->next = &nodes[sd];
+    tail = tail->next;
+    tail->num = sd;
+    tail->parameters = entries[sd];
+    tail->parameter_count = parameter_counts[sd];
+    for (size_t i = 0; i < parameter_counts[sd]; ++i) entries[sd][i] = &parameters[sd][i];
+  }
+  const dmx_rx_lease_t lease = {.valid = true, .kind = DMX_RX_FRAME_KIND_RDM,
+      .metadata = {.sequence = 1, .completion_observed_us = 1}};
+  test_driver.rx_request_sequence = 1;
+  test_driver.rx_request_observed_us = 1;
+  return rdm_set_all_locked(TEST_PORT, &test_driver, &header, &lease, false);
 }
 
 int main(void) {
@@ -194,37 +226,46 @@ int main(void) {
   add_parameter(0, original, sizeof original, DMX_PARAMETER_TYPE_STATIC);
   rdm_header_t direct = {.cc = RDM_CC_SET_COMMAND, .pid = TEST_PID, .pdl = 2};
   fail_on_set_call = 1;
-  assert(rdm_simple_response_handler(0, &shared_definition, &direct, NULL) == 26);
+  assert(rdm_simple_response_handler(0, &shared_definition, &direct, NULL) == 28);
   assert(written_nack == RDM_NR_HARDWARE_FAULT && !mutation_count);
   assert(original[0] == 4 && original[1] == 5);
   direct.cc = RDM_CC_GET_COMMAND;
-  assert(rdm_simple_response_handler(0, &shared_definition, &direct, NULL) == 26);
+  assert(rdm_simple_response_handler(0, &shared_definition, &direct, NULL) == 28);
   assert(written_nack == RDM_NR_FORMAT_ERROR);
   direct.cc = RDM_CC_SET_COMMAND;
   rdm_parameter_definition_t fixed_word = shared_definition;
   fixed_word.set.request.format = "w$";
   direct.pdl = 1;
-  assert(rdm_simple_response_handler(0, &fixed_word, &direct, NULL) == 26);
+  assert(rdm_simple_response_handler(0, &fixed_word, &direct, NULL) == 28);
   assert(written_nack == RDM_NR_FORMAT_ERROR && set_calls == 1);
   rdm_parameter_definition_t label = shared_definition;
   label.set.request.format = "a";
   read_size = 1;
-  assert(rdm_simple_response_handler(0, &label, &direct, NULL) == 24);
+  assert(rdm_simple_response_handler(0, &label, &direct, NULL) == 26);
   assert(original[0] == request_data[0] && original[1] == 0);
   direct.pdl = read_size = 0;
-  assert(rdm_simple_response_handler(0, &label, &direct, NULL) == 24);
+  assert(rdm_simple_response_handler(0, &label, &direct, NULL) == 26);
   assert(original[0] == 0);
 
   reset();
+  original[0] = 4;
+  original[1] = 5;
   add_parameter(0, original, sizeof original, DMX_PARAMETER_TYPE_STATIC);
-  devices[2] = devices[3] = devices[4] = true;
-  fail_clone_device = 3;
-  assert(all_set() == 26 && written_nack == RDM_NR_HARDWARE_FAULT);
-  assert(mutation_count == 2 && !memcmp(original, request_data, sizeof original));
-  assert(!memcmp(parameters[2][0].data, request_data, sizeof original));
-  assert(!parameter_counts[3] && !parameter_counts[4]);
+  uint8_t before[2] = {7, 9};
+  add_parameter(1, before, sizeof before, DMX_PARAMETER_TYPE_DYNAMIC);
+  devices[2] = true;
+  fail_clone_device = 2;
+  assert(all_set() == 28 && written_nack == RDM_NR_ALL_CALL_SET_FAIL);
+  assert(!memcmp(parameters[1][0].data, before, sizeof before));
+  assert(original[0] == 4 && original[1] == 5 && !parameter_counts[2]);
   fail_clone_device = DEVICE_COUNT;
-  assert(all_set() == 24 && mutation_count == 6);
+  add_parameter(2, before, sizeof before, DMX_PARAMETER_TYPE_NON_VOLATILE);
+  assert(all_set() == 26 && mutation_count == 0);
+  assert(!memcmp(parameters[1][0].data, request_data, sizeof before));
+  assert(!memcmp(parameters[2][0].data, request_data, sizeof before));
+  assert(test_driver.device.parameter_count.staged == 1);
+  assert(test_driver.device.value_generation == 1);
+  assert(original[0] == 4 && original[1] == 5);
   /* STATIC root cloning owns a new mutable copy, and ALL-SET never writes root. */
   reset();
   uint8_t static_root[2] = {1, 2};
@@ -281,67 +322,14 @@ int main(void) {
   assert(rdm_subdevice_parameter_clone(TEST_PORT, 2, TEST_PID));
   assert(dmx_parameter_get_entry(TEST_PORT, 2, TEST_PID)->data == NULL);
 
-  /* Sparse subdevices update independently; root and unimplemented PIDs are untouched. */
-  reset();
-  uint8_t root_static[2] = {8, 9};
-  uint8_t first[2] = {0, 0};
-  uint8_t third[2] = {0, 0};
-  add_parameter(RDM_SUB_DEVICE_ROOT, root_static, sizeof(root_static),
-                DMX_PARAMETER_TYPE_STATIC);
-  add_parameter(1, first, sizeof(first), DMX_PARAMETER_TYPE_STATIC);
-  add_parameter(3, third, sizeof(third), DMX_PARAMETER_TYPE_STATIC);
-  devices[2] = true; /* Does not implement this PID and has no storage. */
-  assert(dmx_parameter_add(TEST_PORT, 2, TEST_PID,
-                         DMX_PARAMETER_TYPE_NULL, NULL, 0));
-  assert(all_set() == 24);
-  assert(first[0] == request_data[0] && third[0] == request_data[0]);
-  assert(root_static[0] == request_data[0]);
-  assert(root_static[1] == request_data[1]);
-  assert(mutation_count == 3);
-
-  /* Even an externally aliased STATIC subdevice is rejected before root changes. */
+  /* STATIC aliases are not transaction participants. */
   reset();
   uint8_t aliased_root[2] = {4, 5};
-  add_parameter(RDM_SUB_DEVICE_ROOT, aliased_root, sizeof(aliased_root),
-                DMX_PARAMETER_TYPE_STATIC);
-  add_parameter(1, aliased_root, sizeof(aliased_root), DMX_PARAMETER_TYPE_STATIC);
-  assert(all_set() == 26 && written_nack == RDM_NR_HARDWARE_FAULT);
-  assert(aliased_root[0] == 4 && aliased_root[1] == 5 && mutation_count == 0);
+  add_parameter(0, aliased_root, sizeof aliased_root, DMX_PARAMETER_TYPE_STATIC);
+  add_parameter(1, aliased_root, sizeof aliased_root, DMX_PARAMETER_TYPE_STATIC);
+  assert(all_set() == 28 && written_nack == RDM_NR_ALL_CALL_SET_FAIL);
+  assert(aliased_root[0] == 4 && aliased_root[1] == 5 && !mutation_count);
 
-  /* Known storage errors are rejected before the first write. */
   reset();
-  uint8_t root_ok[2] = {7, 7};
-  uint8_t first_ok[2] = {0, 0};
-  add_parameter(RDM_SUB_DEVICE_ROOT, root_ok, sizeof(root_ok),
-                DMX_PARAMETER_TYPE_STATIC);
-  add_parameter(1, first_ok, sizeof(first_ok), DMX_PARAMETER_TYPE_DYNAMIC);
-  devices[3] = true;
-  assert(dmx_parameter_add(TEST_PORT, 3, TEST_PID,
-                           DMX_PARAMETER_TYPE_NULL, NULL, sizeof(request_data)));
-  assert(rdm_definition_set(TEST_PORT, 3, TEST_PID, &shared_definition));
-  assert(all_set() == 26 && written_nack == RDM_NR_HARDWARE_FAULT);
-  assert(mutation_count == 0 && first_ok[0] == 0 && root_ok[0] == 7);
-
-  /* An unexpected later write failure is NACKed; earlier writes are not rolled back. */
-  reset();
-  uint8_t root_late[2] = {6, 6};
-  uint8_t earlier[2] = {0, 0};
-  uint8_t later[2] = {0, 0};
-  add_parameter(RDM_SUB_DEVICE_ROOT, root_late, sizeof(root_late),
-                DMX_PARAMETER_TYPE_STATIC);
-  add_parameter(1, earlier, sizeof(earlier), DMX_PARAMETER_TYPE_DYNAMIC);
-  add_parameter(3, later, sizeof(later), DMX_PARAMETER_TYPE_DYNAMIC);
-    fail_on_set_call = 3;
-  assert(all_set() == 26 && written_nack == RDM_NR_HARDWARE_FAULT);
-
-  uint8_t *earlier_data =
-      dmx_parameter_get_data(TEST_PORT, 1, TEST_PID);
-  uint8_t *later_data =
-      dmx_parameter_get_data(TEST_PORT, 3, TEST_PID);
-
-  assert(earlier_data != NULL && later_data != NULL);
-  assert(earlier_data[0] == request_data[0]);
-  assert(later_data[0] == 0);
-  assert(root_late[0] == request_data[0] && mutation_count == 2);
   return 0;
 }

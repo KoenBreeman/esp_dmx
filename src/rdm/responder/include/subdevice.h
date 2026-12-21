@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 /**
- * @brief Registers a sub-device with the given sub-device number.
+ * @brief Appends the next contiguous sub-device number. The first is 1.
  * 
  * @param dmx_num The DMX port number.
  * @param sub_device The sub-device number (1 to RDM_SUB_DEVICE_MAX-1).
@@ -25,7 +25,7 @@ extern "C" {
 bool rdm_register_sub_device(dmx_port_t dmx_num, rdm_sub_device_t sub_device);
 
 /**
- * @brief Unregisters a sub-device.
+ * @brief Unregisters the highest sub-device. Other devices keep their addresses.
  * 
  * @param dmx_num The DMX port number.
  * @param sub_device The sub-device number.

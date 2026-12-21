@@ -123,6 +123,11 @@ typedef struct dmx_device_t {
 /** @brief The DMX driver object used to handle reading and writing DMX data on
  * the UART port. It stores all the information needed to run and analyze DMX
  * and RDM.*/
+typedef struct {
+  rdm_pid_t pid;
+  uint16_t devices;
+} rdm_sub_pid_t;
+
 typedef struct dmx_driver_t {
   // Driver configuration
   dmx_port_t dmx_num;  // The driver's DMX port number.
@@ -236,6 +241,7 @@ typedef struct dmx_driver_t {
       rdm_uid_t source;
       rdm_uid_t destination;
       uint8_t port_id;
+      rdm_pid_t pid;
       rdm_sub_device_t sub_device;
       size_t next;
       size_t limit; /* Stable registry-prefix length for this transfer. */
@@ -245,6 +251,9 @@ typedef struct dmx_driver_t {
       rdm_pid_t shared_first;
       rdm_pid_t shared_last;
       bool staged;
+      rdm_sub_pid_t *sub_pids;
+      size_t sub_count;
+      size_t sub_capacity;
     } supported;
     struct rdm_queue_t *queue;  /* Owned by root QUEUED_MESSAGE parameter. */
   } rdm;
@@ -260,6 +269,11 @@ typedef struct dmx_driver_t {
 
   // DMX device information
   struct dmx_driver_device_t {
+    /* Registry, transaction state and copied parameter values use mux. */
+    bool preparing_set_all;
+    bool nvs_commit_active;
+    uint64_t value_generation;
+    char default_language[2];
     struct dmx_driver_parameter_count_t {
       unsigned int root;  // The number of parameters supported by the root device.
       unsigned int sub_devices;  // The number of parameters supported by sub-devices.
@@ -268,9 +282,36 @@ typedef struct dmx_driver_t {
     // Non-owning index of addresses 1..index_capacity, protected by mux.
     dmx_device_t **index;
     size_t index_capacity;
+    dmx_device_t *tail;  // NULL when no sub-devices are registered.
     dmx_device_t root;  // The root device of the RDM driver.
   } device;
 } dmx_driver_t;
+
+static inline bool rdm_parameter_applies(
+    const rdm_parameter_definition_t *def, uint8_t personality) {
+  return def && (!def->personalities ||
+      (def->personalities[personality / 8] & (1u << (personality % 8))));
+}
+
+/* Roll back an unpublished root registration while holding mux. */
+void dmx_parameter_discard_last_root_locked(dmx_driver_t *driver, rdm_pid_t pid);
+
+/* Catalog entries are sorted by PID. Caller owns mux. */
+static inline size_t rdm_sub_pid_lower_bound(const dmx_driver_t *driver,
+                                            rdm_pid_t pid) {
+  size_t lo = 0, hi = driver->rdm.supported.sub_count;
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2;
+    if (driver->rdm.supported.sub_pids[mid].pid < pid) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/* Responder coordinator entry; caller owns mux and an RX snapshot. */
+size_t rdm_set_all_locked(dmx_port_t port, dmx_driver_t *driver,
+                          const rdm_header_t *header,
+                          const dmx_rx_lease_t *lease, bool answerless);
 
 extern dmx_driver_t *dmx_driver[DMX_NUM_MAX];
 

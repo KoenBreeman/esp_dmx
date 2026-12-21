@@ -201,7 +201,7 @@ size_t rdm_get_device_model_description(dmx_port_t dmx_num,
  * @brief Registers the default response to RDM_PID_LANGUAGE requests.
  *
  * @param dmx_num The DMX port number.
- * @param[in] language A pointer to an two-character ISO 639-1 language code.
+ * @param[in] language A pointer to a null-terminated two-character ISO 639-1 code.
  * This value is used to set the parameter to a default value when this function
  * is called for the first time and is ignored (and therefore may be set to
  * NULL) on subsequent calls.
@@ -225,6 +225,16 @@ bool rdm_register_language(dmx_port_t dmx_num, const char *language,
  * @return the number of bytes written to language.
  */
 size_t rdm_get_language(dmx_port_t dmx_num, char *language);
+
+/**
+ * Register LANGUAGE with an explicit immutable list of supported codes.
+ * Pass 1 to 115 ISO 639-1 pairs including the default. The pairs are copied.
+ * Call during setup before the first registration of LANGUAGE. Subsequent
+ * callback registration uses rdm_register_language(port, NULL, cb, context).
+ */
+bool rdm_register_language_with_capabilities(dmx_port_t port,
+    const char *language, const char (*codes)[2], size_t count,
+    rdm_callback_t cb, void *context);
 
 /**
  * @brief Sets the current language to use in device messages. The language is

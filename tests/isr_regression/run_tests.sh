@@ -47,7 +47,8 @@ for depth in 1 2 32 64; do
     "$R/src/dmx/io.c" "$R/src/rdm/responder.c"
 done
 run test_controller_pdl "$HERE/tests/test_controller_pdl.c" "$R/src/rdm/controller/utils.c"
-run test_controller_dub "$HERE/tests/test_controller_dub.c" "$R/src/rdm/controller/utils.c" "$R/src/rdm/controller/queue.c"
+run test_controller_dub "$HERE/tests/test_controller_dub.c" "$R/src/rdm/controller/utils.c" \
+  "$R/src/rdm/controller/queue.c" "$R/src/rdm/controller/product_info.c"
 # Claude's bus model: real io.c receive path and discovery algorithm; only
 # the two hardware-facing TX functions are replaced by the simulator.
 if compile -fno-inline -c "$R/src/dmx/io.c" -o "$B/discovery_io.o" &&
@@ -75,7 +76,11 @@ if compile -fno-inline -c "$R/src/dmx/io.c" -o "$B/responder_io.o" &&
     "$R/src/rdm/responder.c" "$responder_utils" "$R/src/dmx/service.c" \
     "$R/src/dmx/parameter.c" "$R/src/dmx/device.c" \
     "$R/src/rdm/responder/dmx_setup.c" "$R/src/rdm/responder/product_info.c" \
-    "$R/src/rdm/responder/device_control.c" "$R/src/rdm/responder/discovery.c"
+    "$R/src/rdm/responder/device_control.c" "$R/src/rdm/responder/discovery.c" \
+    "$R/src/rdm/responder/sensor_parameter.c"
+  run test_fix22u "$HERE/tests/test_fix22u.c" "$B/responder_io.o" \
+    "$R/src/rdm/responder.c" "$responder_info" "$responder_utils" \
+    "$R/src/dmx/service.c" "$R/src/dmx/parameter.c"
   run test_responder_overflow "$responder_test" "$B/responder_io.o" \
     "$R/src/rdm/responder.c" "$responder_info" "$responder_utils" \
     "$R/src/dmx/service.c" "$R/src/dmx/parameter.c"

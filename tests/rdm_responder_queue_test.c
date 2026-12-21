@@ -156,7 +156,7 @@ int main(void) {
   }
   assert(!rdm_queue_push(0, 1));
   assert(rdm_queue_size(0) == 0 && rdm_queue_pop(0) == 0);
-  assert(!rdm_register_queued_message(0, 0, NULL, NULL));
+
   assert(!rdm_register_queued_message(0, 65536, NULL, NULL));
   assert(rdm_register_queued_message(0, 4, NULL, NULL));
   assert(rdm_queue_push(0, 1) && rdm_queue_push(0, 2) && rdm_queue_push(0, 3));

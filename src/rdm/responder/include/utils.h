@@ -55,6 +55,22 @@ typedef struct rdm_parameter_definition_t {
   uint8_t prefix;
   /** @brief The ASCII description of the parameter.*/
   const char *description;
+  /** Optional 32-byte immutable bitset of supported personalities.
+   * Bit n describes personality n. NULL means all personalities.
+   */
+  const uint8_t *personalities;
+  /** Optional pure validation for an ALL SET with standard owned storage.
+   * Called under the port mutex. Return zero to accept, or a NACK reason.
+   * Must not perform I/O, acquire the application mutex, or mutate state.
+   */
+  rdm_nr_t (*validate_all)(dmx_port_t port, rdm_sub_device_t sub_device,
+                          const void *value, size_t size);
+  /** Optional non-failing commit of a validated ALL SET. No allocation, I/O
+   * or user notification. Holds the port mutex, not the port spinlock.
+   * Leave NULL for the ordinary write to owned parameter storage.
+   */
+  void (*apply_all)(dmx_port_t port, rdm_sub_device_t sub_device,
+                    const void *value, size_t size);
 } rdm_parameter_definition_t;
 
 /**
@@ -121,7 +137,8 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
 /**
  * @brief Adds an RDM definition to the desired DMX parameter. RDM definitions
  * are copied by pointer; they must be valid throughout the lifetime of the DMX
- * driver. This function is not thread-safe.
+ * driver. Definition updates are serialized by the port mutex. Register
+ * the complete initial application configuration before processing requests.
  *
  * Adding an RDM definition to a parameter allows for the device to respond to
  * RDM requests for the parameter. If a request is received for a parameter that

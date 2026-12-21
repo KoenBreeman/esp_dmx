@@ -114,6 +114,24 @@ void *dmx_parameter_get_data(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 size_t dmx_parameter_copy(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                           rdm_pid_t pid, void *destination, size_t size);
 
+/** One value to copy while holding the same port mutex as ALL SET commits. */
+typedef struct {
+  rdm_sub_device_t sub_device;
+  rdm_pid_t pid;
+  void *destination;
+  size_t size;
+} dmx_parameter_snapshot_item_t;
+
+/**
+ * Copy the requested owned values and their generation under one mutex.
+ * All destinations are caller-owned and must be disjoint from driver storage.
+ * Zero items reads just the generation. False leaves destinations untouched.
+ * Borrowed parameter data requires separate application synchronization.
+ */
+bool dmx_parameter_copy_snapshot(dmx_port_t port,
+    const dmx_parameter_snapshot_item_t *items, size_t count,
+    uint64_t *generation);
+
 /**
  * @brief Sets the value of a desired parameter.
  *
@@ -130,12 +148,12 @@ size_t dmx_parameter_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 /**
  * @brief Commits any updated non-volatile parameters to non-volatile storage.
  * Because committing non-volatile parameters can take some time, this function
- * commits only one parameter per function call. This function is not
- * thread-safe.
+ * commits one parameter per call. Flash I/O runs outside the port mutex.
+ * A failed write keeps the pending value available for retry.
  *
  * @param dmx_num The DMX port number.
  * @return The parameter ID of the parameter that was committed or 0 if there
- * are no parameters waiting to be committed.
+ * are no pending parameters, another write is active, or persistence fails.
  */
 rdm_pid_t dmx_parameter_commit(dmx_port_t dmx_num);
 

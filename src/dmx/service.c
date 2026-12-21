@@ -42,6 +42,17 @@ void dmx_device_destroy_contents(dmx_device_t *device) {
   device->parameter_capacity = 0;
 }
 
+void dmx_parameter_discard_last_root_locked(dmx_driver_t *driver, rdm_pid_t pid) {
+  dmx_device_t *root = &driver->device.root;
+  if (root->parameter_count == 0) return;
+  const size_t last = root->parameter_count - 1;
+  dmx_parameter_t *parameter = root->parameters[last];
+  if (parameter->pid != pid) return;
+  root->parameters[last] = NULL;
+  --root->parameter_count;
+  dmx_parameter_destroy(parameter);
+}
+
 static void dmx_device_destroy(dmx_device_t *device) {
   if (device == NULL) {
     return;
@@ -172,17 +183,24 @@ static dmx_device_t *dmx_device_create(dmx_port_t dmx_num,
 // Caller holds the driver mutex. Publish only after initialization succeeds.
 static void dmx_device_link(dmx_driver_t *driver, dmx_device_t *new_device) {
   const dmx_device_num_t device_num = new_device->num;
-  // Insert the device in ascending device-number order.
-  dmx_device_t *current = &driver->device.root;
-  while (current->next != NULL && current->next->num < device_num) {
-    current = current->next;
+  dmx_device_t *last = driver->device.tail ?
+      driver->device.tail : &driver->device.root;
+  last->next = new_device;
+  driver->device.tail = new_device;
+  if (driver->rdm.supported.pid == RDM_PID_SUPPORTED_PARAMETERS_ENHANCED) {
+    driver->rdm.supported.next = 0;
+    driver->rdm.supported.staged = false;
   }
-
-  new_device->next = current->next;
-  current->next = new_device;
   if (device_num > 0 && device_num <= driver->device.index_capacity) {
     driver->device.index[device_num - 1] = new_device;
   }
+}
+
+static bool dmx_device_can_append(const dmx_driver_t *driver,
+                                  dmx_device_num_t device_num) {
+  const dmx_device_t *last = driver->device.tail ?
+      driver->device.tail : &driver->device.root;
+  return device_num == last->num + 1;
 }
 
 bool dmx_device_add(dmx_port_t dmx_num, dmx_device_num_t device_num) {
@@ -200,7 +218,8 @@ bool dmx_device_add(dmx_port_t dmx_num, dmx_device_num_t device_num) {
 
   bool success = false;
 
-  if (dmx_device_find(driver, device_num) == NULL) {
+  if (!driver->device.preparing_set_all &&
+      dmx_device_can_append(driver, device_num)) {
     dmx_device_t *device = dmx_device_create(dmx_num, device_num);
     if (device != NULL) {
       dmx_device_link(driver, device);
@@ -231,20 +250,37 @@ bool dmx_device_remove(dmx_port_t dmx_num, dmx_device_num_t device_num) {
     previous = previous->next;
   }
 
-  if (previous->next == NULL ||
+  if (driver->device.preparing_set_all || driver->device.nvs_commit_active ||
+      previous->next == NULL ||
+      previous->next->next != NULL ||
       !rdm_queue_device_removed_locked(driver->rdm.queue, device_num)) {
     xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
 
   dmx_device_t *removed = previous->next;
-  previous->next = removed->next;
+  previous->next = NULL;
+  driver->device.tail = previous == &driver->device.root ? NULL : previous;
+  ++driver->device.value_generation;
   if (device_num > 0 && device_num <= driver->device.index_capacity) {
     driver->device.index[device_num - 1] = NULL;
   }
 
   for (size_t i = 0; i < removed->parameter_count; ++i) {
-    if (removed->parameters[i]->type ==
+    const dmx_parameter_t *parameter = removed->parameters[i];
+    if (parameter->definition != NULL) {
+      rdm_sub_pid_t *pids = driver->rdm.supported.sub_pids;
+      for (size_t j = 0; j < driver->rdm.supported.sub_count; ++j) {
+        if (pids[j].pid != parameter->pid) continue;
+        if (--pids[j].devices == 0) {
+          --driver->rdm.supported.sub_count;
+          memmove(&pids[j], &pids[j + 1],
+                  (driver->rdm.supported.sub_count - j) * sizeof(*pids));
+        }
+        break;
+      }
+    }
+    if (parameter->type ==
         DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED) {
       if (driver->device.parameter_count.staged > 0) {
         --driver->device.parameter_count.staged;
@@ -253,10 +289,13 @@ bool dmx_device_remove(dmx_port_t dmx_num, dmx_device_num_t device_num) {
   }
 
   dmx_device_destroy(removed);
-  if (driver->rdm.supported.sub_device == device_num) {
-    driver->rdm.supported.next = 0;
-    driver->rdm.supported.staged = false;
+  if (!driver->rdm.supported.sub_count) {
+    free(driver->rdm.supported.sub_pids);
+    driver->rdm.supported.sub_pids = NULL;
+    driver->rdm.supported.sub_capacity = 0;
   }
+  driver->rdm.supported.next = 0;
+  driver->rdm.supported.staged = false;
 
   xSemaphoreGiveRecursive(driver->mux);
   return true;
@@ -283,12 +322,17 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
     return false;
   }
 
+  if (driver->device.preparing_set_all) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return false;
+  }
   bool success = false;
   dmx_device_t *device = dmx_device_find(driver, device_num);
 
   const bool implicit_device = device == NULL;
   if (implicit_device) {
-    if (device_num == RDM_SUB_DEVICE_ROOT) {
+    if (device_num == RDM_SUB_DEVICE_ROOT ||
+        !dmx_device_can_append(driver, device_num)) {
       goto cleanup;
     }
 
@@ -371,7 +415,13 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
   parameter->context = NULL;
 
   device->parameters[device->parameter_count++] = parameter;
-  // Appending preserves indices in any active enumeration prefix.
+  // Root insertion shifts the sub-union portion of the combined enumeration.
+  if (device_num == RDM_SUB_DEVICE_ROOT &&
+      (driver->rdm.supported.sub_device ||
+       driver->rdm.supported.pid == RDM_PID_SUPPORTED_PARAMETERS_ENHANCED)) {
+    driver->rdm.supported.next = 0;
+    driver->rdm.supported.staged = false;
+  }
 
   success = true;
 

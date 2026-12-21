@@ -117,8 +117,8 @@ int main(void) {
   reply.message_count = 0;
   poll_queue(RDM_STATUS_ERROR, 1, true);
   assert(ack.message_count == 0 && msg.pdl == 0);
+  poll_queue(RDM_STATUS_NONE, 1, true);
   const unsigned before = calls;
-  assert(!rdm_get_queued_message(0, &dest, RDM_STATUS_NONE, &msg, &ack));
   assert(!rdm_get_queued_message(0, &dest, RDM_STATUS_ERROR_CLEARED, &msg, &ack));
   assert(!rdm_get_queued_message(0, &dest, RDM_STATUS_ERROR, NULL, NULL));
   assert(!rdm_get_queued_message(0, NULL, RDM_STATUS_ERROR, &msg, NULL));

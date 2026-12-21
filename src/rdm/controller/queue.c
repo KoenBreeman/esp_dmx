@@ -21,8 +21,7 @@ size_t rdm_get_queued_message(dmx_port_t dmx_num, const rdm_uid_t *dest_uid,
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
   DMX_CHECK(dest_uid != NULL && message != NULL, 0, "null argument");
   DMX_CHECK(!rdm_uid_is_broadcast(dest_uid), 0, "queued GET requires unicast");
-  DMX_CHECK(status_type >= RDM_STATUS_GET_LAST_MESSAGE &&
-                status_type <= RDM_STATUS_ERROR, 0, "status type error");
+  DMX_CHECK(status_type <= RDM_STATUS_ERROR, 0, "status type error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
   const rdm_request_t request = {
