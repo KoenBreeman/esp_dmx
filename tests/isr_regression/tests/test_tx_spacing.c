@@ -1,4 +1,5 @@
 /* Production send and TX_DONE. Simulate timer notification and line time. */
+#define DMX_TEST_ISR_UNLOCK_HOOK
 #include "isr_driver.h"
 #include <string.h>
 #include "test_framework.h"
@@ -157,7 +158,162 @@ static void reasons(void) {
   CHECK(hm_break_count == 1);
 #undef REJECT
 }
+static void timing_boundaries(void) {
+  for (int delta = -1; delta <= 1; ++delta) {
+    reset_tx();
+    CHECK(dmx_send_num(0, 2) == 2);
+    const int64_t start = hm_break_at;
+    done(192);
+    hm_now_us = start + 1205 + delta;
+    CHECK(dmx_send_num(0, 2) == 2);
+    CHECK(hm_break_at == start + 1205 + (delta > 0 ? delta : 0));
+    CHECK(waits == (delta < 0));
+    done(192);
+  }
+
+  const int offsets[] = {175, 176, 177, 1999, 2000, 2001};
+  for (size_t i = 0; i < sizeof offsets / sizeof offsets[0]; ++i) {
+    reset_tx();
+    const int64_t origin = hm_now_us;
+    const int elapsed = offsets[i];
+    const size_t n = rdm_build(hm_driver.dmx.data, 0, RDM_CC_GET_COMMAND_RESPONSE,
+                               false, RDM_PID_DEVICE_INFO);
+    dmx_rx_lease_t request = {0};
+    request.valid = true;
+    request.kind = DMX_RX_FRAME_KIND_RDM;
+    request.metadata.sequence = hm_driver.rx_request_sequence = 1;
+    request.metadata.completion_observed_us = hm_driver.rx_request_observed_us = origin;
+    hm_driver.rx_responder_snapshot = &request;
+    hm_now_us += elapsed;
+    const char *why = NULL;
+    const size_t sent = dmx_send_num_with_reason(0, n, &why);
+    if (elapsed < 2000) {
+      CHECK(sent == n && !why && hm_break_count == 1);
+      CHECK(hm_break_at == origin + (elapsed < 176 ? 176 : elapsed));
+      CHECK(waits == (elapsed < 176));
+      done(1332);
+    } else {
+      CHECK(!sent && !hm_break_count && why && !strcmp(why, "response-deadline"));
+    }
+    hm_driver.rx_responder_snapshot = NULL;
+    CHECK(!hm_driver.task_waiting && !hm_guards && !hm_mutex_depth);
+  }
+}
+
+static void disable_during_capture(void) {
+  reset_tx();
+  isr_dmx_frame(24, 0x31); isr_break();
+  dmx_rx_lease_t held;
+  assert(dmx_rx_pool_acquire(&hm_driver.rx_pool, DMX_RX_FRAME_KIND_DMX, &held));
+  isr_byte(0); isr_byte(0x44);
+  CHECK(hm_driver.rx_active_index != DMX_RX_POOL_INVALID_INDEX);
+  hm_driver.uart_isr_active = true;
+  CHECK(!dmx_driver_disable(0) && hm_driver.is_enabled);
+  hm_driver.uart_isr_active = false;
+  CHECK(dmx_driver_disable(0));
+  CHECK(hm_driver.rx_active_index == DMX_RX_POOL_INVALID_INDEX);
+  CHECK(dmx_driver_enable(0));
+  isr_byte(0x99); isr_break();
+  CHECK(!hm_driver.rx_pool.dmx_ready.count);
+  CHECK(held.metadata.size == 25 && held.data[24] == 0x31);
+  CHECK(dmx_rx_pool_release(&hm_driver.rx_pool, &held));
+  CHECK(!hm_guards && !hm_mutex_depth);
+}
+
+static unsigned tx_at_unlock;
+static size_t interleaved_send;
+static void (*after_unlock)(void);
+static void commit_tx(void) {
+  interleaved_send = dmx_send_num(0, 7);
+}
+
+void hm_after_isr_unlock(void) {
+  if (tx_at_unlock && --tx_at_unlock == 0) after_unlock();
+}
+
+static void tx_from_ready_callback(dmx_port_t port, void *context,
+                                  BaseType_t *awoken) {
+  (void)port; (void)context; (void)awoken;
+  ++hm_callbacks;
+  commit_tx();
+}
+
+static void rx_tx_interleavings(void) {
+  for (unsigned boundary = 0; boundary < 6; ++boundary) {
+    reset_tx();
+    interleaved_send = 0;
+    after_unlock = commit_tx;
+    uint8_t rdm[260];
+    size_t rdm_size = 0;
+    if (boundary == 5) {
+      rdm_size = rdm_build(rdm, 0, RDM_CC_GET_COMMAND, false,
+                           RDM_PID_DEVICE_INFO);
+      isr_break();
+      isr_bytes(rdm, rdm_size - 1);
+    } else if (boundary == 4) {
+      isr_break();
+    } else {
+      isr_dmx_frame(3, 0x31);
+    }
+    if (boundary == 0 || boundary >= 3) tx_at_unlock = 2;
+    if (boundary == 1) hm_on_dmx_ready = commit_tx;
+    if (boundary == 2) hm_driver.rx_ready_callback = tx_from_ready_callback;
+    if (boundary == 5) {
+      isr_byte(rdm[rdm_size - 1]);
+      CHECK(!hm_rd.count && !hm_request.count);
+      CHECK(hm_driver.rx_request_sequence == 0);
+    } else if (boundary >= 3) {
+      isr_byte(0);
+    } else {
+      isr_break();
+    }
+    CHECK(interleaved_send == 7 && hm_break_count == 1);
+    CHECK(hm_driver.dmx.status == DMX_STATUS_SENDING);
+    CHECK(hm_driver.dmx.progress == DMX_PROGRESS_IN_BREAK);
+    CHECK(hm_driver.dmx.head == 0 && hm_driver.dmx.size == 7);
+    CHECK(hm_driver.rx_active_index == DMX_RX_POOL_INVALID_INDEX);
+    CHECK(hm_driver.rx_pool.dropped_total == (boundary >= 3 ? 1u : 0u));
+    CHECK(hm_callbacks == (boundary == 2));
+    if (boundary < 3) {
+      dmx_rx_lease_t lease;
+      CHECK(hm_dm.count == 1 && hm_mixed.count == 1);
+      if (dmx_rx_pool_acquire(&hm_driver.rx_pool, DMX_RX_FRAME_KIND_DMX, &lease)) {
+        CHECK(lease.metadata.size == 4 && lease.data[3] == 0x31);
+        CHECK(dmx_rx_pool_release(&hm_driver.rx_pool, &lease));
+      } else {
+        CHECK(false);
+      }
+    }
+  }
+}
+
+static void return_bus_to_rx(void) {
+  CHECK(dmx_receive_dmx(0, NULL, 0, 0) == 0);
+}
+
+static void turnaround_during_rdm_decode(void) {
+  reset_tx();
+  uint8_t rdm[260];
+  const size_t size = rdm_build(rdm, 0, RDM_CC_GET_COMMAND, false,
+                                RDM_PID_DEVICE_INFO);
+  isr_break();
+  isr_bytes(rdm, size - 1);
+  hm_rts = 0;
+  after_unlock = return_bus_to_rx;
+  tx_at_unlock = 2;
+  isr_byte(rdm[size - 1]);
+  CHECK(hm_rts == 1 && hm_driver.dmx.progress == DMX_PROGRESS_STALE);
+  CHECK(hm_driver.dmx.head == DMX_HEAD_WAITING_FOR_BREAK);
+  CHECK(!hm_rd.count && !hm_request.count);
+  CHECK(hm_driver.rx_active_index == DMX_RX_POOL_INVALID_INDEX);
+  CHECK(hm_driver.rx_pool.dropped_total == 1);
+}
+
 int main(void) {
+  TF_RUN(rx_tx_interleavings);
+  TF_RUN(turnaround_during_rdm_decode);
+  TF_RUN(timing_boundaries);
+  TF_RUN(disable_during_capture);
   TF_RUN(reasons);
   TF_RUN(lifecycle_and_discovery);
   TF_RUN(short_and_full);

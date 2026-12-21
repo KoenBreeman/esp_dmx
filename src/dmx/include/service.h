@@ -33,15 +33,15 @@ size_t dmx_tx_read(dmx_port_t dmx_num, size_t offset, void *destination, size_t 
   ESP_RETURN_ON_FALSE(a, err_code, TAG, __VA_ARGS__)
 
 /** @brief Logs a warning message on the terminal if the condition is not met.*/
-#define DMX_ERR(format, ...)              \
+#define DMX_ERR(...)              \
   do {                                    \
-    ESP_LOGE(TAG, format, ##__VA_ARGS__); \
+    ESP_LOGE(TAG, __VA_ARGS__); \
   } while (0);
 
 /** @brief Logs a warning message on the terminal if the condition is not met.*/
-#define DMX_WARN(format, ...)             \
+#define DMX_WARN(...)             \
   do {                                    \
-    ESP_LOGW(TAG, format, ##__VA_ARGS__); \
+    ESP_LOGW(TAG, __VA_ARGS__); \
   } while (0);
 
 #if defined(CONFIG_DMX_ISR_IN_IRAM) || ESP_IDF_VERSION_MAJOR < 5

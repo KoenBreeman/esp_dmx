@@ -14,6 +14,7 @@ extern "C" {
 #endif
 
 #include <stddef.h>
+#include "FreeRTOS.h"
 
 /** Mock semaphore handle (same as queue handle) */
 typedef void* SemaphoreHandle_t;
@@ -51,7 +52,7 @@ static inline void vSemaphoreDelete(SemaphoreHandle_t xSemaphore) {
 #ifndef TEST_FREERTOS_SEMPHR_EXTERNAL_RECURSIVE_MOCKS
 /* Host-only uncontended mutex model. NULL remains a failure. */
 static inline int xSemaphoreTakeRecursive(
-    SemaphoreHandle_t semaphore, int ticks) {
+    SemaphoreHandle_t semaphore, TickType_t ticks) {
   (void)ticks;
   return semaphore != NULL;
 }

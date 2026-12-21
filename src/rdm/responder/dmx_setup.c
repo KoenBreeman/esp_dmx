@@ -14,7 +14,7 @@ static size_t rdm_rhd_set_dmx_personality(
     const rdm_header_t *header, const dmx_rx_lease_t *lease) {
   // Get the personality number from the packet
   uint8_t personality_num;
-  if (!rdm_read_pd_with_lease(dmx_num, lease, definition->set.request.format, &personality_num,
+  if (header->pdl != 1 || !rdm_read_pd_with_lease(dmx_num, lease, definition->set.request.format, &personality_num,
                    sizeof(personality_num))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }
@@ -56,7 +56,7 @@ static size_t rdm_rhd_get_dmx_personality_description(
 
   // Get the personality number from the packet
   uint8_t personality_num;
-  if (!rdm_read_pd_with_lease(dmx_num, lease, definition->get.request.format, &personality_num,
+  if (header->pdl != 1 || !rdm_read_pd_with_lease(dmx_num, lease, definition->get.request.format, &personality_num,
                    sizeof(personality_num))) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }
@@ -250,6 +250,61 @@ bool rdm_register_dmx_personality_description(
   return rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
 }
 
+static size_t start_address_footprint(dmx_port_t port, rdm_sub_device_t sd) {
+  rdm_dmx_personality_t personality;
+  if (sd != RDM_SUB_DEVICE_ROOT &&
+      dmx_parameter_copy(port, sd, RDM_PID_DMX_PERSONALITY, &personality,
+                         sizeof(personality)) == sizeof(personality)) {
+    return personality.current ? dmx_get_footprint(port, personality.current) : 0;
+  }
+  const uint8_t current = dmx_get_current_personality(port);
+  return current ? dmx_get_footprint(port, current) : 0;
+}
+
+static bool start_address_fits(uint16_t address, size_t footprint) {
+  return address > 0 && address < DMX_PACKET_SIZE_MAX && footprint > 0 &&
+         footprint <= (size_t)(DMX_PACKET_SIZE_MAX - address);
+}
+
+static size_t rdm_rhd_get_set_start_address(
+    dmx_port_t port, const rdm_parameter_definition_t *definition,
+    const rdm_header_t *header, const dmx_rx_lease_t *lease) {
+  const rdm_sub_device_t sd = header->sub_device;
+  if (header->cc == RDM_CC_GET_COMMAND) {
+    if (header->pdl == 0 && sd < RDM_SUB_DEVICE_MAX &&
+        dmx_sub_device_exists(port, sd) && !start_address_footprint(port, sd)) {
+      const uint16_t address = DMX_START_ADDRESS_NONE;
+      return rdm_write_ack(port, header, definition->get.response.format,
+                           &address, sizeof(address));
+    }
+  } else {
+    uint16_t address;
+    if (header->pdl != sizeof(address) ||
+        rdm_read_pd_with_lease(port, lease, definition->set.request.format,
+                               &address, sizeof(address)) != sizeof(address)) {
+      return rdm_write_nack_reason(port, header, RDM_NR_FORMAT_ERROR);
+    }
+    if (sd == RDM_SUB_DEVICE_ALL) {
+      if (!start_address_fits(address, start_address_footprint(port, 0))) {
+        return rdm_write_nack_reason(port, header, RDM_NR_DATA_OUT_OF_RANGE);
+      }
+      // Match the existing SET ALL target selection before any write.
+      for (rdm_sub_device_t i = 1; i < RDM_SUB_DEVICE_MAX; ++i) {
+        if (!dmx_sub_device_exists(port, i)) continue;
+        const dmx_parameter_t *entry = dmx_parameter_get_entry(port, i, header->pid);
+        if (entry && entry->definition != definition) continue;
+        if (!start_address_fits(address, start_address_footprint(port, i))) {
+          return rdm_write_nack_reason(port, header, RDM_NR_DATA_OUT_OF_RANGE);
+        }
+      }
+    } else if (dmx_sub_device_exists(port, sd) &&
+               !start_address_fits(address, start_address_footprint(port, sd))) {
+      return rdm_write_nack_reason(port, header, RDM_NR_DATA_OUT_OF_RANGE);
+    }
+  }
+  return rdm_simple_response_handler(port, definition, header, lease);
+}
+
 bool rdm_register_dmx_start_address(dmx_port_t dmx_num, rdm_callback_t cb,
                                     void *context) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
@@ -266,12 +321,10 @@ bool rdm_register_dmx_start_address(dmx_port_t dmx_num, rdm_callback_t cb,
   }
 
   // Reset the DMX start address if the current footprint is too large
-  const int current_personality = dmx_get_current_personality(dmx_num);
-  if (current_personality > 0) {
-    int fp = dmx_get_footprint(dmx_num, dmx_get_current_personality(dmx_num));
-    if (dmx_start_address + fp > DMX_PACKET_SIZE_MAX) {
-      dmx_start_address = 1;
-    }
+  const size_t footprint = start_address_footprint(dmx_num, RDM_SUB_DEVICE_ROOT);
+  if (dmx_start_address == 0 || dmx_start_address >= DMX_PACKET_SIZE_MAX ||
+      (footprint > 0 && !start_address_fits(dmx_start_address, footprint))) {
+    dmx_start_address = 1;
   }
 
   // Allocate parameter data
@@ -285,10 +338,10 @@ bool rdm_register_dmx_start_address(dmx_port_t dmx_num, rdm_callback_t cb,
   static const rdm_parameter_definition_t definition = {
       .pid_cc = RDM_CC_GET_SET,
       .ds = RDM_DS_UNSIGNED_WORD,
-      .get = {.handler = rdm_simple_response_handler,
+      .get = {.handler = rdm_rhd_get_set_start_address,
               .request.format = NULL,
               .response.format = "w$"},
-      .set = {.handler = rdm_simple_response_handler,
+      .set = {.handler = rdm_rhd_get_set_start_address,
               .request.format = "w$",
               .response.format = NULL},
       .pdl_size = sizeof(uint16_t),
@@ -309,9 +362,14 @@ size_t rdm_get_dmx_start_address(dmx_port_t dmx_num,
   DMX_CHECK(dmx_start_address != NULL, 0, "dmx_start_address is null");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
-  return dmx_parameter_copy(dmx_num, RDM_SUB_DEVICE_ROOT,
-                            RDM_PID_DMX_START_ADDRESS, dmx_start_address,
-                            sizeof(*dmx_start_address));
+  const size_t size = dmx_parameter_copy(dmx_num, RDM_SUB_DEVICE_ROOT,
+                                         RDM_PID_DMX_START_ADDRESS, dmx_start_address,
+                                         sizeof(*dmx_start_address));
+  if (size == sizeof(*dmx_start_address) &&
+      !start_address_footprint(dmx_num, RDM_SUB_DEVICE_ROOT)) {
+    *dmx_start_address = DMX_START_ADDRESS_NONE;
+  }
+  return size;
 }
 
 bool rdm_set_dmx_start_address(dmx_port_t dmx_num, uint16_t dmx_start_address) {
@@ -322,11 +380,16 @@ bool rdm_set_dmx_start_address(dmx_port_t dmx_num, uint16_t dmx_start_address) {
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
   const rdm_pid_t pid = RDM_PID_DMX_START_ADDRESS;
-  if (!dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, &dmx_start_address,
-                         sizeof(dmx_start_address))) {
-    return false;
+  SemaphoreHandle_t mux = _dmx_driver_guard.driver->mux;
+  if (!xSemaphoreTakeRecursive(mux, portMAX_DELAY)) return false;
+  const bool valid = start_address_fits(
+      dmx_start_address, start_address_footprint(dmx_num, RDM_SUB_DEVICE_ROOT));
+  const bool stored = valid &&
+      dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, &dmx_start_address,
+                         sizeof(dmx_start_address)) == sizeof(dmx_start_address);
+  if (stored) {
+    rdm_queue_push(dmx_num, pid);
   }
-  rdm_queue_push(dmx_num, pid);
-
-  return true;
+  xSemaphoreGiveRecursive(mux);
+  return stored;
 }

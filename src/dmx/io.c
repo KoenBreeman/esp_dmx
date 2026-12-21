@@ -626,6 +626,10 @@ static bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
           driver->dmx.status != DMX_STATUS_SENDING &&
           dmx_uart_get_rts(dmx_num) == 0) {
         driver->rx_dmx_at_capacity = false;
+        if (driver->rx_active_index != DMX_RX_POOL_INVALID_INDEX) {
+          dmx_rx_pool_abort_active_isr(&driver->rx_pool, driver->rx_active_index);
+          driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
+        }
         driver->dmx.progress = DMX_PROGRESS_STALE;
         driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
         dmx_uart_set_rts(dmx_num, 1);
@@ -1035,6 +1039,12 @@ static size_t send_num_guarded(dmx_port_t dmx_num, size_t size,
   driver->rx_request_observed_us = 0;
   driver->rx_request_sequence = 0;
   driver->rx_dmx_at_capacity = false;
+  // TX takes ownership of the shared position. Do not retain an incomplete
+  // capture after that position has been repurposed for transmission.
+  if (driver->rx_active_index != DMX_RX_POOL_INVALID_INDEX) {
+    dmx_rx_pool_abort_active_isr(&driver->rx_pool, driver->rx_active_index);
+    driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
+  }
   driver->is_controller = is_controller;
 #if CONFIG_DMX_RDM_TRACE_DEPTH > 0
   if (response != NULL) {

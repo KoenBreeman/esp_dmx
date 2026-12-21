@@ -25,10 +25,16 @@ extern void (*hm_on_mutex_acquired)(void); /* one-shot hook after mutex take */
 extern int64_t hm_now_us;
 extern TickType_t hm_ticks;
 extern unsigned hm_crit_enters;          /* counted ISR critical sections */
+extern void (*hm_on_dmx_ready)(void);
 extern void (*hm_on_wait)(void);         /* one-shot hook on a blocking take */
 extern unsigned hm_timer_stops, hm_callbacks;
 /* fake UART */
 extern uint32_t hm_hw_status;
+/* One-shot hardware edge after the ISR snapshot, just before W1C. */
+extern uint32_t hm_before_clear;
+extern uint32_t hm_after_snapshot;
+extern uint32_t hm_after_clear;
+extern uint8_t hm_irq_byte;
 extern uint8_t hm_fifo[1024];
 extern int hm_fifo_len, hm_rts;
 

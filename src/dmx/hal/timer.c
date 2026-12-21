@@ -274,6 +274,6 @@ void DMX_ISR_ATTR dmx_timer_start(dmx_port_t dmx_num, dmx_timer_phase_t phase) {
   }
 }
 
-int64_t DMX_ISR_ATTR dmx_timer_get_micros_since_boot() {
+int64_t DMX_ISR_ATTR dmx_timer_get_micros_since_boot(void) {
   return esp_timer_get_time();
 }

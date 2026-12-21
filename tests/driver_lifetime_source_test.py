@@ -21,6 +21,19 @@ ALLOWED_UNGUARDED = {
 
 
 class DriverLifetimeSourceTests(unittest.TestCase):
+    def test_uart_shared_registers_use_real_rcc_lock(self):
+        source = (ROOT / "src/dmx/hal/uart.c").read_text(encoding="utf-8")
+        # A local declaration satisfies the LL marker but acquires no lock.
+        self.assertNotIn("__DECLARE_RCC_ATOMIC_ENV", source)
+        calls = r"\b(?:lp_uart_ll_(?:enable_bus_clock|reset_register|set_source_clk)|uart_ll_(?:enable_bus_clock|reset_register))\("
+        blocks = re.findall(r"PERIPH_RCC_ATOMIC\(\)\s*\{([^{}]*)\}", source)
+        self.assertTrue(blocks)
+        for block in blocks:
+            self.assertNotRegex(block, r"\b(?:return|break|goto|esp_clk_tree_enable_src)\b")
+        protected = re.findall(calls, "\n".join(blocks))
+        self.assertTrue(protected)
+        self.assertCountEqual(re.findall(calls, source), protected)
+
     def test_dmx_only_install_and_uart_filter_order(self):
         driver = (ROOT / "src/dmx/driver.c").read_text(encoding="utf-8")
         uart = (ROOT / "src/dmx/hal/uart.c").read_text(encoding="utf-8")
@@ -132,6 +145,18 @@ class DriverLifetimeSourceTests(unittest.TestCase):
         self.assertIn("pthread_create(&second", source)
         self.assertIn("assert(successes == 1)", source)
         self.assertIn("assert(!dmx_rx_pool_lease_is_valid(&pool, &alias))", source)
+
+    def test_gpio_sniffer_does_not_change_tx_progress(self):
+        source = (ROOT / "src/dmx/hal/gpio.c").read_text(encoding="utf-8")
+        isr = source.split("static void DMX_ISR_ATTR dmx_gpio_isr(", 1)[1]
+        isr = isr.split("\n}", 1)[0]
+        locked = isr.split("taskENTER_CRITICAL_ISR", 1)[1]
+        locked, unlocked = locked.split("taskEXIT_CRITICAL_ISR", 1)
+        self.assertIn("driver->dmx.status != DMX_STATUS_SENDING", locked)
+        for progress in ("IN_BREAK", "IN_MAB"):
+            self.assertIn(f"receiving && driver->dmx.progress == DMX_PROGRESS_{progress}", locked)
+        self.assertEqual(locked.count("driver->dmx.progress = DMX_"), 2)
+        self.assertNotIn("driver->dmx.progress", unlocked)
 
     def test_isr_entrypoint_is_not_publicly_declared(self):
         public_header = (ROOT / "src/rdm/include/driver.h").read_text(

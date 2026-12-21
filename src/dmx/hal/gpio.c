@@ -33,19 +33,22 @@ static void DMX_ISR_ATTR dmx_gpio_isr(void *arg) {
   dmx_driver_t *const driver = (dmx_driver_t *)arg;
   const dmx_port_t dmx_num = driver->dmx_num;
 
-  if (dmx_gpio_read(dmx_num)) {
+  const bool rising = dmx_gpio_read(dmx_num);
+  taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+  // Sniffer edges may be delivered on another core. TX owns progress from
+  // the moment the send path commits under this same lock.
+  const bool receiving = driver->dmx.status != DMX_STATUS_SENDING;
+  if (rising) {
     /* If this ISR is called on a positive edge and the current DMX frame is in
     a break and a negative edge timestamp has been recorded then a break has
     just finished. Therefore the DMX break length is able to be recorded. It can
     also be deduced that the driver is now in a DMX mark-after-break. */
 
-    if (driver->dmx.progress == DMX_PROGRESS_IN_BREAK &&
+    if (receiving && driver->dmx.progress == DMX_PROGRESS_IN_BREAK &&
         driver->sniffer.last_neg_edge_ts > -1) {
-      taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
       driver->sniffer.buffer_index = !driver->sniffer.buffer_index;
       driver->sniffer.metadata[driver->sniffer.buffer_index].break_len =
           now - driver->sniffer.last_neg_edge_ts;
-      taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
       driver->dmx.progress = DMX_PROGRESS_IN_MAB;
     }
     driver->sniffer.last_pos_edge_ts = now;
@@ -54,15 +57,14 @@ static void DMX_ISR_ATTR dmx_gpio_isr(void *arg) {
     the DMX mark-after-break has just finished. It can be recorded. Sniffer data
     is now available to be read by the user. */
 
-    if (driver->dmx.progress == DMX_PROGRESS_IN_MAB) {
-      taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+    if (receiving && driver->dmx.progress == DMX_PROGRESS_IN_MAB) {
       driver->sniffer.metadata[driver->sniffer.buffer_index].mab_len =
           now - driver->sniffer.last_pos_edge_ts;
-      taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
       driver->dmx.progress = DMX_PROGRESS_IN_DATA;
     }
     driver->sniffer.last_neg_edge_ts = now;
   }
+  taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
 }
 
 #if !CONFIG_FREERTOS_UNICORE

@@ -71,6 +71,11 @@ if compile -fno-inline -c "$R/src/dmx/io.c" -o "$B/responder_io.o" &&
   responder_test="$HERE/tests/test_responder_overflow.c"
   responder_info="$R/src/rdm/responder/rdm_info.c"
   responder_utils="$R/src/rdm/responder/utils.c"
+  run test_responder_set "$HERE/tests/test_responder_set.c" "$B/responder_io.o" \
+    "$R/src/rdm/responder.c" "$responder_utils" "$R/src/dmx/service.c" \
+    "$R/src/dmx/parameter.c" "$R/src/dmx/device.c" \
+    "$R/src/rdm/responder/dmx_setup.c" "$R/src/rdm/responder/product_info.c" \
+    "$R/src/rdm/responder/device_control.c" "$R/src/rdm/responder/discovery.c"
   run test_responder_overflow "$responder_test" "$B/responder_io.o" \
     "$R/src/rdm/responder.c" "$responder_info" "$responder_utils" \
     "$R/src/dmx/service.c" "$R/src/dmx/parameter.c"

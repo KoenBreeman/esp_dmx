@@ -268,7 +268,13 @@ static void t_timer(void) {
   CHECK(!rdm_complete_response(0, second, RDM_RESPONSE_TYPE_ACK, NULL, 0));
   uint8_t data[231]; memset(data, 0x5a, sizeof data);
   CHECK(rdm_complete_response(0, first, RDM_RESPONSE_TYPE_ACK, data, sizeof data));
+  fail_done = true;
+  CHECK(!poll(RDM_STATUS_ERROR, 0, 1));
+  CHECK(rdm_queue_size(0) == 2);
+  fail_done = false;
   CHECK(poll(RDM_STATUS_ERROR, 0, 1));
+  response(0x8051, 0, RDM_CC_SET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_NACK_REASON, 1, fault, 2);
+  CHECK(poll(RDM_STATUS_GET_LAST_MESSAGE, 0, 1));
   response(0x8051, 0, RDM_CC_SET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_NACK_REASON, 1, fault, 2);
   CHECK(poll(RDM_STATUS_ERROR, 0, 1));
   response(0x8051, 0, RDM_CC_GET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_ACK, 0, data, sizeof data);
@@ -282,7 +288,13 @@ static void t_timer(void) {
   CHECK(issue_timer(100, RDM_CC_GET_COMMAND) && !hm_driver.rdm.queue->reserved);
   CHECK(ticket && !rdm_response_pending(0, ticket));
   replace_timer = false;
+  const uint8_t one_unit[] = {0, 1};
+  CHECK(issue_timer(99, RDM_CC_GET_COMMAND));
+  response(0x8051, 0, RDM_CC_GET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_ACK_TIMER, 0, one_unit, 2);
+  CHECK(rdm_complete_response(0, ticket, RDM_RESPONSE_TYPE_ACK, NULL, 0));
+  CHECK(poll(RDM_STATUS_ERROR, 0, 1));
   CHECK(issue_timer(100, RDM_CC_GET_COMMAND));
+  response(0x8051, 0, RDM_CC_GET_COMMAND_RESPONSE, RDM_RESPONSE_TYPE_ACK_TIMER, 0, one_unit, 2);
   CHECK(rdm_response_pending(0, ticket));
   const int64_t start = hm_now_us;
   hm_now_us = start + 120000;

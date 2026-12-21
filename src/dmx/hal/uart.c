@@ -8,6 +8,7 @@
 #include "soc/clk_tree_defs.h"
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
 #include "esp_private/esp_clk_tree_common.h"
+#include "esp_private/periph_ctrl.h"
 #endif
 #endif
 
@@ -153,40 +154,55 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
     const int64_t now = dmx_timer_get_micros_since_boot();
 
     // DMX Receive ####################################################
-    if (intr_flags & DMX_INTR_RX_ALL) {
+    // Outside an RX reset, acknowledge only sampled bits so later events
+    // with different bits survive for the next ISR pass.
+    const uint32_t rx_flags = intr_flags & DMX_INTR_RX_ALL;
+    if (rx_flags) {
+      taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+      if (driver->dmx.status == DMX_STATUS_SENDING) {
+        // RX during TX must not overwrite the shared head or progress.
+        // Leave TX interrupts pending for the next snapshot.
+        dmx_uart_rxfifo_reset(dmx_num);
+        dmx_uart_clear_interrupt(dmx_num, rx_flags);
+        taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+        continue;
+      }
+
       // Handle DMX break condition FIRST (before reading data from FIFO)
       // The first received start code determines the new frame's pool kind.
       if (intr_flags & DMX_INTR_RX_BREAK) {
-        // If we were receiving data, publish the completed frame
-        int dmx_head;
-        taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-        dmx_head = driver->dmx.head;
+        const int dmx_head = driver->dmx.head;
+        const bool fifo_pending = dmx_uart_get_rxfifo_len(dmx_num) != 0;
+        const uint32_t break_flags =
+            rx_flags | dmx_uart_get_interrupt_status(dmx_num);
+        // Reset the FIFO and retire its error latches at this software
+        // boundary. The UART does not tag the latches with a frame index.
+        // Keep unsampled DATA/BREAK bits. Handle errors after W1C normally,
+        // even on the first byte of the next frame.
+        dmx_uart_rxfifo_reset(dmx_num);
+        dmx_uart_clear_interrupt(dmx_num, rx_flags | DMX_INTR_RX_ERR);
         driver->rx_dmx_at_capacity = false;
         driver->rx_request_observed_us = 0;
         driver->rx_request_sequence = 0;
-        taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-
+        BaseType_t rx_frame_published = pdFALSE;
+        uint8_t published_start_code = 0;
         if (driver->dmx.progress == DMX_PROGRESS_IN_DATA && dmx_head > 0) {
-          BaseType_t rx_frame_published = pdFALSE;
-          uint8_t published_start_code = 0;
-
-          taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-
           const uint8_t start_code = driver->rx_staging_data[0];
           dmx_err_t frame_error;
           if (dmx_head > DMX_PACKET_SIZE_MAX) {
             frame_error = DMX_ERR_IMPROPER_SLOT;
           } else if (dmx_rx_capture_is_rdm(start_code)) {
             frame_error = DMX_ERR_NOT_ENOUGH_SLOTS;
-          } else if (intr_flags & DMX_INTR_RX_FIFO_OVERFLOW) {
-            // BREAK clears all RX flags. The captured prefix may be incomplete.
+          } else if (break_flags & DMX_INTR_RX_FIFO_OVERFLOW) {
+            // The captured prefix may be incomplete after FIFO overflow.
             frame_error = DMX_ERR_UART_OVERFLOW;
           } else {
             frame_error = DMX_OK;
           }
 
-          // Learn only valid DMX lengths, not truncated RDM or overlong frames.
-          if (frame_error == DMX_OK) {
+          // FIFO bytes at BREAK have no timestamp relative to the boundary.
+          // Keep the staged prefix, but do not learn an uncertain length.
+          if (frame_error == DMX_OK && !fifo_pending) {
             driver->dmx.size = dmx_head - 1;
           }
 
@@ -220,38 +236,9 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
                                eSetValueWithOverwrite, &task_awoken);
           }
 
-          taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-
-          // Notify the receiving task only after the frame is published.
-          if (rx_frame_published) {
-            const bool rdm_frame = published_start_code == RDM_SC ||
-                published_start_code == RDM_PREAMBLE || published_start_code == RDM_DELIMITER;
-            const BaseType_t signaled = xSemaphoreGiveFromISR(
-                rdm_frame ? driver->rx_rdm_ready : driver->rx_dmx_ready,
-                &task_awoken);
-            if (signaled == pdTRUE) {
-              xSemaphoreGiveFromISR(driver->rx_mixed_ready, &task_awoken);
-              if (rdm_frame) {
-                xSemaphoreGiveFromISR(driver->rx_request_ready, &task_awoken);
-              }
-            }
-            if (!rdm_frame && signaled == pdTRUE) {
-              /* Capture callback under lock; invoke only after unlock. */
-              taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-              dmx_rx_ready_callback_t callback =
-                  driver->is_enabled ? driver->rx_ready_callback : NULL;
-              void *callback_context = driver->rx_ready_context;
-              taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-              if (callback != NULL) {
-                callback(dmx_num, callback_context, &task_awoken);
-              }
-            }
-          }
         }
 
-        // Reset for next frame; reserve only when actual data arrives.
-        taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-
+        // Arm the next capture before another core can commit TX.
         // Abort any remaining active buffer
         uint8_t active_index = driver->rx_active_index;
         if (active_index != DMX_RX_POOL_INVALID_INDEX) {
@@ -278,8 +265,32 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
         driver->dmx.head = 0;
         taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
 
-        dmx_uart_rxfifo_reset(dmx_num);
-        dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
+        // Notify the receiving task only after the frame is published.
+        if (rx_frame_published) {
+          const bool rdm_frame = published_start_code == RDM_SC ||
+              published_start_code == RDM_PREAMBLE || published_start_code == RDM_DELIMITER;
+          const BaseType_t signaled = xSemaphoreGiveFromISR(
+              rdm_frame ? driver->rx_rdm_ready : driver->rx_dmx_ready,
+              &task_awoken);
+          if (signaled == pdTRUE) {
+            xSemaphoreGiveFromISR(driver->rx_mixed_ready, &task_awoken);
+            if (rdm_frame) {
+              xSemaphoreGiveFromISR(driver->rx_request_ready, &task_awoken);
+            }
+          }
+          if (!rdm_frame && signaled == pdTRUE) {
+            /* Capture callback under lock; invoke only after unlock. */
+            taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+            dmx_rx_ready_callback_t callback =
+                driver->is_enabled ? driver->rx_ready_callback : NULL;
+            void *callback_context = driver->rx_ready_context;
+            taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+            if (callback != NULL) {
+              callback(dmx_num, callback_context, &task_awoken);
+            }
+          }
+        }
+
         continue;  // Nothing else to do on DMX break
       }
 
@@ -287,8 +298,6 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
        * No task may invalidate the active buffer during this operation. */
       uint8_t rx_index;
       int dmx_head;
-
-      taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
 
       if (!driver->is_enabled) {
         dmx_uart_rxfifo_reset(dmx_num);
@@ -342,7 +351,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
             driver->dmx.status = DMX_STATUS_IDLE;
             driver->dmx.progress = DMX_PROGRESS_STALE;
             driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
-            dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
+            dmx_uart_clear_interrupt(dmx_num, rx_flags);
             taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
             continue;
           }
@@ -372,7 +381,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           driver->dmx.progress = DMX_PROGRESS_STALE;
           driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
           dmx_uart_rxfifo_reset(dmx_num);
-          dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
+          dmx_uart_clear_interrupt(dmx_num, rx_flags);
           taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
           continue;
         }
@@ -406,28 +415,22 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
         dmx_uart_rxfifo_reset(dmx_num);
       }
 
-      dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
+      dmx_uart_clear_interrupt(dmx_num, rx_flags);
 
-      taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-
-      // Update progress if we were in BREAK or MAB state
+      // Transition and check progress under the same lock as the FIFO copy.
       if (driver->dmx.progress == DMX_PROGRESS_IN_BREAK ||
           driver->dmx.progress == DMX_PROGRESS_IN_MAB) {
-        taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-        // UART ISR cannot detect MAB so we go straight to DMX_PROGRESS_IN_DATA
         driver->dmx.progress = DMX_PROGRESS_IN_DATA;
-        taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
       }
-
-      // Guard against notifying multiple times for the same packet
       if (driver->dmx.progress != DMX_PROGRESS_IN_DATA) {
+        taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
         continue;
       }
 
       // Process the data depending on the type of packet that was received
       dmx_err_t err;
       int rdm_type;
-      bool packet_is_complete;
+      bool packet_is_complete = false;
       bool dmx_full_frame = false;
       if (intr_flags & DMX_INTR_RX_ERR) {
         rdm_type = RDM_TYPE_IS_NOT_RDM;
@@ -437,7 +440,10 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
                   : DMX_ERR_IMPROPER_SLOT;
       } else {
         // An empty FIFO interrupt must not classify stale staging data.
-        if (dmx_head <= 0) continue;
+        if (dmx_head <= 0) {
+          taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+          continue;
+        }
         // Determine the type of the packet that was received
         const uint8_t sc = driver->rx_staging_data[0];  // DMX start-code.
         if (sc == RDM_SC) {
@@ -446,10 +452,8 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           rdm_type = RDM_TYPE_IS_DISCOVERY;
         } else {
           rdm_type = RDM_TYPE_IS_NOT_RDM;
-          taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
           // Get the best resolution on the controller EOP timestamp
           driver->dmx.controller_eop_timestamp = now;
-          taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
         }
 
         /* Do not reprogram the shared TX/start timer on RX classification.
@@ -487,7 +491,6 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           rdm_header_t temp_header;
           if (bad_delimiter ||
               !rdm_read_header_isr(dmx_num, (size_t)dmx_head, &temp_header)) {
-            taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
             const bool expected_dub = driver->is_controller &&
                 driver->controller_owner != NULL &&
                 driver->dmx.last_controller_pid == RDM_PID_DISC_UNIQUE_BRANCH &&
@@ -501,7 +504,6 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
                 driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
               }
             }
-            taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
             if (expected_dub) {
               /* Recognizable malformed DUB data is evidence of activity,
                * not a valid UID and not proof of an electrical collision.
@@ -528,29 +530,36 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
                      (msg_len = driver->rx_staging_data[2]) < sizeof(rdm_header_t)) {
             rdm_type = RDM_TYPE_IS_NOT_RDM;
             // Abort active pool buffer if one is reserved
-            taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
             uint8_t active_index = driver->rx_active_index;
             if (active_index != DMX_RX_POOL_INVALID_INDEX) {
               dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
               driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
             }
-            taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
             continue;
           } else if (dmx_head < msg_len + 2) {
             packet_is_complete = false;
             break;
           } else {
             rdm_header_t temp_header;
-            if (!rdm_read_header_isr(dmx_num, (size_t)dmx_head, &temp_header)) {
+            taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+            const bool valid_header =
+                rdm_read_header_isr(dmx_num, (size_t)dmx_head, &temp_header);
+            taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+            // Staging is ISR-private. The shared capture can still end
+            // while decoding, through TX commit or task-side turnaround.
+            if (driver->dmx.status == DMX_STATUS_SENDING ||
+                driver->dmx.progress != DMX_PROGRESS_IN_DATA ||
+                driver->dmx.head != dmx_head) {
+              break;
+            }
+            if (!valid_header) {
               rdm_type = RDM_TYPE_IS_NOT_RDM;
               // Abort active pool buffer if one is reserved
-              taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
               uint8_t active_index = driver->rx_active_index;
               if (active_index != DMX_RX_POOL_INVALID_INDEX) {
                 dmx_rx_pool_abort_active_isr(&driver->rx_pool, active_index);
                 driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
               }
-              taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
               continue;
             } else {
               bool responder_sent_last;
@@ -573,20 +582,14 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
               }
 
               if (!responder_sent_last) {
-                taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
                 driver->dmx.controller_eop_timestamp = now;
                 driver->rx_request_observed_us = now;
                 driver->dmx.last_controller_pid = bswap16(*pid);
-                taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
               } else {
-                taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
                 driver->dmx.last_responder_pid = bswap16(*pid);
-                taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
               }
 
-              taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
               driver->dmx.responder_sent_last = responder_sent_last;
-              taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
               packet_is_complete = true;
               break;
             }
@@ -594,7 +597,6 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
         } else {
           // Parse a standard DMX packet
           // TODO: verify that a data collision hasn't happened
-          taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
           driver->dmx.last_controller_pid = 0;
           driver->dmx.responder_sent_last = false;
           /* A BREAK-armed, non-RDM frame has no further legal data slots at
@@ -604,19 +606,18 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           dmx_full_frame = dmx_head == DMX_PACKET_SIZE_MAX &&
               driver->dmx.status == DMX_STATUS_RECEIVING &&
               !dmx_rx_capture_is_rdm(driver->rx_staging_data[0]);
-          taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
           packet_is_complete = dmx_full_frame;
           break;
         }
       }
 
       if (!packet_is_complete) {
+        taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
         continue;
       }
       // Publish to pool if buffer is active, else keep in fallback buffer
       BaseType_t rx_frame_published = pdFALSE;
 
-      taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
       rx_index = driver->rx_active_index;
       uint8_t start_code = driver->rx_staging_data[0];
 
@@ -691,6 +692,12 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
     // DMX Transmit #####################################################
     else if (intr_flags & DMX_INTR_TX_DATA) {
+      taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+      if (driver->dmx.status != DMX_STATUS_SENDING) {
+        dmx_uart_clear_interrupt(dmx_num, DMX_INTR_TX_DATA);
+        taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+        continue;
+      }
       // Write data to the UART and clear the interrupt
       int write_len = driver->dmx.size - driver->dmx.head;
       dmx_uart_write_txfifo(dmx_num, &driver->dmx.data[driver->dmx.head],
@@ -702,6 +709,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
       if (driver->dmx.head == driver->dmx.size) {
         dmx_uart_disable_interrupt(dmx_num, DMX_INTR_TX_DATA);
       }
+      taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
     } else if (intr_flags & DMX_INTR_TX_DONE) {
       // Disable write interrupts and clear the interrupt
       dmx_uart_disable_interrupt(dmx_num, DMX_INTR_TX_ALL);
@@ -776,8 +784,6 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 }
 
 bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
-  int __DECLARE_RCC_ATOMIC_ENV __attribute__((unused));
-
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
 
   if (uart->peripheral_enabled || uart->clock_source_acquired) {
@@ -793,20 +799,27 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
   if (uart->is_lp) {
     const int lp_num = uart->num - SOC_UART_HP_NUM;
 
-    lp_uart_ll_enable_bus_clock(lp_num, true);
-    lp_uart_ll_set_source_clk(
-        uart->dev, (soc_periph_lp_uart_clk_src_t)LP_UART_SCLK_DEFAULT);
+    // Keep clock-tree calls and failure returns outside the RCC lock.
+    PERIPH_RCC_ATOMIC() {
+      lp_uart_ll_enable_bus_clock(lp_num, true);
+      lp_uart_ll_set_source_clk(
+          uart->dev, (soc_periph_lp_uart_clk_src_t)LP_UART_SCLK_DEFAULT);
+    }
 
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
     if (esp_clk_tree_enable_src(
             (soc_module_clk_t)LP_UART_SCLK_DEFAULT, true) != ESP_OK) {
-      lp_uart_ll_enable_bus_clock(lp_num, false);
+      PERIPH_RCC_ATOMIC() {
+        lp_uart_ll_enable_bus_clock(lp_num, false);
+      }
       return false;
     }
     uart->clock_source_acquired = true;
 #endif
 
-    lp_uart_ll_reset_register(lp_num);
+    PERIPH_RCC_ATOMIC() {
+      lp_uart_ll_reset_register(lp_num);
+    }
 
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
     lp_uart_ll_sclk_enable(lp_num);
@@ -815,8 +828,10 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
 #endif
   {
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
-    uart_ll_enable_bus_clock((uart_port_t)uart->num, true);
-    uart_ll_reset_register((uart_port_t)uart->num);
+    PERIPH_RCC_ATOMIC() {
+      uart_ll_enable_bus_clock((uart_port_t)uart->num, true);
+      uart_ll_reset_register((uart_port_t)uart->num);
+    }
     uart_ll_set_sclk(uart->dev, UART_SCLK_DEFAULT);
     uart_ll_sclk_enable(uart->dev);
 #else
@@ -903,8 +918,6 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
 }
 
 bool dmx_uart_isr_quiesce(dmx_port_t dmx_num) {
-  int __DECLARE_RCC_ATOMIC_ENV __attribute__((unused));
-
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
 
   if (uart->isr_handle != NULL) {
@@ -923,8 +936,6 @@ bool dmx_uart_isr_quiesce(dmx_port_t dmx_num) {
 }
 
 bool dmx_uart_deinit(dmx_port_t dmx_num) {
-  int __DECLARE_RCC_ATOMIC_ENV __attribute__((unused));
-
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
 
   if (!dmx_uart_isr_quiesce(dmx_num)) {
@@ -941,13 +952,17 @@ bool dmx_uart_deinit(dmx_port_t dmx_num) {
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
       lp_uart_ll_sclk_disable(lp_num);
 #endif
-      lp_uart_ll_enable_bus_clock(lp_num, false);
+      PERIPH_RCC_ATOMIC() {
+        lp_uart_ll_enable_bus_clock(lp_num, false);
+      }
     } else
 #endif
     {
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
       uart_ll_sclk_disable(uart->dev);
-      uart_ll_enable_bus_clock((uart_port_t)uart->num, false);
+      PERIPH_RCC_ATOMIC() {
+        uart_ll_enable_bus_clock((uart_port_t)uart->num, false);
+      }
 #else
       periph_module_disable((periph_module_t)(uart->num + 1));
 #endif

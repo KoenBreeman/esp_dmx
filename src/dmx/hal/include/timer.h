@@ -122,7 +122,7 @@ void dmx_timer_cancel(dmx_port_t dmx_num, dmx_timer_phase_t phase);
  *
  * @return The number of microseconds since boot.
  */
-int64_t dmx_timer_get_micros_since_boot();
+int64_t dmx_timer_get_micros_since_boot(void);
 
 #ifdef __cplusplus
 }

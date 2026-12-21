@@ -320,7 +320,65 @@ static void t_break_overflow_consumer(void) {
   settle();
 }
 
+static void t_rx_boundaries_and_waits(void) {
+  const size_t slots[] = {0, 1, 24, 25, 511, 512, 24, 1};
+  for (int mode = 0; mode <= 1; ++mode) {
+    hm_reset(mode != 0);
+    dmx_packet_t p = {0};
+    isr_break();
+    for (size_t i = 0; i < sizeof(slots) / sizeof(slots[0]); ++i) {
+      const size_t n = slots[i];
+      isr_byte(0);
+      for (size_t j = 0; j < n; ++j) {
+        if (j == n / 2) {
+          hm_now_us += 500000;  // A legal MARK, not end of packet.
+          CHECK(!dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 1));
+          CHECK(p.err == DMX_ERR_TIMEOUT && !hm_dm.count);
+        }
+        isr_byte((uint8_t)(j + 1));
+      }
+      if (n < 512) {
+        CHECK(!dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 0));
+        hm_now_us += 1300;
+        isr_break();
+      }
+      CHECK(dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 0) == n + 1);
+      CHECK(p.err == DMX_OK && hm_driver.dmx.size == n);
+      uint8_t bytes[DMX_PACKET_SIZE_MAX];
+      assert(dmx_read_offset(0, 0, bytes, sizeof bytes) == n + 1);
+      CHECK(bytes[0] == 0 && bytes[n] == (uint8_t)n);
+      if (n == 512) isr_break();
+      CHECK(!dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 0));
+      settle();
+    }
+    CHECK(!POOL.dropped_total);
+  }
+}
+
+static void t_silence_is_not_completion(void) {
+  hm_reset(false);
+  isr_dmx_frame(24, 0x11);
+  const int64_t start = hm_driver.rx_start_observed_us;
+  const uint8_t active = hm_driver.rx_active_index;
+  dmx_packet_t p = {0};
+  for (int delta = -1; delta <= 1; ++delta) {
+    hm_now_us = start + 1250000 + delta;
+    CHECK(!dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 0));
+    CHECK(p.err == DMX_ERR_TIMEOUT && !hm_dm.count && !POOL.dmx_ready.count);
+    CHECK(hm_driver.rx_active_index == active);
+  }
+  // The next BREAK delimits the old prefix. It is not a new update.
+  isr_break();
+  CHECK(dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 0) == 25);
+  CHECK(!hm_dm.count && !POOL.dmx_ready.count);
+  isr_byte(0); isr_byte(0x66); isr_break();
+  CHECK(dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 0) == 2 && p.err == DMX_OK);
+  settle();
+}
+
 int main(void) {
+  TF_RUN(t_rx_boundaries_and_waits);
+  TF_RUN(t_silence_is_not_completion);
   TF_RUN(t_break_overflow_consumer);
   TF_RUN(t_dub_bad_prefix_not_dmx);
   TF_RUN(t_dub_with_full_dmx_queue);

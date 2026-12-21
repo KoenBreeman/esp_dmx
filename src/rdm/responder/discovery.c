@@ -44,8 +44,11 @@ static size_t rdm_rhd_discovery(dmx_port_t dmx_num,
   } else {
     // Set or unset the mute parameter
     const uint8_t set_mute = (header->pid == RDM_PID_DISC_MUTE);
-    dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, header->pid, &set_mute,
-                      sizeof(set_mute));
+    if (dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, header->pid, &set_mute,
+                          sizeof(set_mute)) != sizeof(set_mute)) {
+      // Discovery does not allow a hardware-fault NACK.
+      return 0;
+    }
 
     // Get the binding UID of this device
     int num_ports = 0;

@@ -201,7 +201,10 @@ static void t_b_outcome_table(void) {
   CHECK(a.type == RDM_RESPONSE_TYPE_ACK && uid48(&a.src_uid) == U); settle();                                                 /* valid */
   for (int v = 0; v < 4; ++v) {                                                                                               /* bad frames */
     sim_reset(); n = disc_response_build(r, 7, UID);
-    if (v == 0) r[8] = 0x11; if (v == 1) r[n - 1] ^= 0x80; if (v == 2) r[7] = 0x11; if (v == 3) { memset(r, 0xFE, 8); }
+    if (v == 0) r[8] = 0x11;
+    if (v == 1) r[n - 1] ^= 0x80;
+    if (v == 2) r[7] = 0x11;
+    if (v == 3) { memset(r, 0xFE, 8); }
     dub_forced(r, n, 0, -1); a = do_dub(0, 0xffffffffffffull);
     CHECK(a.type == RDM_RESPONSE_TYPE_INVALID && a.err == DMX_ERR_IMPROPER_SLOT); settle();
   }

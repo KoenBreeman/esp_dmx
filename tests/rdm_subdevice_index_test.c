@@ -414,6 +414,27 @@ static void scale_matrix(void) {
   const unsigned counts[] = {104, 256, 512};
   for (unsigned i = 0; i < sizeof counts / sizeof counts[0]; ++i) {
     const unsigned count = counts[i];
+    for (unsigned sparse = 0; sparse <= 1; ++sparse) {
+      bool present[513] = {false};
+      for (unsigned j = 0; j < count; ++j) {
+        unsigned address = sparse ? 1 + j * 511 / (count - 1) : j + 1;
+        assert(dmx_device_add(0, address));
+        present[address] = true;
+      }
+      const unsigned capacities[] = {0, 104, 512};
+      for (unsigned k = 0; k < sizeof capacities / sizeof *capacities; ++k) {
+        assert(dmx_sub_device_set_index_capacity(0, capacities[k]));
+        for (unsigned addr = 1; addr <= 512; ++addr) {
+          dmx_device_t *found = dmx_device_get(0, addr);
+          assert((found != NULL) == present[addr]);
+          if (found) assert(found->num == addr);
+        }
+      }
+      for (unsigned addr = 1; addr <= 512; ++addr)
+        if (present[addr]) assert(dmx_device_remove(0, addr));
+      assert(dmx_sub_device_set_index_capacity(0, 0));
+      assert(!live_bytes && !live_blocks && !guards);
+    }
     for (unsigned indexed = 0; indexed <= 1; ++indexed) {
       scale_registry(count, 8, indexed, 4);
       scale_registry(count, 8, indexed, count);
@@ -463,8 +484,9 @@ size_t rdm_write_ack(dmx_port_t port, const rdm_header_t *header,
 }
 size_t rdm_write_nack_reason(dmx_port_t port, const rdm_header_t *header,
                              rdm_nr_t reason) {
-  (void)port; (void)header; (void)reason;
-  abort();
+  (void)port; (void)header;
+  assert(reason == RDM_NR_FORMAT_ERROR);
+  return 28;
 }
 
 static void repeated_registration(void) {
@@ -518,6 +540,13 @@ static void repeated_registration(void) {
 }
 
 int main(void) {
+  rdm_parameter_definition_t sensor_definition = {0};
+  rdm_header_t malformed = {.cc = RDM_CC_GET_COMMAND, .pdl = 2};
+  assert(rdm_rhd_get_sensor_definition(0, &sensor_definition, &malformed, NULL) == 28);
+  assert(rdm_rhd_get_set_sensor_value(0, &sensor_definition, &malformed, NULL) == 28);
+  malformed.cc = RDM_CC_SET_COMMAND;
+  malformed.pdl = 0;
+  assert(rdm_rhd_set_record_sensors(0, &sensor_definition, &malformed, NULL) == 28);
   dmx_driver_t a = {0}, b = {0};
   assert(!dmx_sub_device_set_index_capacity(0, 4));
   dmx_driver[0] = &a;

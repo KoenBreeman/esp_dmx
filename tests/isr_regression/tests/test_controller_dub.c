@@ -13,6 +13,8 @@
 enum dub_case { SILENCE, VALID, BAD_MASK, BAD_CHECKSUM, BAD_DELIMITER,
                 OUT_OF_RANGE, UNRELATED_RDM,
                 NORMAL_TIMER, NORMAL_TIMER_BAD_PDL, NORMAL_NACK, NORMAL_OVERFLOW, NORMAL_WRONG_PID,
+                NORMAL_WRONG_CC, NORMAL_WRONG_SUB, NORMAL_PREVIOUS_TN,
+                NORMAL_WRONG_SRC, NORMAL_WRONG_DEST, NORMAL_STALE_THEN_CURRENT,
                 QUEUE_GET, QUEUE_EMPTY, QUEUE_SET, QUEUE_OVERFLOW, QUEUE_WRONG_TN, QUEUE_WRONG_UID,
                 QUEUE_TIMER, QUEUE_NACK, QUEUE_BAD_NACK, QUEUE_FOREIGN_TIMER,
                 QUEUE_BAD_DEST, QUEUE_BAD_SUB, QUEUE_GET_ALL, QUEUE_SET_ALL };
@@ -86,6 +88,10 @@ static void inject_normal_response(void) {
     type = RDM_RESPONSE_TYPE_NACK_REASON;
   } else if (scenario == NORMAL_WRONG_PID) {
     reply_pid = RDM_PID_DEVICE_INFO;
+  } else if (scenario == NORMAL_WRONG_CC) {
+    cc = RDM_CC_SET_COMMAND_RESPONSE;
+  } else if (scenario == NORMAL_WRONG_SUB) {
+    ++sub_device;
   }
   uint8_t frame[260];
   const size_t len = rdm_build(frame, pdl, cc, false, reply_pid);
@@ -94,8 +100,12 @@ static void inject_normal_response(void) {
   frame[15] = request[15]; frame[16] = type; frame[17] = 3;
   frame[18] = sub_device >> 8; frame[19] = sub_device;
   if (scenario == QUEUE_WRONG_TN) ++frame[15];
-  if (scenario == QUEUE_BAD_DEST) frame[8] ^= 1;
-  if (scenario == QUEUE_WRONG_UID) frame[14] ^= 1;
+  if (scenario == NORMAL_PREVIOUS_TN) {
+    CHECK(frame[15] == 0);
+    --frame[15];
+  }
+  if (scenario == QUEUE_BAD_DEST || scenario == NORMAL_WRONG_DEST) frame[8] ^= 1;
+  if (scenario == QUEUE_WRONG_UID || scenario == NORMAL_WRONG_SRC) frame[14] ^= 1;
   if (pdl > 0) frame[24] = 0;
   if (pdl > 1) frame[25] = scenario == NORMAL_TIMER ? 20 : 2;
   if (pdl > 2) for (size_t i = 2; i < pdl; ++i) frame[24 + i] = (uint8_t)i;
@@ -104,6 +114,16 @@ static void inject_normal_response(void) {
   frame[len - 2] = checksum >> 8; frame[len - 1] = checksum;
   TaskHandle_t owner = hm_driver.controller_owner;
   isr_tx_done(false); hm_driver.controller_owner = owner;
+  if (scenario == NORMAL_STALE_THEN_CURRENT) {
+    uint8_t stale[260];
+    memcpy(stale, frame, len);
+    stale[15] = (uint8_t)(frame[15] - 1);
+    stale[25] = 77;
+    unsigned sum = 0;
+    for (size_t i = 0; i < len - 2; ++i) sum += stale[i];
+    stale[len - 2] = sum >> 8; stale[len - 1] = sum;
+    isr_break(); isr_bytes(stale, len);
+  }
   isr_break(); isr_bytes(frame, len);
 }
 
@@ -169,11 +189,12 @@ static void test_normal_responses(void) {
   const rdm_uid_t dest = {0x05e0, 0x01020304};
   const rdm_request_t request = {.dest_uid = &dest, .sub_device = 0,
       .cc = RDM_CC_GET_COMMAND, .pid = RDM_PID_DMX_START_ADDRESS};
-  for (int c = NORMAL_TIMER; c <= NORMAL_WRONG_PID; ++c) {
+  for (int c = NORMAL_TIMER; c <= NORMAL_STALE_THEN_CURRENT; ++c) {
     hm_reset(false); scenario = (enum dub_case)c; sent = 0;
+    if (c == NORMAL_PREVIOUS_TN) hm_driver.rdm.tn = 0;
     rdm_ack_t ack = {0}; uint8_t data[231] = {0};
     const size_t result = rdm_send_request(0, &request, "b", data, sizeof data, &ack);
-    CHECK(sent == 1 && result == 0);
+    CHECK(sent == 1 && result == (c == NORMAL_STALE_THEN_CURRENT ? 2u : 0u));
     if (c == NORMAL_TIMER) {
       CHECK(ack.type == RDM_RESPONSE_TYPE_ACK_TIMER && ack.err == DMX_OK);
       CHECK(ack.timer == dmx_ms_to_ticks(2000));
@@ -183,6 +204,8 @@ static void test_normal_responses(void) {
     } else if (c == NORMAL_OVERFLOW) {
       CHECK(ack.type == RDM_RESPONSE_TYPE_ACK_OVERFLOW && ack.err == DMX_OK);
       CHECK(ack.pdl == 231 && data[230] == 230);
+    } else if (c == NORMAL_STALE_THEN_CURRENT) {
+      CHECK(ack.type == RDM_RESPONSE_TYPE_ACK && ack.err == DMX_OK && data[1] == 2);
     } else {
       CHECK(ack.type == RDM_RESPONSE_TYPE_NONE && ack.err == DMX_ERR_TIMEOUT);
     }

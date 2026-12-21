@@ -106,17 +106,43 @@ void rdm_set_boot_loader(dmx_port_t dmx_num) {
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 }
 
+static size_t read_simple_set(dmx_port_t port, const dmx_rx_lease_t *lease,
+                              const char *format, uint8_t *pd, size_t pdl) {
+  const bool ascii = format != NULL &&
+      (strcmp(format, "a") == 0 || strcmp(format, "a$") == 0);
+  if (pdl > RDM_PD_SIZE_MAX || (ascii && pdl >= RDM_ASCII_SIZE_MAX)) return 0;
+  pd[0] = 0;
+  if (rdm_read_pd_with_lease(port, lease, format, pd, pdl + ascii) != pdl)
+    return 0;
+  if (ascii) {
+    pd[pdl] = 0;
+    return strlen((const char *)pd) + 1;
+  }
+  return pdl;
+}
+
 size_t rdm_simple_response_handler(dmx_port_t dmx_num,
                                    const rdm_parameter_definition_t *definition,
                                    const rdm_header_t *header,
                                    const dmx_rx_lease_t *lease) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
-  const char *format;
+  const char *format = definition->set.request.format;
+  if (header->cc == RDM_CC_SET_COMMAND && format != NULL &&
+      ((strcmp(format, "b$") == 0 && header->pdl != 1) ||
+       (strcmp(format, "w$") == 0 && header->pdl != 2) ||
+       (strcmp(format, "d$") == 0 && header->pdl != 4))) {
+    return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
+  }
   if (header->sub_device != RDM_SUB_DEVICE_ALL) {
     // Ensure the sub-device exists
     if (!dmx_sub_device_exists(dmx_num, header->sub_device)) {
       return rdm_write_nack_reason(dmx_num, header,
                                    RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+    }
+
+    if (header->cc == RDM_CC_GET_COMMAND &&
+        definition->get.request.format == NULL && header->pdl != 0) {
+      return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
     }
 
     // For subdevices, clone the parameter from root on first access
@@ -145,8 +171,14 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
       // Get the parameter from the request and write it to the RDM driver
       uint8_t pd[231];
       format = definition->set.request.format;
-      size_t size = rdm_read_pd_with_lease(dmx_num, lease, format, pd, header->pdl);
-      dmx_parameter_set(dmx_num, header->sub_device, header->pid, pd, size);
+      size_t size = read_simple_set(dmx_num, lease, format, pd, header->pdl);
+      if (size == 0 ||
+          size > dmx_parameter_size(dmx_num, header->sub_device, header->pid)) {
+        return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
+      }
+      if (dmx_parameter_set(dmx_num, header->sub_device, header->pid, pd, size) != size) {
+        return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
+      }
       return rdm_write_ack(dmx_num, header, NULL, NULL, 0);
     }
 
@@ -162,7 +194,7 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
     // Only update devices that actually have the parameter defined
     uint8_t pd[231];
     format = definition->set.request.format;
-    size_t size = rdm_read_pd_with_lease(dmx_num, lease, format, pd, header->pdl);
+    size_t size = read_simple_set(dmx_num, lease, format, pd, header->pdl);
     if (size == 0) {
       return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
     }
@@ -171,7 +203,7 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
     dmx_parameter_t *root_entry =
         dmx_parameter_get_entry(dmx_num, RDM_SUB_DEVICE_ROOT, header->pid);
 
-    if (root_entry == NULL) {
+    if (root_entry == NULL || root_entry->data == NULL || size > root_entry->size) {
       return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
     }
 

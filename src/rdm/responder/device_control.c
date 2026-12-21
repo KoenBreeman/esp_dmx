@@ -9,22 +9,26 @@ static size_t rdm_rhd_set_reset_device(
     const rdm_header_t *header, const dmx_rx_lease_t *lease) {
   // Verify the reset state is valid
   uint8_t reset;
-  if (!rdm_read_pd_with_lease(dmx_num, lease, definition->set.request.format, &reset,
-                   sizeof(reset))) {
+  if (header->pdl != sizeof(reset) ||
+      rdm_read_pd_with_lease(dmx_num, lease, definition->set.request.format,
+                             &reset, sizeof(reset)) != sizeof(reset)) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
   }
   if (reset != RDM_RESET_TYPE_WARM && reset != RDM_RESET_TYPE_COLD) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_DATA_OUT_OF_RANGE);
   }
 
-  // Set the mute type
-  dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, header->pid, &reset,
-                    sizeof(reset));
-
-  // This parameter clears the mute flag
+  // RESET must also clear the discovery mute flag. Check that the mute
+  // storage exists before recording the reset request.
   const uint8_t mute = 0;
-  dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, RDM_PID_DISC_MUTE, &mute,
-                    sizeof(mute));
+  if (dmx_parameter_get_data(dmx_num, RDM_SUB_DEVICE_ROOT, RDM_PID_DISC_MUTE) == NULL ||
+      dmx_parameter_size(dmx_num, RDM_SUB_DEVICE_ROOT, RDM_PID_DISC_MUTE) < sizeof(mute) ||
+      dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, header->pid, &reset,
+                         sizeof(reset)) != sizeof(reset) ||
+      dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, RDM_PID_DISC_MUTE, &mute,
+                         sizeof(mute)) != sizeof(mute)) {
+    return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
+  }
 
   return rdm_write_ack(dmx_num, header, NULL, NULL, 0);
 }

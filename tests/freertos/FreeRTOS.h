@@ -40,7 +40,7 @@ typedef uint32_t portMUX_TYPE;
 #define portEXIT_CRITICAL_ISR(lock)    ((void)(lock))
 #define taskENTER_CRITICAL(lock)       portENTER_CRITICAL(lock)
 #define taskEXIT_CRITICAL(lock)        portEXIT_CRITICAL(lock)
-#define portYIELD_FROM_ISR()
+#define portYIELD_FROM_ISR() ((void)0)
 
 typedef enum {
   eNoAction = 0,

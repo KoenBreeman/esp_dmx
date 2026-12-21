@@ -18,6 +18,11 @@ TickType_t hm_ticks;
 unsigned hm_crit_enters, hm_timer_stops, hm_callbacks;
 void (*hm_on_wait)(void);
 void (*hm_on_mutex_acquired)(void);
+void (*hm_on_dmx_ready)(void);
+uint32_t hm_before_clear;
+uint32_t hm_after_snapshot;
+uint32_t hm_after_clear;
+uint8_t hm_irq_byte;
 uint32_t hm_hw_status; uint8_t hm_fifo[1024]; int hm_fifo_len, hm_rts = 1;
 
 void hm_reset(bool dmx_only) {
@@ -37,9 +42,14 @@ void hm_reset(bool dmx_only) {
   hm_driver.dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
   hm_driver.dmx.progress = DMX_PROGRESS_STALE;
   hm_driver.dmx.size = DMX_PACKET_SIZE_MAX;
+  hm_before_clear = 0;
+  hm_after_snapshot = 0;
+  hm_after_clear = 0;
+  hm_irq_byte = 0;
   hm_hw_status = 0; hm_fifo_len = 0; hm_rts = 1; hm_now_us = 1000; hm_ticks = 0;
   hm_crit_enters = hm_timer_stops = hm_callbacks = 0; hm_mutex_busy = false; hm_on_wait = NULL;
   hm_on_mutex_acquired = NULL;
+  hm_on_dmx_ready = NULL;
 }
 
 /* ---- FreeRTOS ---- */
@@ -68,7 +78,16 @@ BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t m) {
 BaseType_t xSemaphoreGive(SemaphoreHandle_t h) {
   struct hm_sem *s = h; if (s->count == s->max) return pdFALSE; ++s->count; return pdTRUE;
 }
-BaseType_t xSemaphoreGiveFromISR(SemaphoreHandle_t h, BaseType_t *w) { (void)w; return xSemaphoreGive(h); }
+BaseType_t xSemaphoreGiveFromISR(SemaphoreHandle_t h, BaseType_t *w) {
+  (void)w;
+  BaseType_t result = xSemaphoreGive(h);
+  if (result == pdTRUE && h == &hm_dm && hm_on_dmx_ready) {
+    void (*hook)(void) = hm_on_dmx_ready;
+    hm_on_dmx_ready = NULL;
+    hook();
+  }
+  return result;
+}
 BaseType_t xSemaphoreTake(SemaphoreHandle_t h, TickType_t wait) {
   struct hm_sem *s = h;
   if (wait > 0 && !s->count && hm_on_wait) { void (*k)(void) = hm_on_wait; hm_on_wait = NULL; k(); }
@@ -98,8 +117,29 @@ unsigned hm_break_count;
 void dmx_timer_set_counter(dmx_port_t p, uint64_t c) { (void)p; hm_timer_counter = c; }
 void dmx_timer_set_alarm(dmx_port_t p, uint64_t a, bool r) { (void)p; hm_timer_alarm = a; (void)r; }
 /* ---- fake UART ---- */
-int dmx_uart_get_interrupt_status(dmx_port_t p) { (void)p; return (int)hm_hw_status; }
-void dmx_uart_clear_interrupt(dmx_port_t p, int m) { (void)p; hm_hw_status &= ~(uint32_t)m; }
+int dmx_uart_get_interrupt_status(dmx_port_t p) {
+  (void)p;
+  const uint32_t snapshot = hm_hw_status;
+  hm_hw_status |= hm_after_snapshot;
+  hm_after_snapshot = 0;
+  return (int)snapshot;
+}
+void dmx_uart_clear_interrupt(dmx_port_t p, int m) {
+  (void)p;
+  if (hm_before_clear & DMX_INTR_RX_DATA) {
+    assert(hm_fifo_len == 0);
+    hm_fifo[hm_fifo_len++] = hm_irq_byte;
+  }
+  hm_hw_status |= hm_before_clear;
+  hm_before_clear = 0;
+  hm_hw_status &= ~(uint32_t)m;
+  if (hm_after_clear & DMX_INTR_RX_DATA) {
+    assert(hm_fifo_len == 0);
+    hm_fifo[hm_fifo_len++] = hm_irq_byte;
+  }
+  hm_hw_status |= hm_after_clear;
+  hm_after_clear = 0;
+}
 void dmx_uart_enable_interrupt(dmx_port_t p, int m) { (void)p; (void)m; }
 void dmx_uart_disable_interrupt(dmx_port_t p, int m) { (void)p; (void)m; }
 uint32_t dmx_uart_get_rxfifo_len(dmx_port_t p) { (void)p; return (uint32_t)hm_fifo_len; }

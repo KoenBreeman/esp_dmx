@@ -107,7 +107,7 @@ static void nack(rdm_nr_t reason) {
   CHECK((((uint16_t)hm_driver.dmx.data[24] << 8) | hm_driver.dmx.data[25]) == reason);
 }
 static void t_pages(void) {
-  const size_t cases[] = {0, 1, 104, 115, 116, 230, 231, 512};
+  const size_t cases[] = {0, 1, 104, 114, 115, 116, 230, 231, 512};
   for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
     size_t count = cases[k]; reset(count);
     uint16_t local[514]; memset(local, 0xFF, sizeof local);
@@ -165,7 +165,12 @@ static void t_failure(void) {
   nack(RDM_NR_HARDWARE_FAULT);
   assert(rdm_definition_set(0, 0, RDM_PID_SUPPORTED_PARAMETERS, normal_def));
   page(0, 9, 1, 115, 115, true);
-  page(0, 9, 1, 230, 1, false);
+  fail_done = true;
+  CHECK(!request(RDM_PID_SUPPORTED_PARAMETERS, 0, 9, 1, 0));
+  fail_done = false;
+  page(0, 8, 1, 0, 115, true);
+  page(0, 8, 1, 115, 115, true);
+  page(0, 8, 1, 230, 1, false);
   cleanup();
 }
 static void t_lifecycle(void) {

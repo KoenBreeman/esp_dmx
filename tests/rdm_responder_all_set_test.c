@@ -43,6 +43,7 @@ static uint8_t request_data[2] = {0xA5, 0x5A};
 static size_t read_size = sizeof(request_data);
 static unsigned int set_calls;
 static unsigned int fail_on_set_call;
+static unsigned int fail_clone_device = DEVICE_COUNT;
 static unsigned int mutation_count;
 static rdm_nr_t written_nack;
 static const rdm_parameter_definition_t shared_definition;
@@ -118,6 +119,7 @@ bool dmx_parameter_add(dmx_port_t port, dmx_device_num_t device, rdm_pid_t pid,
                        int type, void *data, size_t size) {
   (void)port;
   assert(device < DEVICE_COUNT && parameter_counts[device] < 2);
+  if (device == fail_clone_device) return false;
   dmx_parameter_t *entry = &parameters[device][parameter_counts[device]++];
   memset(entry, 0, sizeof(*entry));
   entry->pid = pid;
@@ -187,6 +189,42 @@ static size_t all_set(void) {
 }
 
 int main(void) {
+  reset();
+  uint8_t original[2] = {4, 5};
+  add_parameter(0, original, sizeof original, DMX_PARAMETER_TYPE_STATIC);
+  rdm_header_t direct = {.cc = RDM_CC_SET_COMMAND, .pid = TEST_PID, .pdl = 2};
+  fail_on_set_call = 1;
+  assert(rdm_simple_response_handler(0, &shared_definition, &direct, NULL) == 26);
+  assert(written_nack == RDM_NR_HARDWARE_FAULT && !mutation_count);
+  assert(original[0] == 4 && original[1] == 5);
+  direct.cc = RDM_CC_GET_COMMAND;
+  assert(rdm_simple_response_handler(0, &shared_definition, &direct, NULL) == 26);
+  assert(written_nack == RDM_NR_FORMAT_ERROR);
+  direct.cc = RDM_CC_SET_COMMAND;
+  rdm_parameter_definition_t fixed_word = shared_definition;
+  fixed_word.set.request.format = "w$";
+  direct.pdl = 1;
+  assert(rdm_simple_response_handler(0, &fixed_word, &direct, NULL) == 26);
+  assert(written_nack == RDM_NR_FORMAT_ERROR && set_calls == 1);
+  rdm_parameter_definition_t label = shared_definition;
+  label.set.request.format = "a";
+  read_size = 1;
+  assert(rdm_simple_response_handler(0, &label, &direct, NULL) == 24);
+  assert(original[0] == request_data[0] && original[1] == 0);
+  direct.pdl = read_size = 0;
+  assert(rdm_simple_response_handler(0, &label, &direct, NULL) == 24);
+  assert(original[0] == 0);
+
+  reset();
+  add_parameter(0, original, sizeof original, DMX_PARAMETER_TYPE_STATIC);
+  devices[2] = devices[3] = devices[4] = true;
+  fail_clone_device = 3;
+  assert(all_set() == 26 && written_nack == RDM_NR_HARDWARE_FAULT);
+  assert(mutation_count == 2 && !memcmp(original, request_data, sizeof original));
+  assert(!memcmp(parameters[2][0].data, request_data, sizeof original));
+  assert(!parameter_counts[3] && !parameter_counts[4]);
+  fail_clone_device = DEVICE_COUNT;
+  assert(all_set() == 24 && mutation_count == 6);
   /* STATIC root cloning owns a new mutable copy, and ALL-SET never writes root. */
   reset();
   uint8_t static_root[2] = {1, 2};

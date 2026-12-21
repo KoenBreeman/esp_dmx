@@ -231,6 +231,14 @@ static void reset_request(uint16_t subdevice, uint8_t cc, uint16_t pid,
 } while (0)
 
 int main(void) {
+  for (unsigned cc = 0; cc < 256; ++cc) {
+    const int expected = cc == 0x10 || cc == 0x11 || cc == 0x20 ||
+                         cc == 0x21 || cc == 0x30 || cc == 0x31;
+    if (rdm_cc_is_valid(cc) != expected) {
+      fprintf(stderr, "FAIL: command class 0x%02x\n", cc);
+      return 1;
+    }
+  }
   memset(&driver, 0, sizeof(driver));
   driver.mux = (SemaphoreHandle_t)1;
   driver.is_enabled = true;
@@ -347,6 +355,15 @@ int main(void) {
   CHECK(!rdm_send_response_with_lease(0, &test_lease) &&
         set_handler_calls == 1 && send_count == before,
         "matching manufacturer broadcast is dispatched without TX");
+
+  reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_SET_COMMAND, 0x1234, true);
+  request.dest_uid.man_id = driver.uid.man_id;
+  CHECK(!rdm_send_response_with_lease(0, &test_lease) &&
+        set_handler_calls == 1 && send_count == before,
+        "manufacturer broadcast SET ALL dispatches once without TX");
+  CHECK(!rdm_send_response_with_lease(0, &test_lease) &&
+        set_handler_calls == 1 && send_count == before,
+        "manufacturer broadcast SET ALL cannot be replayed");
 
   reset_request(RDM_SUB_DEVICE_ROOT, RDM_CC_SET_COMMAND, 0x1234, true);
   request.dest_uid.man_id = 0x4321;

@@ -121,11 +121,11 @@ static dmx_device_t *dmx_device_find(dmx_driver_t *driver,
   }
   dmx_device_t *device = &driver->device.root;
 
-  while (device != NULL && device->num != device_num) {
+  while (device != NULL && device->num < device_num) {
     device = device->next;
   }
 
-  return device;
+  return device != NULL && device->num == device_num ? device : NULL;
 }
 
 dmx_device_t *dmx_device_get(dmx_port_t dmx_num,

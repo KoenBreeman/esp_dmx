@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "dmx/include/device.h"
@@ -180,8 +181,51 @@ size_t rdm_write_nack_reason(dmx_port_t port, const rdm_header_t *header,
   return 1;
 }
 
+/* Sanitizer instrumentation can retain unrelated registration callbacks.
+ * These paths are outside this fixture and must never be invoked. */
+uint8_t dmx_get_current_personality(dmx_port_t port) {
+  (void)port;
+  abort();
+}
+
+bool dmx_sub_device_exists(dmx_port_t port, dmx_device_num_t sd) {
+  (void)port; (void)sd;
+  abort();
+}
+
+dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t port, dmx_device_num_t sd,
+                                        rdm_pid_t pid) {
+  (void)port; (void)sd; (void)pid;
+  abort();
+}
+
+bool rdm_subdevice_parameter_clone(dmx_port_t port, rdm_sub_device_t sub,
+                                   rdm_pid_t pid) {
+  (void)port; (void)sub; (void)pid;
+  abort();
+}
+
+size_t dmx_parameter_copy(dmx_port_t port, rdm_sub_device_t sub,
+                          rdm_pid_t pid, void *destination, size_t size) {
+  (void)port; (void)sub; (void)pid; (void)destination; (void)size;
+  abort();
+}
+
+size_t dmx_parameter_set(dmx_port_t port, rdm_sub_device_t sub,
+                         rdm_pid_t pid, const void *value, size_t size) {
+  (void)port; (void)sub; (void)pid; (void)value; (void)size;
+  abort();
+}
+
+size_t rdm_simple_response_handler(dmx_port_t port,
+    const rdm_parameter_definition_t *definition, const rdm_header_t *header,
+    const dmx_rx_lease_t *lease) {
+  (void)port; (void)definition; (void)header; (void)lease;
+  abort();
+}
+
 static void check_personality_response(uint8_t personality_num) {
-  rdm_header_t header = {0};
+  rdm_header_t header = {.pdl = 1};
 
   header.sub_device = RDM_SUB_DEVICE_ROOT;
   requested_personality = personality_num;
@@ -216,11 +260,12 @@ static void check_personality_response(uint8_t personality_num) {
 
 static void check_nack(uint8_t personality_num,
                        rdm_sub_device_t sub_device,
-                       bool read_failure,
+                       bool read_failure, uint8_t pdl,
                        rdm_nr_t expected_reason) {
-  rdm_header_t header = {0};
+  rdm_header_t header = {.pdl = 1};
 
   header.sub_device = sub_device;
+  header.pdl = pdl;
   requested_personality = personality_num;
   fail_read_pd = read_failure;
 
@@ -270,24 +315,27 @@ int main(void) {
   check_personality_response(2);
 
   /* Personality number zero is out of range. */
-  check_nack(0, RDM_SUB_DEVICE_ROOT, false,
+  check_nack(0, RDM_SUB_DEVICE_ROOT, false, 1,
              RDM_NR_DATA_OUT_OF_RANGE);
 
   /* Personality number above the registered count is out of range. */
-  check_nack(3, RDM_SUB_DEVICE_ROOT, false,
+  check_nack(3, RDM_SUB_DEVICE_ROOT, false, 1,
              RDM_NR_DATA_OUT_OF_RANGE);
 
   /* Personality descriptions are only available on the root sub-device. */
-  check_nack(1, (rdm_sub_device_t)(RDM_SUB_DEVICE_ROOT + 1), false,
+  check_nack(1, (rdm_sub_device_t)(RDM_SUB_DEVICE_ROOT + 1), false, 1,
              RDM_NR_DATA_OUT_OF_RANGE);
 
   /* A failed request-PD read must return a format-error NACK. */
-  check_nack(1, RDM_SUB_DEVICE_ROOT, true,
+  check_nack(1, RDM_SUB_DEVICE_ROOT, true, 1,
              RDM_NR_FORMAT_ERROR);
+
+  check_nack(1, RDM_SUB_DEVICE_ROOT, false, 0, RDM_NR_FORMAT_ERROR);
+  check_nack(1, RDM_SUB_DEVICE_ROOT, false, 2, RDM_NR_FORMAT_ERROR);
 
   /* A NULL description must produce a zero-filled description field. */
   {
-    rdm_header_t header = {0};
+    rdm_header_t header = {.pdl = 1};
     header.sub_device = RDM_SUB_DEVICE_ROOT;
     requested_personality = 1;
     fail_read_pd = false;
@@ -321,7 +369,7 @@ int main(void) {
     ack_count = 0;
     nack_count = 0;
 
-    rdm_header_t header = {0};
+    rdm_header_t header = {.pdl = 1};
     header.sub_device = RDM_SUB_DEVICE_ROOT;
     const size_t written = registered_definition->get.handler(
         0, registered_definition, &header, NULL);
@@ -343,7 +391,7 @@ int main(void) {
     ack_count = 0;
     nack_count = 0;
 
-    rdm_header_t header = {0};
+    rdm_header_t header = {.pdl = 1};
     header.sub_device = RDM_SUB_DEVICE_ROOT;
     const size_t written = registered_definition->get.handler(
         0, registered_definition, &header, NULL);

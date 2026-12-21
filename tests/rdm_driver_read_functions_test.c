@@ -73,15 +73,15 @@ dmx_driver_t *dmx_driver[DMX_NUM_MAX] = {NULL, NULL, NULL};
 
 
 /* Required stub function */
-#define ESP_RETURN_ON_FALSE(a, err_code, tag, format, ...) \
+#define ESP_RETURN_ON_FALSE(a, err_code, tag, ...) \
   do { \
     if (!(a)) { \
       return (err_code); \
     } \
   } while(0)
 
-#define DMX_CHECK(a, err_code, format, ...) \
-  ESP_RETURN_ON_FALSE(a, err_code, "DMX", format, ##__VA_ARGS__)
+#define DMX_CHECK(a, err_code, ...) \
+  ESP_RETURN_ON_FALSE(a, err_code, "DMX", __VA_ARGS__)
 
 
 #define DMX_ISR_ATTR

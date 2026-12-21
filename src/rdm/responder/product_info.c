@@ -32,43 +32,54 @@ static size_t rdm_rhd_get_device_info(dmx_port_t dmx_num,
   return rdm_write_ack(dmx_num, header, format, &device_info, pdl);
 }
 
+static bool language_code_is_valid(const char *code) {
+  return code != NULL && code[0] >= 'a' && code[0] <= 'z' &&
+         code[1] >= 'a' && code[1] <= 'z';
+}
+
 static size_t rdm_rhd_get_set_language(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
     const rdm_header_t *header, const dmx_rx_lease_t *lease) {
   if (header->cc == RDM_CC_GET_COMMAND) {
+    if (header->pdl != 0) {
+      return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
+    }
     // For subdevices, clone the parameter from root on first access
     if (header->sub_device != RDM_SUB_DEVICE_ROOT) {
       if (!rdm_subdevice_parameter_clone(dmx_num, header->sub_device, header->pid)) {
         return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
       }
     }
-    
     // Get the parameter and write it to the RDM bus
     size_t pdl = dmx_parameter_size(dmx_num, header->sub_device, header->pid);
     const void *pd =
         dmx_parameter_get_data(dmx_num, header->sub_device, header->pid);
-    return rdm_write_ack(dmx_num, header, definition->get.response.format, pd,
-                         pdl);
+    if (pd == NULL || pdl != 3) {
+      return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
+    }
+    return rdm_write_ack(dmx_num, header, definition->get.response.format, pd, 2);
   } else {
-    // For subdevices, clone the parameter from root on first access
-    if (header->sub_device != RDM_SUB_DEVICE_ROOT) {
-      if (!rdm_subdevice_parameter_clone(dmx_num, header->sub_device, header->pid)) {
-        return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
-      }
-    }
-    
-    // Verify the language code is two characters long
-    if (header->pdl != 2) {
+    char language[3] = {0};
+    if (header->pdl != 2 ||
+        rdm_read_pd_with_lease(dmx_num, lease, definition->set.request.format,
+                               language, sizeof(language)) != 2) {
       return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
     }
-    // Get the parameter from the request and write it to the RDM driver
-    char language[3];
-    if (!rdm_read_pd_with_lease(dmx_num, lease, definition->set.request.format, language,
-                     sizeof(language))) {
-      return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
+    if (!language_code_is_valid(language)) {
+      return rdm_write_nack_reason(dmx_num, header, RDM_NR_DATA_OUT_OF_RANGE);
     }
-    dmx_parameter_set(dmx_num, header->sub_device, header->pid, language,
-                      sizeof(language));
+    if (header->sub_device == RDM_SUB_DEVICE_ALL) {
+      return rdm_simple_response_handler(dmx_num, definition, header, lease);
+    }
+    if (header->sub_device != RDM_SUB_DEVICE_ROOT &&
+        !rdm_subdevice_parameter_clone(dmx_num, header->sub_device, header->pid)) {
+      return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
+    }
+    if (dmx_parameter_size(dmx_num, header->sub_device, header->pid) != sizeof(language) ||
+        dmx_parameter_set(dmx_num, header->sub_device, header->pid, language,
+                          sizeof(language)) != sizeof(language)) {
+      return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
+    }
     return rdm_write_ack(dmx_num, header, NULL, NULL, 0);
   }
 }
@@ -401,21 +412,17 @@ bool rdm_register_language(dmx_port_t dmx_num, const char *language,
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
-  if (dmx_parameter_get_data(dmx_num, RDM_SUB_DEVICE_ROOT, RDM_PID_LANGUAGE) ==
-      NULL) {
-    DMX_CHECK(language != NULL, false, "language is null");
-    DMX_CHECK(strnlen(language, 3) != 2, false, "language error");
-  }
-
   const rdm_pid_t pid = RDM_PID_LANGUAGE;
 
-  // Add the parameter as a non-const, dynamic variable
-  char pd[3];
-  memcpy(pd, language, 2);
-  pd[2] = '\0';
-  if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
-                         DMX_PARAMETER_TYPE_DYNAMIC, pd, sizeof(pd))) {
-    return false;
+  // The documented default argument is ignored on subsequent registrations.
+  if (!dmx_parameter_exists(dmx_num, RDM_SUB_DEVICE_ROOT, pid)) {
+    DMX_CHECK(language_code_is_valid(language) && language[2] == '\0',
+              false, "language error");
+    char pd[3] = {language[0], language[1], '\0'};
+    if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
+                           DMX_PARAMETER_TYPE_DYNAMIC, pd, sizeof(pd))) {
+      return false;
+    }
   }
 
   // Define the parameter
@@ -452,16 +459,15 @@ size_t rdm_get_language(dmx_port_t dmx_num, char *language) {
 bool rdm_set_language(dmx_port_t dmx_num, const char *language) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, 0, "dmx_num error");
-  DMX_CHECK(strnlen(language, 3) != 2, false, "language error");
+  DMX_CHECK(language_code_is_valid(language), false, "language error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
-  // Null-terminate the language string in case it isn't
-  char pd[3];
-  strncpy(pd, language, 2);
-  pd[2] = '\0';
-
-  const rdm_pid_t pid = RDM_PID_DEVICE_LABEL;
-  if (!dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, pd, sizeof(pd))) {
+  // The API accepts a two-byte buffer without a terminator.
+  const char pd[3] = {language[0], language[1], '\0'};
+  const rdm_pid_t pid = RDM_PID_LANGUAGE;
+  if (dmx_parameter_size(dmx_num, RDM_SUB_DEVICE_ROOT, pid) != sizeof(pd) ||
+      dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, pd, sizeof(pd)) !=
+      sizeof(pd)) {
     return false;
   }
   rdm_queue_push(dmx_num, pid);

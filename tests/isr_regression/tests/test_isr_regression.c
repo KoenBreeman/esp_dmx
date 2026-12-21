@@ -476,6 +476,198 @@ static void t_callback_only_for_dmx_frames(void) {
   uint8_t f[260]; const size_t n = rdm_build(f, 0, RDM_CC_GET_COMMAND, false, 0x0060);
   isr_break(); isr_bytes(f, n); CHECK(calls == 1);
 }
+/* The ISR must not acknowledge a different event that arrived after its read. */
+static void t_rx_late_flags(void) {
+  // A discarded RDM prefix in DMX-only mode must not swallow a later BREAK.
+  hm_reset(true);
+  isr_break();
+  hm_before_clear = DMX_INTR_RX_BREAK;
+  isr_byte(RDM_SC);
+  CHECK(hm_driver.dmx.progress == DMX_PROGRESS_IN_BREAK && !hm_rd.count);
+
+  hm_reset(false);
+  isr_tx_done(true);
+  hm_before_clear = DMX_INTR_RX_BREAK;
+  isr_byte(0x11);  // not a discovery prefix
+  CHECK(hm_driver.dmx.progress == DMX_PROGRESS_IN_BREAK && !hm_dm.count);
+
+  const uint32_t flags[] = {DMX_INTR_RX_BREAK, DMX_INTR_RX_FIFO_OVERFLOW,
+                            DMX_INTR_RX_FRAMING_ERR};
+  const dmx_err_t errors[] = {DMX_OK, DMX_ERR_UART_OVERFLOW, DMX_ERR_IMPROPER_SLOT};
+  for (int mode = 0; mode <= 1; ++mode) {
+    for (unsigned i = 0; i < 3; ++i) {
+      hm_reset(mode != 0);
+      isr_dmx_frame(23, 0x11);
+      hm_before_clear = flags[i];
+      isr_byte(0x55);
+      CHECK(!hm_hw_status && !hm_before_clear && !hm_driver.uart_isr_active);
+      CHECK(POOL.dmx_ready.count == 1 && hm_dm.count == 1);
+      if (!POOL.dmx_ready.count) continue;
+      assert(take(DMX_RX_FRAME_KIND_DMX));
+      CHECK(lease.metadata.size == 25 && lease.data[24] == 0x55);
+      CHECK(lease.metadata.error == errors[i] && hm_driver.dmx.err == errors[i]);
+      CHECK(hm_driver.dmx.size == (i == 0 ? 24 : DMX_PACKET_SIZE_MAX));
+      CHECK(hm_driver.rx_active_index == DMX_RX_POOL_INVALID_INDEX);
+      done();
+      isr_break();
+      CHECK(!POOL.dmx_ready.count && !POOL.dropped_total && hm_dm.count == 1);
+    }
+  }
+}
+
+static void t_break_error_cutover(void) {
+  const uint32_t faults[] = {DMX_INTR_RX_FRAMING_ERR, DMX_INTR_RX_FIFO_OVERFLOW,
+                            DMX_INTR_RX_FRAMING_ERR | DMX_INTR_RX_FIFO_OVERFLOW};
+  uint8_t rdm[260];
+  const size_t rdm_len = rdm_build(rdm, 0, RDM_CC_GET_COMMAND, false, 0x0060);
+  for (size_t i = 0; i < sizeof faults / sizeof faults[0]; ++i) {
+    for (int kind = 0; kind <= 1; ++kind) {
+      for (int data_irq = 0; data_irq <= 1; ++data_irq) {
+        hm_reset(false);
+        isr_dmx_frame(3, 0x42);
+        hm_driver.task_waiting = xTaskGetCurrentTaskHandle();
+        const uint8_t sc = kind ? RDM_SC : 0;
+        const int64_t next_start = hm_now_us;
+        hm_irq_byte = sc;
+        hm_before_clear = faults[i] | (data_irq ? DMX_INTR_RX_DATA : 0);
+        isr_break();
+        CHECK(hm_notify.count == 1 && hm_notify.value == DMX_OK);
+        CHECK(hm_driver.dmx.err == DMX_OK && !POOL.dropped_total);
+        CHECK(POOL.dmx_ready.count == 1 && hm_dm.count == 1);
+        CHECK(POOL.rdm_ready.count == 0 && hm_rd.count == 0);
+        CHECK(hm_driver.dmx.head == data_irq);
+        if (take(DMX_RX_FRAME_KIND_DMX)) {
+          CHECK(lease.metadata.size == 4 && lease.data[3] == 0x42);
+          CHECK(lease.metadata.completion_observed_us == 0);
+          done();
+        }
+        if (!data_irq) isr_byte(sc);
+        if (kind) isr_bytes(rdm + 1, rdm_len - 1);
+        else { isr_byte(0x55); isr_break(); }
+        CHECK(hm_notify.count == 2 && hm_notify.value == DMX_OK);
+        CHECK(kind ? hm_rd.count == 1 && hm_request.count == 1 : hm_dm.count == 2);
+        bool ready = take(kind ? DMX_RX_FRAME_KIND_RDM : DMX_RX_FRAME_KIND_DMX);
+        CHECK(ready);
+        if (ready) {
+          CHECK(lease.metadata.start_observed_us == next_start);
+          CHECK(lease.metadata.error == DMX_OK && lease.metadata.start_code == sc);
+          CHECK(lease.metadata.size == (kind ? rdm_len : 2));
+          CHECK(kind ? !memcmp(lease.data, rdm, rdm_len) : lease.data[1] == 0x55);
+          CHECK(lease.metadata.dropped_before == 0);
+          done();
+        }
+        isr_break();
+        CHECK(!POOL.dmx_ready.count && !POOL.rdm_ready.count && !POOL.dropped_total);
+        CHECK(hm_notify.count == 2 && !hm_hw_status && !hm_driver.uart_isr_active);
+      }
+
+      hm_reset(false);
+      hm_driver.task_waiting = xTaskGetCurrentTaskHandle();
+      hm_irq_byte = kind ? RDM_SC : 0;
+      hm_after_clear = DMX_INTR_RX_DATA | faults[i]; // Real error in the first chunk.
+      isr_break();
+      const dmx_err_t error = i == 0 ? DMX_ERR_IMPROPER_SLOT : DMX_ERR_UART_OVERFLOW;
+      CHECK(hm_notify.count == 1 && hm_notify.value == error && hm_driver.dmx.err == error);
+      CHECK(kind ? hm_rd.count == 1 && hm_request.count == 1 : hm_dm.count == 1);
+      bool ready = take(kind ? DMX_RX_FRAME_KIND_RDM : DMX_RX_FRAME_KIND_DMX);
+      CHECK(ready);
+      if (ready) {
+        CHECK(lease.metadata.size == 1 && lease.metadata.error == error);
+        CHECK(lease.metadata.start_code == hm_irq_byte && lease.metadata.dropped_before == 0);
+        done();
+      }
+      CHECK(!POOL.dropped_total && hm_driver.rx_active_index == DMX_RX_POOL_INVALID_INDEX);
+    }
+  }
+}
+
+static void t_break_during_tx(void) {
+  for (int tx_done = 0; tx_done <= 1; ++tx_done) {
+    hm_reset(false);
+    hm_driver.dmx.status = DMX_STATUS_SENDING;
+    hm_driver.dmx.progress = DMX_PROGRESS_IN_DATA;
+    hm_driver.dmx.head = 12;
+    hm_driver.dmx.size = 25;
+    hm_driver.is_controller = true; // DMX send, no expected RDM response.
+    hm_driver.task_waiting = xTaskGetCurrentTaskHandle();
+    hm_hw_status = DMX_INTR_RX_BREAK | DMX_INTR_RX_FIFO_OVERFLOW |
+                   (tx_done ? DMX_INTR_TX_DONE : 0);
+    dmx_uart_isr(&hm_driver);
+    CHECK(hm_driver.dmx.status == (tx_done ? DMX_STATUS_IDLE : DMX_STATUS_SENDING));
+    CHECK(hm_driver.dmx.progress == (tx_done ? DMX_PROGRESS_COMPLETE : DMX_PROGRESS_IN_DATA));
+    CHECK(hm_driver.dmx.head == 12 && hm_driver.dmx.size == 25);
+    CHECK(!POOL.dmx_ready.count && !POOL.rdm_ready.count && !POOL.dropped_total);
+    CHECK(hm_notify.count == (unsigned)tx_done && !hm_hw_status);
+    if (tx_done) CHECK(hm_notify.action == eNoAction && hm_notify.value == DMX_OK);
+  }
+}
+
+static void t_break_late_overflow_pool_pressure(void) {
+  hm_reset(false);
+  const unsigned capacity = DMX_RX_POOL_BUFFER_COUNT - 1; // One reserved for RDM.
+  for (unsigned i = 0; i < capacity; ++i) {
+    isr_dmx_frame(3, 0x11);
+    isr_break();
+  }
+  isr_dmx_frame(4, 0x22);
+  CHECK(POOL.dropped_dmx == 1 && POOL.dropped_total == 1);
+  hm_driver.task_waiting = xTaskGetCurrentTaskHandle();
+  hm_after_snapshot = DMX_INTR_RX_FIFO_OVERFLOW;
+  isr_break();
+  CHECK(hm_notify.count == 1 && hm_notify.value == DMX_ERR_UART_OVERFLOW);
+  CHECK(hm_driver.dmx.err == DMX_ERR_UART_OVERFLOW && hm_driver.dmx.size == 3);
+  CHECK(hm_driver.dmx.progress == DMX_PROGRESS_IN_BREAK && hm_driver.dmx.head == 0);
+  CHECK(POOL.dropped_dmx == 1 && hm_dm.count == capacity);
+  while (take(DMX_RX_FRAME_KIND_DMX)) done();
+  isr_byte(0); isr_byte(0x33); isr_break();
+  CHECK(hm_notify.count == 2 && hm_notify.value == DMX_OK);
+  bool ready = take(DMX_RX_FRAME_KIND_DMX);
+  CHECK(ready);
+  if (ready) {
+    CHECK(lease.metadata.size == 2 && lease.data[1] == 0x33);
+    CHECK(lease.metadata.dropped_before == 0 && lease.metadata.error == DMX_OK);
+    done();
+  }
+  CHECK(POOL.dropped_total == 1);
+}
+
+/* FIFO data at BREAK has no per-byte timestamp. Preserve the staged
+ * prefix, but an ambiguous boundary must not teach a new length. */
+static void t_break_pending_fifo(void) {
+  hm_reset(false);
+  hm_before_clear = DMX_INTR_RX_DATA;
+  isr_break();
+  CHECK(hm_driver.dmx.head == 1 && !hm_fifo_len && !hm_hw_status);
+  isr_byte(0x33); isr_break();
+  assert(take(DMX_RX_FRAME_KIND_DMX));
+  CHECK(lease.metadata.size == 2 && lease.data[0] == 0 && lease.data[1] == 0x33);
+  done();
+  for (int mode = 0; mode <= 1; ++mode) {
+    for (int tail = 0; tail <= 2; ++tail) {
+      hm_reset(mode != 0);
+      isr_dmx_frame(24, 0x11); isr_break();
+      assert(take(DMX_RX_FRAME_KIND_DMX));
+      done();
+      CHECK(hm_driver.dmx.size == 24);
+      isr_dmx_frame(12, 0x44);
+      for (int i = 0; i < tail; ++i) hm_fifo[hm_fifo_len++] = (uint8_t)(0x77 + i);
+      hm_hw_status |= DMX_INTR_RX_DATA;
+      isr_break();
+      CHECK(hm_driver.dmx.size == (tail ? 24 : 12));
+      CHECK(!hm_fifo_len && POOL.dmx_ready.count == 1 && !POOL.dropped_total);
+      assert(take(DMX_RX_FRAME_KIND_DMX));
+      CHECK(lease.metadata.size == 13 && lease.data[12] == 0x44);
+      CHECK(lease.metadata.completion_observed_us == 0);
+      done();
+      isr_byte(0); isr_byte(0x66); isr_break();
+      assert(take(DMX_RX_FRAME_KIND_DMX));
+      CHECK(lease.metadata.size == 2 && lease.data[1] == 0x66 && lease.metadata.error == DMX_OK);
+      done();
+      CHECK(hm_driver.dmx.size == 1 && !POOL.dmx_ready.count);
+    }
+  }
+}
+
 static void t_isr_cost_informational(void) {      /* operation count, not time */
   hm_reset(false); isr_break(); isr_byte(0); hm_crit_enters = 0;
   for (int i = 0; i < 200; ++i) isr_byte(1);
@@ -516,6 +708,11 @@ int main(void) {
   TF_RUN(t_break_overflow_dub);
   TF_RUN(t_break_overflow_overlong);
   TF_RUN(t_break_overflow_pool_pressure);
+  TF_RUN(t_rx_late_flags);
+  TF_RUN(t_break_error_cutover);
+  TF_RUN(t_break_during_tx);
+  TF_RUN(t_break_late_overflow_pool_pressure);
+  TF_RUN(t_break_pending_fifo);
   TF_RUN(t_isr_cost_informational);
   return tf_finish(1, 0, 0);
 }

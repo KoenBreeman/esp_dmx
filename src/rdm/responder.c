@@ -336,6 +336,7 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
           rdm_set_boot_loader(dmx_num);
         } else if (packet_size > 257 ||
                    (packet_size == 0 &&
+                    header.cc != RDM_CC_DISC_COMMAND &&
                     !rdm_uid_is_broadcast(&header.dest_uid))) {
           // Response size is too large or zero after a non-broadcast request
           packet_size =

@@ -330,8 +330,7 @@ frames remain immutable. The two B1 expectations are unchanged.
 
 The consumer test inspects the RDM ready entry before rejection. ISR tests
 cover overlength, empty and partial discovery capture, empty BREAK, and
-the actual task notification arguments. The mock scripts a single IRQ
-snapshot. It cannot establish physical flag order, FIFO contents at BREAK,
+the actual task notification arguments. The mock can inject one further flag at interrupt clear. It cannot establish physical flag order, FIFO contents at BREAK,
 or real task scheduling. The isolated MSVC probe checks classification only.
 
 Only the push from 77360720a81f8e2d25afcf52382a096550f21a23 on
@@ -349,3 +348,54 @@ pool pressure), two failed consumer checks and one exact B1 XFAIL per binary.
 The helper requires these identities and multiplicities, exit status 1 from
 each binary and clean stderr. CI must confirm the prediction. The full
 candidate suite remains mandatory, even if the negative control fails.
+
+## Fix22Q + Fix22S | RX boundaries and interrupt ordering
+
+[ANSI E1.11-2024](https://tsp.esta.org/tsp/documents/docs/ANSI%20E1.11%20-%202024.pdf),
+sections 8.7-8.10, tables 6-7 and sections 9.1-9.3 allow variable packet
+lengths and MARK between slots. A receiver must tolerate gaps below one
+second within the packet timing limits. The driver uses these rules:
+
+* A BREAK arms reception. A BREAK alone publishes nothing. A staged DMX
+  start code with zero to 511 data slots is delimited by the next BREAK.
+  At 512 data slots a valid frame is complete immediately. Another BREAK
+  cannot publish it again. Error frames and RDM have separate rules.
+* A previous size is descriptive. It cannot end a subsequent packet.
+  No receive wait or arbitrary idle interval finalizes a short frame.
+  Both historical B1 XFAILs still ask for delivery without a delimiter.
+  They remain unchanged. The new hard checks exercise the safe contract.
+* A caller timeout only means no available result. Signal loss concerns
+  absence of a new reset sequence within the 1.25 s receiver window.
+  The driver has no autonomous line-loss notification. It retains a short
+  prefix until a delimiter or explicit disable. A prefix released on
+  resumption can be old. Its BREAK observation is not the previous wire EOP.
+  Applications must define output behaviour at boot, loss and recovery.
+* F5. During ordinary RX, acknowledge sampled flags. At BREAK, sample errors
+  again for the closing frame, then reset the FIFO and acknowledge its error
+  latches before arming the new capture. A late overflow visible in the
+  second snapshot keeps its existing error priority and prevents DMX length
+  learning. Unsampled BREAK and DATA bits are left pending. Errors appearing
+  after this clear use the ordinary error path, including with the first
+  byte of a DMX or RDM frame. The mock injects events on both sides of the
+  clear. FIFO reset and interrupt clear are separate UART operations.
+  An error in that interval cannot be tied to a wire frame with the status
+  bits alone. Repeated edges on a latched bit can still coalesce.
+* During TX, receive IRQs drain the RX FIFO and acknowledge sampled RX
+  flags without changing TX state. TX interrupts remain pending. A
+  BREAK while SENDING cannot arm a receive frame or change the TX cursor.
+* F6. The mock proves that bytes pending at the FIFO observation on BREAK
+  are discarded, the staged prefix is delivered once, and that observation
+  prevents length learning. DMX_OK describes the staged prefix in this path.
+  It does not certify a complete wire frame. Whether discarded bytes were
+  an old tail or a subsequent start code remains a hardware question.
+  Verify this with a wire trace and ISR/FIFO observations before changing
+  byte attribution. No new timer or ISR logging is used.
+* Check the 1205 us controller floor (1204 us plus one tick of the us clock),
+  the responder minimum of 176 us and the strict request age below 2000 us
+  for a leased response. These are software observations. Validate direction,
+  turnaround and timing on the bus. The host clock cannot establish jitter.
+
+The lifecycle tests preserve a held lease while discarding active RX at
+successful disable. The ISR-active gate rejects concurrent disable. The RCC
+source test checks that shared UART clock/reset operations use the IDF lock.
+It does not exercise registers, cross-core ordering or clock acquisition.

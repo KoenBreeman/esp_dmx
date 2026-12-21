@@ -1,13 +1,16 @@
-"""Run the Fix22P negative control on Linux, using the candidate tests."""
+"""Run the Fix22P negative control on Linux, using the pinned Fix22P tests."""
 from collections import Counter
+import io
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+import tarfile
 
 BASE = "77360720a81f8e2d25afcf52382a096550f21a23"
+TEST_BASE = "5e013495a1636eb6ab5e189b1cc312f3a88e8365"
 HERE = Path(__file__).resolve().parents[1]
 ROOT = HERE.parents[1]
 # Predicted by inspection of Fix22N. Check each test, expression and multiplicity.
@@ -57,26 +60,33 @@ def main():
     os.chdir(ROOT)
     with tempfile.TemporaryDirectory() as tmp:
         build = Path(tmp)
+        # Pin the complete test inputs, including mocks and linked sources.
+        archive = subprocess.check_output(["git", "archive", TEST_BASE, "src", "tests"])
+        with tarfile.open(fileobj=io.BytesIO(archive)) as snapshot:
+            snapshot.extractall(build / "fixture", filter="data")
+        os.chdir(build / "fixture")
+        here = Path("tests/isr_regression")
         # Extract the real ISR from the pinned Git object without touching the checkout.
         uart = build / "src/dmx/hal/uart.c"
         uart.parent.mkdir(parents=True)
-        uart.write_bytes(subprocess.check_output(["git", "show", f"{BASE}:src/dmx/hal/uart.c"]))
-        print(f"Negative control: {BASE} UART, candidate tests, {cc}", flush=True)
-        subprocess.run([sys.executable, HERE / "tools/extract_isr.py", build,
+        uart.write_bytes(subprocess.check_output(
+            ["git", "show", f"{BASE}:src/dmx/hal/uart.c"], cwd=ROOT))
+        print(f"Negative control: {BASE} UART, Fix22P fixture {TEST_BASE}, {cc}", flush=True)
+        subprocess.run([sys.executable, here / "tools/extract_isr.py", build,
                         build / "isr_extract.inc"], check=True)
         flags = ["-std=gnu11", "-g", "-O1", "-Wall", "-Wextra", "-Wno-unused-function",
                  "-Wno-unused-parameter", "-Wno-sign-compare", "-Wno-missing-field-initializers",
                  "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                  "-fno-omit-frame-pointer", "-DDMX_RX_POOL_HOST_TEST=1",
                  "-DESP_IDF_VERSION_MAJOR=5", "-include", "tests/assert.h",
-                 "-include", HERE / "mocks/host_compat.h"]
-        for inc in (HERE / "mocks", build, HERE / "host", HERE / "tests",
+                 "-include", here / "mocks/host_compat.h"]
+        for inc in (here / "mocks", build, here / "host", here / "tests",
                     "tests/rx_runtime_mocks", "tests", "src", "src/dmx/include",
                     "src/rdm/include", "."):
             flags.extend(["-I", inc])
         for name in EXPECTED:
             exe = build / name
-            sources = [HERE / "tests" / (name + ".c"), HERE / "host/host_mocks.c",
+            sources = [here / "tests" / (name + ".c"), here / "host/host_mocks.c",
                        "src/dmx/rx_pool.c", "src/rdm/driver.c"]
             if name == "test_rx_consumer_io":
                 sources.append("src/dmx/io.c")
