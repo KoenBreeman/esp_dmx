@@ -1,6 +1,6 @@
 # Migrating to the new ESP-DMX receive architecture
 
-**Development preview (planned v5.0.0, not released).** This guide describes the fork at driver commit [`9d942587`](https://github.com/KoenBreeman/esp_dmx/commit/9d942587d342f1ab91ca9b5f462e1817d2d010fb). The version macros still report 4.1.0. Rebuild applications against the matching headers and library; do not mix binaries or internal driver structures from older versions.
+**Development preview (planned v5.0.0, not released).** This guide describes the fork at driver commit [`b2f58688`](https://github.com/KoenBreeman/esp_dmx/commit/b2f58688360679506566a88b3e6335089b000163). The version macros still report 4.1.0. Rebuild applications against the matching headers and library; do not mix binaries or internal driver structures from older versions.
 
 ## 1. Choose one receive model per port
 
@@ -156,3 +156,15 @@ Custom parameter handlers that receive a request lease should use `rdm_read_pd_w
 - Verify memory/stack use and RDM timing under contention. Review malformed and partial DUB behavior and LP-UART targets separately. Retain the previous firmware as a rollback option.
 
 The host regression suite and firmware builds are software evidence, not proof of hardware reliability. See [README](README.md#testing-and-verification) and [CHANGELOG](CHANGELOG.md) for the current verification state.
+
+## 7. Migrate RDM sub-device registration and transactions
+
+Register sub-devices contiguously from 1 and remove them in reverse order. Install actual parameter definitions on implementing devices; a root prototype or a supported PID list is not a handler. The local 512-device cap is distinct from controller wire addressing. The optional index changes lookup only, not ownership or ordering.
+
+ALL SET excludes root. Validation must complete before any participating value changes. Custom `validate_all` and `apply_all` hooks require non-mutating validation and infallible apply under the port mutex. Do not perform flash access, wait for another task or acquire fallible resources during apply. A lost ACK does not undo committed RAM values; flash persistence is separate.
+
+Use `dmx_parameter_copy_snapshot` for coherent owned values and their generation. Integrations must use the same source for channel assignment and RDM GET, retain pending publication generations, and guarantee the existing loop wakes after commit. A delayed wake must publish the latest generation. Do not add a polling task merely to compensate for an unproven wake path.
+
+LANGUAGE 0x0000 restores the registered default. Explicitly register any additional supported language codes using `rdm_register_language_with_capabilities`. Enhanced discovery supports whole-record paging; controller callers must provide sufficient capacity and inspect both the return value and ACK.
+
+See the [RDM transaction and integration contract](docs/Fix22U-RDM-contract.md) for details. Verify physical timing, target memory and application integration separately before release.

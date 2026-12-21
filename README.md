@@ -44,9 +44,9 @@ The finite pool reduces avoidable frame loss but cannot guarantee lossless recep
 - Device discovery and UID management.
 - GET and SET parameter operations.
 - Root-device and sub-device parameter management.
-- Automatic sub-device creation when parameters are registered.
+- Automatic sub-device creation when parameters are registered in contiguous address order.
 - Validation of sub-device addresses and existence.
-- Support for `RDM_SUB_DEVICE_ALL` SET operations across registered sub-devices.
+- Transactional `RDM_SUB_DEVICE_ALL` SET for participating sub-devices, excluding root. See the [transaction contract](docs/Fix22U-RDM-contract.md).
 - RDM response processing with protected RX buffer access.
 
 ### UART and hardware support
@@ -70,9 +70,9 @@ The implementation aims to preserve the original ESP-DMX public API and existing
 
 ## Testing and verification
 
-**Development preview — planned v5.0.0, not released.** This documentation describes the functional baseline [9d942587](https://github.com/KoenBreeman/esp_dmx/commit/9d942587d342f1ab91ca9b5f462e1817d2d010fb). The version metadata still reports 4.1.0. See the [changelog](CHANGELOG.md) and [migration guide](MIGRATION.md) for changed receive semantics and remaining release work.
+**Development preview — planned v5.0.0, not released.** This documentation describes the functional baseline [b2f58688](https://github.com/KoenBreeman/esp_dmx/commit/b2f58688360679506566a88b3e6335089b000163). The version metadata still reports 4.1.0. See the [changelog](CHANGELOG.md) and [migration guide](MIGRATION.md) for changed receive semantics and remaining release work.
 
-At that baseline all six GitHub Actions workflows passed. The host tests exercise the production receive, pool, RDM controller and responder logic using deterministic hardware/RTOS mocks. ESP-IDF and ESPHome builds passed for the targets listed under [Testing and Verification](#testing-and-verification-1). Two known short-frame expectations remain deferred. Hardware validation, particularly latency, concurrent DMX/RDM, cache-disabled interrupt operation and LP-UART, is still required.
+The preceding combined Fix22Q/S/R/T/W/V baseline (7b0da7e2) passed all seven workflows. Fix22U passed the local GCC/Clang regular and sanitizer matrices; its target CI and hardware validation must be checked separately. The host tests exercise the production receive, pool, RDM controller and responder logic using deterministic hardware/RTOS mocks. ESP-IDF and ESPHome builds passed for the targets listed under [Testing and Verification](#testing-and-verification-1). Two known short-frame expectations remain deferred. Hardware validation, particularly latency, concurrent DMX/RDM, cache-disabled interrupt operation and LP-UART, is still required.
 
 For installation instructions, API usage, DMX/RDM protocol background and code examples, see the sections below.
 
@@ -222,7 +222,7 @@ The root device is addressed using sub-device number `0x0000` (`RDM_SUB_DEVICE_R
 
 This fork extends the original sub-device handling with the following functionality:
 
-- **Automatic sub-device creation:** A sub-device is created automatically when RDM parameters are registered for it.
+- **Automatic sub-device creation:** Register in contiguous order starting at 1; remove in reverse order.
 - **Independent parameter registration:** Parameters can be registered separately for the root device and individual sub-devices.
 - **Sub-device validation:** Requests are checked against the registered sub-devices, preventing access to non-existent or unsupported sub-devices.
 - **Root and sub-device separation:** The root device and its sub-devices can expose different parameters and parameter values.
@@ -855,6 +855,16 @@ For a list of planned features, see the [esp_dmx GitHub Projects](https://github
 
 ## Extended RDM Functionality
 
+The local registry supports up to 512 sub-devices; controller wire addresses are independent of this limit. Optional `dmx_sub_device_set_index_capacity(port, highest)` accelerates lookup without changing list ownership or enumeration order. Zero selects list-only lookup; allocation failure preserves the previous mode. Small owned dynamic sub-device values (1-4 bytes) may share their parameter allocation.
+
+Classic and enhanced supported-parameter discovery are available. Enhanced pages contain at most 57 complete records; controller fallback to classic occurs only on an initial UNKNOWN_PID. The responder retains its RDM 1.0 advertised profile; this is not a claim of full E1.20-2025 conformance.
+
+ALL SET validates participating values before commit, excludes root and preserves committed RAM values if transmission fails. Flash persistence is separate. Custom transactional handlers must provide non-mutating validation and infallible apply. Use `dmx_parameter_copy_snapshot` for coherent owned values and their generation. See the [transaction and integration contract](docs/Fix22U-RDM-contract.md) for registration, publication and wake requirements.
+
+LANGUAGE SET 0x0000 restores the configured default; additional supported languages must be registered explicitly. DEVICE_INFO uses the addressed sub-device values.
+
+Optional responder timing tracing is configured with `CONFIG_DMX_RDM_TRACE_DEPTH` (0 disables it; 1-64 enables diagnostic storage). Trace builds are not a substitute for trace-free physical timing measurements.
+
 This fork extends the original ESP-DMX RDM implementation with improved sub-device management, parameter registration and receive-buffer handling.
 
 ### RDM Sub-device Support
@@ -863,12 +873,12 @@ RDM sub-devices allow a single physical RDM device to expose multiple independen
 
 This implementation provides:
 
-- Automatic sub-device creation when RDM parameters are registered for a sub-device.
+- Automatic sub-device creation in contiguous address order; remove in reverse order.
 - Independent parameter registration and storage for individual sub-devices.
 - Validation of sub-device numbers and registration state.
 - Separation of root-device and sub-device parameter handling.
 - Support for `RDM_SUB_DEVICE_ROOT` to address the root device.
-- Support for `RDM_SUB_DEVICE_ALL` for supported SET operations targeting all registered sub-devices.
+- ALL SET validates participants before committing values and excludes root. Custom handlers must satisfy the transaction contract.
 - Handling of requests addressed to non-existent or unsupported sub-devices.
 
 Sub-device management is handled by the driver. Applications can register parameters for individual sub-devices without implementing their own sub-device creation or parameter-dispatch mechanism.
@@ -936,7 +946,7 @@ The current CI verification covers conventional UART targets. Runtime testing of
 
 ### Testing and Verification
 
-Verification at functional baseline [9d942587](https://github.com/KoenBreeman/esp_dmx/commit/9d942587d342f1ab91ca9b5f462e1817d2d010fb): all six driver workflows passed (RX Pool, RDM Lease, RDM Sub-device, RDM Controller Queue, ISR regression with GCC and Clang, ESP-IDF Build). See the [Actions runs](https://github.com/KoenBreeman/esp_dmx/actions) and [host regression guide](tests/isr_regression/README.md).
+Historical verification at Fix10 baseline [9d942587](https://github.com/KoenBreeman/esp_dmx/commit/9d942587d342f1ab91ca9b5f462e1817d2d010fb): all six driver workflows passed (RX Pool, RDM Lease, RDM Sub-device, RDM Controller Queue, ISR regression with GCC and Clang, ESP-IDF Build). See the [Actions runs](https://github.com/KoenBreeman/esp_dmx/actions) and [host regression guide](tests/isr_regression/README.md).
 
 The host harness exercises the production UART ISR and real receive, decoder, controller and responder sources with deterministic mocks. Two short-frame B1 assertions are expected failures; strict mode intentionally reports this debt. These tests are not hardware timing or true concurrent-task tests.
 
@@ -948,7 +958,7 @@ The host harness exercises the production UART ISR and real receive, decoder, co
 | ESP32-C6 | Passed | Not tested in this ESPHome matrix |
 | ESP32-H2 | Passed | Not tested in this ESPHome matrix |
 
-The separate ESPHome integration used this exact driver SHA and ESPHome 2026.12.0-dev. Builds prove that the tested configuration compiles and links, not that every DMX/RDM path, target or UART variant works on hardware. Runtime validation of latency, loss under load, concurrent DMX/RDM, electrical timing, cache-disabled ISR execution and LP-UART remains pending.
+The historical ESPHome integration builds listed above used the Fix10 driver SHA and ESPHome 2026.12.0-dev. Builds prove that the tested configuration compiles and links, not that every DMX/RDM path, target or UART variant works on hardware. Runtime validation of latency, loss under load, concurrent DMX/RDM, electrical timing, cache-disabled ISR execution and LP-UART remains pending.
 
 ### RDM Controller Improvements
 
@@ -1045,7 +1055,7 @@ Internal synchronization reduces races but does not make arbitrary concurrent us
 - The finite pool and mutex contention can cause frame or RDM request loss; no absolute lossless or hard real-time guarantee is made.
 - ESP32/C3/S3/C6/H2 firmware build results do not prove physical timing, cache-disabled ISR behaviour or LP-UART operation on C6/H2. Hardware testing and final independent reviews remain open.
 - The tested framework/target combinations are listed above. Older Arduino/IDF versions and other combinations require independent verification.
-- Version 5.0.0 is planned but not yet released. The current functional baseline remains pinned for hardware tests while documentation is updated.
+- Version 5.0.0 is planned but not yet released. Hardware results must identify the exact tested driver and ESPHome revisions. Release remains gated on target validation and RamsetTV measurement review.
 
 ### Command Classes
 

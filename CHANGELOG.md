@@ -4,7 +4,7 @@ This changelog starts with the receive-architecture development series of the ES
 
 ## Unreleased — planned 5.0.0
 
-Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github.com/KoenBreeman/esp_dmx/commit/9d942587d342f1ab91ca9b5f462e1817d2d010fb) (fix 10, 2026-12-17). The library still identifies itself as 4.1.0. No 5.0.0 release or tag is implied.
+Functional baseline: [`b2f58688360679506566a88b3e6335089b000163`](https://github.com/KoenBreeman/esp_dmx/commit/b2f58688360679506566a88b3e6335089b000163) (Fix22U, 2026-12-21). The library still identifies itself as 4.1.0. No 5.0.0 release or tag is implied.
 
 ### Added
 
@@ -46,6 +46,10 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 
 ### Fixed
 
+- Fix22Q/S/R/T: tighten responder request validation, ownership and transaction handling; retain existing synchronization and lifetime protections.
+- Fix22W: serialize RX/TX state transitions, recheck ownership after decode, and preserve TX progress during RX and sniffer handling. Notifications occur outside the port spinlock.
+- Fix22V: reject invalid address writes without changing stored values; validate LANGUAGE, RESET_DEVICE and discovery mute storage outcomes before acknowledging success.
+
 - Reject changes to an already registered RDM sensor count before writing to the original sensor array. Same-count registration preserves readings and can refresh the callback context (22K).
 
 - Publish an implicitly created sub-device only after its first parameter succeeds. Failed registration frees the unpublished device and leaves existing devices intact (22I).
@@ -83,16 +87,20 @@ Functional baseline: [`9d942587d342f1ab91ca9b5f462e1817d2d010fb`](https://github
 - Existing `dmx_receive()` / `dmx_receive_num()` and `rdm_send_response()` remain public; the timing and size semantics of receive have changed. The new APIs are not interchangeable with mixed reception on the same port.
 - `dmx_config_t` has an additional field and internal driver layout has changed: rebuild from source against the matching headers.
 - Custom RDM handlers should read the supplied lease with `rdm_read_pd_with_lease()`. Use the public `rdm_send_response()` wrapper, not the internal lease dispatch routine.
-- `rdm_ack_t` now exposes the actual response command class and sub-device. `rdm_queued_message_t` contains the response metadata and raw PD (up to 231 bytes); rebuild callers and use its PDL, not the return value, to distinguish a zero-length ACK. The generic responder SUPPORTED_PARAMETERS handler supports continuation; automatic controller assembly, other overflow PIDs and deferred responder messages are not implemented.
+- `rdm_ack_t` now exposes the actual response command class and sub-device. `rdm_queued_message_t` contains the response metadata and raw PD (up to 231 bytes); rebuild callers and use its PDL, not the return value, to distinguish a zero-length ACK. Classic and enhanced supported-parameter continuation and deferred responder queue support are available; consult the transaction contract and the individual API contracts for capacity, completion and fallback rules.
 - See [Migration guide](MIGRATION.md) for examples, task ownership, event notification, shutdown and frame-error semantics.
 
 ### Verification at the functional baseline
+
+- Fix22U local validation: GCC and Clang each passed 24/24 CTest tests in regular and ASan/UBSan builds; 169 targeted checks per compiler; 17 ISR binaries with 16,131,049 passing assertions per compiler, exactly two known B1-XFAILs and no XPASS. The 104/256/512 sub-device matrix passed with leak checking. These are host results, not target timing or heap measurements.
+- The preceding combined Fix22Q/S/R/T/W/V commit `7b0da7e2` passed all seven workflows, including the latency toolkit. Check [Fix22U Actions](https://github.com/KoenBreeman/esp_dmx/actions?query=branch%3Afeature%2Flossless-rx-frames) for the exact candidate's target results.
+- Historical validation follows; it does not certify the current candidate.
 
 - All six [GitHub Actions workflows](https://github.com/KoenBreeman/esp_dmx/actions) passed: RX Pool, RDM Lease, RDM Sub-device, RDM Controller Queue, ISR regression (GCC/Clang), ESP-IDF Build.
 - ESP-IDF 5.3.2 build matrix: ESP32, ESP32-S3, ESP32-C3, ESP32-C6, ESP32-H2 passed. A target build does not prove operation of every UART peripheral.
 - Separate ESPHome integration using this exact ESP-DMX SHA: ESPHome 2026.12.0-dev / ESP-IDF 6.1.1 configuration and compilation passed for ESP32, ESP32-S3, ESP32-C3. ESPHome test fixtures are not a complete RDM/hardware validation matrix.
 - The subsequent fix 11 commit `64c9c0965e6bfce83f8f5c7268d4f441f3965ca8` also passed all six workflows. Fix 12 is a separate development change; validation of the earlier hardware candidate is not validation of fix 12.
-- Fix 12 (`4333d7a23dcd57265d99caa483c478392519e331`) passed all six workflows. Fix 13 adds controller-side response regressions; full integration CI for this change is pending.
+- Fix 12 (`4333d7a23dcd57265d99caa483c478392519e331`) passed all six workflows. Fix 13 adds controller-side response regressions; this was an intermediate development milestone.
 - Two expected short-frame (B1) assertions remain in the host harness; strict mode intentionally reports unresolved debt. See [regression harness](tests/isr_regression/README.md).
 
 ### Before release
