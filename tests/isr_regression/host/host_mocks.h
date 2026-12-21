@@ -10,6 +10,13 @@
 #include "dmx/hal/include/timer.h"
 
 struct hm_sem { unsigned count, max; };
+struct hm_notification {
+  unsigned count;
+  TaskHandle_t task;
+  uint32_t value;
+  eNotifyAction action;
+};
+extern struct hm_notification hm_notify;
 extern dmx_driver_t hm_driver;
 extern struct hm_sem hm_dm, hm_rd, hm_mixed, hm_request, hm_start;
 extern int hm_mutex_depth, hm_guards, hm_leases;

@@ -9,7 +9,22 @@ jobs:
         cc: [gcc, clang]
     steps:
       - uses: actions/checkout@v4
-      - name: Production ISR, RX and controller regressions
+        id: checkout
+      - name: Fix22P negative control on the transition from Fix22N
+        if: >-
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/feature/lossless-rx-frames' &&
+          github.event.before == '77360720a81f8e2d25afcf52382a096550f21a23'
         env:
           CC: ${{ matrix.cc }}
-        run: sh tests/isr_regression/run_tests.sh "$GITHUB_WORKSPACE"
+        run: |
+          git fetch --no-tags --depth=1 origin 77360720a81f8e2d25afcf52382a096550f21a23
+          python3 tests/isr_regression/tools/check_fix22p_red.py
+      - name: Production ISR, RX and controller regressions
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          CC: ${{ matrix.cc }}
+        run: |
+          git diff --exit-code HEAD -- src tests/isr_regression
+          git show HEAD:src/dmx/hal/uart.c | cmp - src/dmx/hal/uart.c
+          sh tests/isr_regression/run_tests.sh "$GITHUB_WORKSPACE"

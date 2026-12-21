@@ -318,3 +318,34 @@ RDM sub-device registry test reports host requested bytes and blocks at
 not ESP32 heap measurements and exclude allocator metadata, driver/RTOS
 objects, root payloads and ESPHome entities. Neither test establishes
 hardware deadlines or enables more channels in ESPHome.
+
+Fix22P: when BREAK and RX FIFO overflow are observed in the same IRQ,
+a buffered short DMX prefix is delivered once with DMX_ERR_UART_OVERFLOW.
+Its size is not learned. The BREAK still arms the next packet. Tests cover
+both RX modes, pending FIFO data, pool pressure, an outstanding lease,
+consumer error reporting and truncated RDM recovery. Already published
+frames remain immutable. The two B1 expectations are unchanged.
+
+### Fix22P conditional review and negative control
+
+The consumer test inspects the RDM ready entry before rejection. ISR tests
+cover overlength, empty and partial discovery capture, empty BREAK, and
+the actual task notification arguments. The mock scripts a single IRQ
+snapshot. It cannot establish physical flag order, FIFO contents at BREAK,
+or real task scheduling. The isolated MSVC probe checks classification only.
+
+Only the push from 77360720a81f8e2d25afcf52382a096550f21a23 on
+feature/lossless-rx-frames runs the negative control. For each matrix compiler,
+tools/check_fix22p_red.py extracts the Fix22N UART ISR into a temporary
+directory and builds the two affected binaries with the candidate tests.
+The checkout is never replaced. Reproduce from a checkout containing the
+pinned Git object with CC=gcc or CC=clang and the following commands.
+
+    python3 tests/isr_regression/tools/check_fix22p_red.py
+    sh tests/isr_regression/run_tests.sh .
+
+Source inspection predicts 18 failed ISR checks (16 buffered and two under
+pool pressure), two failed consumer checks and one exact B1 XFAIL per binary.
+The helper requires these identities and multiplicities, exit status 1 from
+each binary and clean stderr. CI must confirm the prediction. The full
+candidate suite remains mandatory, even if the negative control fails.

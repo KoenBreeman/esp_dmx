@@ -7,6 +7,7 @@
 #include "dmx/hal/include/timer.h"
 
 dmx_driver_t hm_driver;
+struct hm_notification hm_notify;
 dmx_driver_t *dmx_driver[DMX_NUM_MAX] = {&hm_driver};
 const char *TAG = "host";
 struct hm_sem hm_dm, hm_rd, hm_mixed, hm_request, hm_start;
@@ -22,6 +23,7 @@ uint32_t hm_hw_status; uint8_t hm_fifo[1024]; int hm_fifo_len, hm_rts = 1;
 void hm_reset(bool dmx_only) {
   assert(!hm_guards && !hm_leases && !hm_mutex_depth);
   memset(&hm_driver, 0, sizeof hm_driver);
+  hm_notify = (struct hm_notification){0};
   /* Same order as dmx_driver_install(): init pool, then set the policy. */
   assert(dmx_rx_pool_init(&hm_driver.rx_pool, 1));
   hm_driver.rx_pool.dmx_only = dmx_only;
@@ -74,7 +76,9 @@ BaseType_t xSemaphoreTake(SemaphoreHandle_t h, TickType_t wait) {
   --s->count; return pdTRUE;
 }
 BaseType_t xTaskNotifyFromISR(TaskHandle_t t, uint32_t v, eNotifyAction a, BaseType_t *w) {
-  (void)t; (void)v; (void)a; (void)w; return pdTRUE;
+  (void)w;
+  hm_notify = (struct hm_notification){hm_notify.count + 1, t, v, a};
+  return pdTRUE;
 }
 /* ---- driver registry (normally driver.c) ---- */
 bool dmx_driver_guard_acquire(dmx_port_t p, dmx_driver_guard_t *g) { assert(p == 0); g->driver = &hm_driver; g->port = p; ++hm_guards; return true; }

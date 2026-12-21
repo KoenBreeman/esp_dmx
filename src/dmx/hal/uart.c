@@ -173,10 +173,17 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
           taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
 
           const uint8_t start_code = driver->rx_staging_data[0];
-          const dmx_err_t frame_error = dmx_head > DMX_PACKET_SIZE_MAX
-              ? DMX_ERR_IMPROPER_SLOT
-              : (dmx_rx_capture_is_rdm(start_code)
-                     ? DMX_ERR_NOT_ENOUGH_SLOTS : DMX_OK);
+          dmx_err_t frame_error;
+          if (dmx_head > DMX_PACKET_SIZE_MAX) {
+            frame_error = DMX_ERR_IMPROPER_SLOT;
+          } else if (dmx_rx_capture_is_rdm(start_code)) {
+            frame_error = DMX_ERR_NOT_ENOUGH_SLOTS;
+          } else if (intr_flags & DMX_INTR_RX_FIFO_OVERFLOW) {
+            // BREAK clears all RX flags. The captured prefix may be incomplete.
+            frame_error = DMX_ERR_UART_OVERFLOW;
+          } else {
+            frame_error = DMX_OK;
+          }
 
           // Learn only valid DMX lengths, not truncated RDM or overlong frames.
           if (frame_error == DMX_OK) {

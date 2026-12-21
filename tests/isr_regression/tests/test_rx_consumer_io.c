@@ -278,7 +278,50 @@ static void t_dub_partial_recovery(void) {
   }
 }
 
+static void t_break_overflow_consumer(void) {
+  for (int mode = 0; mode <= 1; ++mode) {
+    hm_reset(mode != 0);
+    isr_dmx_frame(3, 0x42);
+    hm_hw_status |= DMX_INTR_RX_FIFO_OVERFLOW;
+    isr_break();
+    dmx_packet_t p = {0};
+    CHECK(dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 0) == 4);
+    CHECK(p.err == DMX_ERR_UART_OVERFLOW && !p.is_rdm && p.size == 4);
+    uint8_t out[4];
+    CHECK(dmx_read_offset(0, 0, out, 4) == 4 && out[0] == 0 && out[3] == 0x42);
+    CHECK(!POOL.dmx_ready.count && !hm_dm.count);
+    isr_byte(0); isr_byte(0x33); isr_break();
+    CHECK(dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 0) == 2 && p.err == DMX_OK);
+    CHECK(!dmx_receive_dmx(0, &p, DMX_PACKET_SIZE_MAX, 0));
+    settle();
+  }
+
+  hm_reset(false);
+  uint8_t f[260];
+  const size_t n = rdm_build(f, 0, RDM_CC_GET_COMMAND, false, 0x0060);
+  isr_break(); isr_bytes(f, n - 1);
+  hm_hw_status |= DMX_INTR_RX_FIFO_OVERFLOW;
+  isr_break();
+  // Inspect the ready ring without consuming the frame or its wake token.
+  CHECK(POOL.rdm_ready.count == 1 && hm_rd.count == 1 && hm_request.count == 1);
+  assert(POOL.rdm_ready.count == 1);
+  const uint8_t index = POOL.rdm_ready.indices[POOL.rdm_ready.head];
+  assert(index < DMX_RX_POOL_BUFFER_COUNT);
+  const dmx_rx_buffer_t *pending = &POOL.buffers[index];
+  CHECK(pending->state == DMX_RX_BUFFER_READY && pending->kind == DMX_RX_FRAME_KIND_RDM);
+  CHECK(pending->metadata.error == DMX_ERR_NOT_ENOUGH_SLOTS);
+  CHECK(pending->metadata.start_code == RDM_SC && pending->metadata.size == n - 1);
+  CHECK(memcmp(pending->data, f, n - 1) == 0);
+  CHECK(!rdm_receive_request(0, 0));
+  CHECK(!POOL.rdm_ready.count && !hm_rd.count && !hm_dm.count);
+  CHECK(pending->state == DMX_RX_BUFFER_FREE);
+  isr_bytes(f, n);
+  CHECK(rdm_receive_request(0, 0));
+  settle();
+}
+
 int main(void) {
+  TF_RUN(t_break_overflow_consumer);
   TF_RUN(t_dub_bad_prefix_not_dmx);
   TF_RUN(t_dub_with_full_dmx_queue);
   TF_RUN(t_dub_all_slots_busy);
