@@ -15,9 +15,7 @@
 #include "rdm/responder/include/utils.h"
 #include "rdm/responder/include/queue_internal.h"
 
-#if ESP_IDF_VERSION_MAJOR >= 5
 #include "esp_mac.h"  // TODO: Make this hardware agnostic
-#endif
 
 #ifdef CONFIG_RDM_DEVICE_UID_MAN_ID
 /** @brief This is the RDM Manufacturer ID used with this library. It may be set

@@ -1,3 +1,24 @@
+# ESP-DMX v5.0.0 / Fix21J Migration
+
+## Raised minimum SDK
+- ESP-IDF **5.4.3** or newer (5.5.x and 6.1.1 included)
+- Arduino-ESP32 core packages: **compatibility with IDF 5.4.3 unverified** (3.2.0=IDF 5.4.1, 3.2.1=IDF 5.4.2). First cores with IDF >= 5.4.3 are **3.3.x (IDF 5.5.x)**. Prefer ESP-IDF component mode for strict 5.4.3.
+
+## Removed
+- ESP-IDF 4.x support and its legacy component dependency; the multicore IPC synchronization barrier is retained
+- Legacy `timer_group` / `timer_idx` backend in `src/dmx/hal/timer.c`
+- Dead preprocessor arm `ESP_IDF_VERSION_MAJOR < 5` in `service.h`
+- Version-dependent `abort()` / `__unreachable()` split in `rdm/driver.c`
+
+## Unchanged behaviour
+- DMX / RDM protocol timing and deadlines
+- UART FIFO thresholds, RX-pool ownership, mutexes and spinlocks
+- ISR synchronization model
+- Autonomous TX remains disabled by default
+- Existing IRAM placement under `CONFIG_DMX_ISR_IN_IRAM`
+
+---
+
 # Migrating to the new ESP-DMX receive architecture
 
 **Development preview (planned v5.0.0, not released).** This guide describes the fork at driver commit [`b2f58688`](https://github.com/KoenBreeman/esp_dmx/commit/b2f58688360679506566a88b3e6335089b000163). The version macros still report 4.1.0. Rebuild applications against the matching headers and library; do not mix binaries or internal driver structures from older versions.

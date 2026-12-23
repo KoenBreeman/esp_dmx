@@ -80,11 +80,11 @@ For installation instructions, API usage, DMX/RDM protocol background and code e
 
 ### Arduino
 
-Use the matching Arduino-ESP32 framework and clone this fork into your Arduino `libraries` directory. Include `#include "esp_dmx.h"` in your sketch. The Arduino IDE Library Manager may provide a different upstream version; pin this fork when testing the new receive APIs. Follow Espressif's [Arduino-ESP32 installation instructions](https://docs.espressif.com/projects/arduino-esp32/en/latest/installing.html). The original library documented Arduino-ESP32 2.0.3 or newer; this is not a verified compatibility matrix for the development fork.
+Use the matching Arduino-ESP32 framework and clone this fork into your Arduino `libraries` directory. Include `#include "esp_dmx.h"` in your sketch. The Arduino IDE Library Manager may provide a different upstream version; pin this fork when testing the new receive APIs. Follow Espressif's [Arduino-ESP32 installation instructions](https://docs.espressif.com/projects/arduino-esp32/en/latest/installing.html). Arduino-ESP32 core package compatibility with the strict minimum ESP-IDF 5.4.3 is unverified: official 3.2.0 ships IDF 5.4.1 and 3.2.1 ships IDF 5.4.2 (both below 5.4.3). The first Arduino cores with IDF >= 5.4.3 are the 3.3.x line (IDF 5.5.x). For strict IDF 5.4.3 use ESP-IDF component mode. Arduino-ESP32 2.x is not supported.
 
 ### ESP-IDF
 
-Clone this fork into your project's `components` directory and include `#include "esp_dmx.h"` in the application. Check out the exact revision you intend to use. The original library documented ESP-IDF 4.4.1 or newer. The current development baseline is build-verified on the ESP-IDF 5.3.2 matrix and the ESPHome integration on ESP-IDF 6.1.1; other combinations need separate verification.
+Clone this fork into your project's `components` directory and include `#include "esp_dmx.h"` in the application. Check out the exact revision you intend to use. Minimum supported ESP-IDF is 5.4.3. The planned validation matrix covers ESP-IDF 5.4.3, 5.5.1 and 6.1.1. ESP-IDF 4.x is not supported.
 
 ### PlatformIO
 

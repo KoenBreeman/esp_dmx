@@ -142,11 +142,7 @@ static size_t rdm_format_encode(void *restrict dest,
         // Don't need to swap endianness on single byte
         f += 2;  // Skip to the next token
       } else {
-        #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
-                abort(); // Unknown symbol
-        #else
-                __unreachable(); // Unknown symbol
-        #endif
+        abort(); /* Unknown format token */
       }
 
       // Update cursor

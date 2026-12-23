@@ -12,19 +12,51 @@ on:
 
 jobs:
   build:
-    name: ESP-IDF 5.3.2 - ${{ matrix.target }} - trace ${{ matrix.depth }}
+    name: ESP-IDF ${{ matrix.idf }} - ${{ matrix.target }} - trace ${{ matrix.depth }}
     runs-on: ubuntu-latest
 
     strategy:
       fail-fast: false
       matrix:
         depth: [0, 1, 32, 64]
+        idf: [v5.4.3, v5.5.1, v6.1.1]
         target:
           - esp32
-          - esp32c3
+          - esp32s2
           - esp32s3
+          - esp32c3
           - esp32c6
           - esp32h2
+          - esp32p4
+          - esp32c5
+          - esp32c61
+        exclude:
+          # Combinatorial load control
+          - idf: v5.5.1
+            depth: 1
+          - idf: v5.5.1
+            depth: 32
+          - idf: v6.1.1
+            depth: 1
+          - idf: v6.1.1
+            depth: 32
+          # ESP32-C5 / C61: supported from IDF 5.5+ (preview/support); not on 5.4.3
+          - idf: v5.4.3
+            target: esp32c5
+          - idf: v5.4.3
+            target: esp32c61
+          # ESP32-S31 not listed in stable IDF 5.4/5.5 target sets used here
+          # (exclude by omission). Add when CI images expose the target.
+          # Depth reduction on newer chips
+          - idf: v6.1.1
+            depth: 64
+            target: esp32s2
+          - idf: v6.1.1
+            depth: 64
+            target: esp32c5
+          - idf: v6.1.1
+            depth: 64
+            target: esp32c61
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -39,7 +71,7 @@ jobs:
       - name: Build ESP-DMX component
         uses: espressif/esp-idf-ci-action@v1
         with:
-          esp_idf_version: v5.3.2
+          esp_idf_version: ${{ matrix.idf }}
           target: ${{ matrix.target }}
           path: tests/idf_build
 

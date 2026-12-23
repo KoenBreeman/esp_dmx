@@ -7,16 +7,10 @@
 #include "driver/gpio.h"
 
 static struct dmx_timer_t {
-#if ESP_IDF_VERSION_MAJOR >= 5
   gptimer_handle_t gptimer_handle;
 #ifdef DMX_HAS_AUTO_TX
   bool auto_owned;
   uint64_t auto_epoch, auto_alarm;
-#endif
-#else
-  bool initialized, callback_installed;
-  timer_group_t group;  // The timer group to use for DMX functions.
-  timer_idx_t idx;      // The timer index to use for DMX functions.
 #endif
   bool is_running;
   dmx_timer_phase_t phase;
@@ -28,7 +22,7 @@ static struct dmx_timer_t {
   int64_t earliest_alarm_us;
 } dmx_timer_context[DMX_NUM_MAX] = {0};
 
-#if defined(DMX_HAS_AUTO_TX) && ESP_IDF_VERSION_MAJOR >= 5
+#if defined(DMX_HAS_AUTO_TX)
 // Keep the low 20 bits for a sub-second interval. The high field tags
 // pending callbacks on the simulated GPTimer, including after cancellation.
 bool dmx_auto_alarm_arm(dmx_port_t port, uint64_t epoch, uint32_t delay_us) {
@@ -56,15 +50,11 @@ bool dmx_auto_alarm_cancel(dmx_port_t port) {
 #endif
 
 static bool DMX_ISR_ATTR dmx_timer_isr(
-#if ESP_IDF_VERSION_MAJOR >= 5
     gptimer_handle_t gptimer_handle,
     const gptimer_alarm_event_data_t *event_data,
-#endif
     void *arg) {
-#if ESP_IDF_VERSION_MAJOR >= 5
   (void)gptimer_handle;
   (void)event_data;
-#endif
   dmx_driver_t *const driver = (dmx_driver_t *)arg;
   const dmx_port_t dmx_num = driver->dmx_num;
   int task_awoken = false;
@@ -73,7 +63,7 @@ static bool DMX_ISR_ATTR dmx_timer_isr(
   /* A stopped timer may still have a callback pending. It must not
    * advance TX or notify a waiter after cancellation. */
   struct dmx_timer_t *timer = &dmx_timer_context[dmx_num];
-#if defined(DMX_HAS_AUTO_TX) && ESP_IDF_VERSION_MAJOR >= 5
+#if defined(DMX_HAS_AUTO_TX)
   if (timer->auto_owned) {
     if (event_data && event_data->alarm_value == timer->auto_alarm) {
       const uint64_t epoch = timer->auto_epoch;
@@ -164,7 +154,6 @@ bool dmx_timer_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
   struct dmx_timer_t *timer = &dmx_timer_context[dmx_num];
 
   // Initialize hardware timer
-#if ESP_IDF_VERSION_MAJOR >= 5
   (void)isr_flags;
   const gptimer_config_t timer_config = {
       .clk_src = GPTIMER_CLK_SRC_DEFAULT,
@@ -185,30 +174,6 @@ bool dmx_timer_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
   if (err != ESP_OK) {
     return false;
   }
-#else
-  timer->group = dmx_num / 2;
-#ifdef CONFIG_IDF_TARGET_ESP32C3
-  timer->idx = 0;  // ESP32C3 uses idx 1 for Watchdog
-#else
-  timer->idx = dmx_num % 2;
-#endif
-  const timer_config_t timer_config = {
-      .divider = 80,  // (80MHz / 80) == 1MHz resolution timer
-      .counter_dir = TIMER_COUNT_UP,
-      .counter_en = false,
-      .alarm_en = true,
-      .auto_reload = true,
-  };
-  esp_err_t err = timer_init(timer->group, timer->idx, &timer_config);
-  if (err != ESP_OK) {
-    return false;
-  }
-  timer->initialized = true;
-  err = timer_isr_callback_add(timer->group, timer->idx, dmx_timer_isr,
-                               isr_context, isr_flags);
-  if (err != ESP_OK) return false;  // Driver rollback deinitializes the timer.
-  timer->callback_installed = true;
-#endif
   timer->is_running = false;
   timer->phase = DMX_TIMER_IDLE;
   timer->counter_at_set = 0;
@@ -228,7 +193,6 @@ bool dmx_timer_deinit(dmx_port_t dmx_num) {
     return false;
   }
 
-#if ESP_IDF_VERSION_MAJOR >= 5
   if (timer->gptimer_handle != NULL) {
     esp_err_t err = gptimer_disable(timer->gptimer_handle);
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
@@ -242,16 +206,6 @@ bool dmx_timer_deinit(dmx_port_t dmx_num) {
 
     timer->gptimer_handle = NULL;
   }
-#else
-  if (timer->callback_installed) {
-    if (timer_isr_callback_remove(timer->group, timer->idx) != ESP_OK) return false;
-    timer->callback_installed = false;
-  }
-  if (timer->initialized) {
-    if (timer_deinit(timer->group, timer->idx) != ESP_OK) return false;
-    timer->initialized = false;
-  }
-#endif
 
   timer->is_running = false;
   timer->phase = DMX_TIMER_IDLE;
@@ -261,12 +215,8 @@ bool dmx_timer_deinit(dmx_port_t dmx_num) {
 void DMX_ISR_ATTR dmx_timer_stop(dmx_port_t dmx_num) {
   struct dmx_timer_t *timer = &dmx_timer_context[dmx_num];
   if (timer->is_running) {
-#if ESP_IDF_VERSION_MAJOR >= 5
     gptimer_stop(timer->gptimer_handle);
     gptimer_set_raw_count(timer->gptimer_handle, 0);
-#else
-    timer_group_set_counter_enable_in_isr(timer->group, timer->idx, 0);
-#endif
     timer->is_running = false;
   }
   timer->phase = DMX_TIMER_IDLE;
@@ -280,11 +230,7 @@ void DMX_ISR_ATTR dmx_timer_set_counter(dmx_port_t dmx_num, uint64_t counter) {
   struct dmx_timer_t *timer = &dmx_timer_context[dmx_num];
   timer->counter_at_set = counter;
   timer->counter_set_us = dmx_timer_get_micros_since_boot();
-#if ESP_IDF_VERSION_MAJOR >= 5
   gptimer_set_raw_count(timer->gptimer_handle, counter);
-#else
-  timer_set_counter_value(timer->group, timer->idx, counter);
-#endif
 }
 
 void DMX_ISR_ATTR dmx_timer_set_alarm(dmx_port_t dmx_num, uint64_t alarm,
@@ -296,16 +242,11 @@ void DMX_ISR_ATTR dmx_timer_set_alarm(dmx_port_t dmx_num, uint64_t alarm,
         ? alarm - timer->counter_at_set : 0;
     timer->earliest_alarm_us = timer->counter_set_us + (int64_t)interval;
   }
-#if ESP_IDF_VERSION_MAJOR >= 5
   const gptimer_alarm_config_t alarm_config = {
       .alarm_count = alarm,
       .reload_count = 0,
       .flags.auto_reload_on_alarm = auto_reload};
   gptimer_set_alarm_action(timer->gptimer_handle, &alarm_config);
-#else
-  (void)auto_reload;
-  timer_group_set_alarm_value_in_isr(timer->group, timer->idx, alarm);
-#endif
 }
 
 void DMX_ISR_ATTR dmx_timer_start(dmx_port_t dmx_num, dmx_timer_phase_t phase) {
@@ -316,11 +257,7 @@ void DMX_ISR_ATTR dmx_timer_start(dmx_port_t dmx_num, dmx_timer_phase_t phase) {
         ? timer->alarm_count - timer->counter_at_set : 0;
     timer->counter_set_us = dmx_timer_get_micros_since_boot();
     timer->earliest_alarm_us = timer->counter_set_us + (int64_t)interval;
-#if ESP_IDF_VERSION_MAJOR >= 5
     gptimer_start(timer->gptimer_handle);
-#else
-    timer_start(timer->group, timer->idx);
-#endif
     timer->is_running = true;
   }
 }

@@ -36,7 +36,7 @@ extern "C" {
   "." __XSTRING(ESP_DMX_VERSION_MINOR) "." __XSTRING( \
       ESP_DMX_VERSION_PATCH) " " __DATE__
 
-#if defined(CONFIG_DMX_ISR_IN_IRAM) || ESP_IDF_VERSION_MAJOR < 5
+#if defined(CONFIG_DMX_ISR_IN_IRAM)
 /** @brief The default interrupt flags for the DMX driver. Places the
  * interrupts in IRAM.*/
 #define DMX_INTR_FLAGS_DEFAULT (ESP_INTR_FLAG_IRAM)

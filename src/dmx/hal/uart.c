@@ -2,14 +2,12 @@
 
 #include "esp_idf_version.h"
 #include "esp_log.h"
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
 #include "hal/uart_ll.h"
 #include "esp_clk_tree.h"
 #include "soc/clk_tree_defs.h"
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
 #include "esp_private/esp_clk_tree_common.h"
 #include "esp_private/periph_ctrl.h"
-#endif
 #endif
 
 #include "dmx/hal/include/timer.h"
@@ -38,10 +36,6 @@ extern bool rdm_read_header_isr(dmx_port_t dmx_num, size_t frame_size, rdm_heade
 #include "soc/uart_periph.h"
 #endif
 
-#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 0, 0)
-#include "driver/periph_ctrl.h"
-#include "driver/timer.h"
-#endif
 #endif
 
 // LP-UART specific includes (available on ESP32-C6, ESP32-H2, etc.)
@@ -88,7 +82,6 @@ static struct dmx_uart_t {
 #endif
 };
 
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
 static bool dmx_uart_get_sclk_freq(struct dmx_uart_t *uart, uint32_t *freq) {
 #if defined(SOC_UART_LP_NUM) && SOC_UART_LP_NUM > 0
   if (uart->is_lp) {
@@ -122,7 +115,6 @@ static bool dmx_uart_set_baud_rate_hw(struct dmx_uart_t *uart,
   uart_ll_set_baudrate(uart->dev, baud_rate, *sclk_freq);
   return true;
 }
-#endif
 
 enum {
   RDM_TYPE_IS_NOT_RDM = 0,  // The packet is not RDM.
@@ -853,7 +845,6 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
 
   uart->peripheral_enabled = true;
 
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
   uint32_t sclk_freq = 0;
   if (!dmx_uart_set_baud_rate_hw(uart, DMX_BAUD_RATE, &sclk_freq)) {
     printf("ERROR: Could not configure UART clock or baud rate\n");
@@ -861,21 +852,13 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
     return false;
   }
   printf("UART clock: %lu Hz\n", (unsigned long)sclk_freq);
-#else
-  uart_ll_set_sclk(uart->dev, UART_SCLK_APB);
-  uart_ll_set_baudrate(uart->dev, DMX_BAUD_RATE);
-#endif
 
   uart_ll_set_mode(uart->dev, UART_MODE_UART);
   uart_ll_set_parity(uart->dev, UART_PARITY_DISABLE);
   uart_ll_set_data_bit_num(uart->dev, UART_DATA_8_BITS);
   uart_ll_set_stop_bits(uart->dev, UART_STOP_BITS_2);
 
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
   uint32_t actual_baud = uart_ll_get_baudrate(uart->dev, sclk_freq);
-#else
-  uint32_t actual_baud = uart_ll_get_baudrate(uart->dev);
-#endif
 
   uart_word_length_t data_bits;
   uart_stop_bits_t stop_bits;
@@ -997,23 +980,15 @@ bool dmx_uart_set_pin(dmx_port_t dmx_num, int tx, int rx, int rts) {
 
 uint32_t dmx_uart_get_baud_rate(dmx_port_t dmx_num) {
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
   uint32_t sclk_freq;
   if (!dmx_uart_get_sclk_freq(uart, &sclk_freq)) return 0;
   return uart_ll_get_baudrate(uart->dev, sclk_freq);
-#else
-  return uart_ll_get_baudrate(uart->dev);
-#endif
 }
 
 void dmx_uart_set_baud_rate(dmx_port_t dmx_num, uint32_t baud_rate) {
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
   uint32_t sclk_freq;
   (void)dmx_uart_set_baud_rate_hw(uart, baud_rate, &sclk_freq);
-#else
-  uart_ll_set_baudrate(uart->dev, baud_rate);
-#endif
 }
 
 void DMX_ISR_ATTR dmx_uart_invert_tx(dmx_port_t dmx_num, int invert) {

@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#if defined(CONFIG_DMX_ISR_IN_IRAM) || ESP_IDF_VERSION_MAJOR < 5
+#if defined(CONFIG_DMX_ISR_IN_IRAM)
 /** @brief The default interrupt flags for the DMX sniffer. Places the
  * interrupts in IRAM.*/
 #define DMX_SNIFFER_INTR_FLAGS_DEFAULT (ESP_INTR_FLAG_EDGE | ESP_INTR_FLAG_IRAM)

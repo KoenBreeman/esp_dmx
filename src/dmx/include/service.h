@@ -44,18 +44,12 @@ size_t dmx_tx_read(dmx_port_t dmx_num, size_t offset, void *destination, size_t 
     ESP_LOGW(TAG, __VA_ARGS__); \
   } while (0);
 
-#if defined(CONFIG_DMX_ISR_IN_IRAM) || ESP_IDF_VERSION_MAJOR < 5
-/** @brief This macro sets certain functions used within DMX interrupt handlers
- * to be placed within IRAM. The current hardware configuration of this device
- * places the DMX driver functions within IRAM. */
+#if defined(CONFIG_DMX_ISR_IN_IRAM)
+/** @brief Place DMX ISR-related functions in IRAM when enabled via Kconfig. */
 #define DMX_ISR_ATTR IRAM_ATTR
-/** @brief This macro is used to conditionally compile certain parts of code
- * depending on whether or not the DMX driver is within IRAM.*/
 #define DMX_ISR_IN_IRAM
 #else
-/** @brief This macro sets certain functions used within DMX interrupt handlers
- * to be placed within IRAM. Due to the current hardware configuration of this
- * device, the DMX driver is not currently placed within IRAM. */
+/** @brief Empty ISR attribute when CONFIG_DMX_ISR_IN_IRAM is disabled. */
 #define DMX_ISR_ATTR
 #endif
 

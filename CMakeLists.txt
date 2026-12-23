@@ -1,29 +1,35 @@
-# Version-aware dependencies for ESP-IDF 4 / 5 / 6
+# ESP-DMX requires ESP-IDF 5.4.3 or newer (including 6.x).
+# IDF 4.x support has been removed in v5.0.0 / Fix21J.
+if(NOT DEFINED IDF_VERSION_MAJOR)
+  message(FATAL_ERROR "ESP-DMX: IDF_VERSION_MAJOR is not defined; ESP-IDF is required.")
+endif()
+# Require ESP-IDF >= 5.4.3 (patch level inclusive).
+if(IDF_VERSION_MAJOR LESS 5)
+  message(FATAL_ERROR "ESP-DMX requires ESP-IDF 5.4.3 or newer (found ${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}.${IDF_VERSION_PATCH})")
+elseif(IDF_VERSION_MAJOR EQUAL 5 AND IDF_VERSION_MINOR LESS 4)
+  message(FATAL_ERROR "ESP-DMX requires ESP-IDF 5.4.3 or newer (found ${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}.${IDF_VERSION_PATCH})")
+elseif(IDF_VERSION_MAJOR EQUAL 5 AND IDF_VERSION_MINOR EQUAL 4 AND IDF_VERSION_PATCH LESS 3)
+  message(FATAL_ERROR "ESP-DMX requires ESP-IDF 5.4.3 or newer (found ${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}.${IDF_VERSION_PATCH})")
+endif()
+
 set(ESP_DMX_REQUIRES
   esp_timer
   esp_common
   esp_hw_support
   nvs_flash
+  esp_driver_gptimer
 )
 
 if("${IDF_VERSION_MAJOR}" GREATER_EQUAL 6)
-  # IDF 6: gptimer/uart/gpio are separate components; legacy timer removed
+  # IDF 6: uart/gpio are separate components
   list(APPEND ESP_DMX_REQUIRES
-    esp_driver_gptimer
     esp_driver_uart
     esp_hal_uart
     esp_driver_gpio
-    driver
-  )
-elseif("${IDF_VERSION_MAJOR}" GREATER_EQUAL 5)
-  # IDF 5.x: gptimer exists as component; many UART/GPIO symbols still via driver
-  list(APPEND ESP_DMX_REQUIRES
-    driver
-    esp_driver_gptimer
   )
 else()
-  # IDF 4.x: everything via legacy driver
-  list(APPEND ESP_DMX_REQUIRES driver esp_ipc)
+  # IDF 5.4/5.5: many UART/GPIO symbols still provided via the driver component
+  list(APPEND ESP_DMX_REQUIRES driver)
 endif()
 
 idf_component_register(

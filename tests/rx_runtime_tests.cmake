@@ -15,7 +15,7 @@ endfunction()
 add_rx_runtime_test(rx_receive_runtime_test
     rx_receive_runtime_test.c ../src/dmx/io.c ${RX_RUNTIME_POOL})
 
-foreach(version 4 5)
+foreach(version 5)
     add_rx_runtime_test(dmx_timer_runtime_idf${version}_test
         dmx_timer_runtime_test.c ../src/dmx/hal/timer.c)
     target_compile_definitions(dmx_timer_runtime_idf${version}_test PRIVATE

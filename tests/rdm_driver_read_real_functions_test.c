@@ -28,6 +28,7 @@
 
 /* Stub missing ESP-IDF attributes */
 #define IRAM_ATTR
+#undef DMX_ISR_ATTR
 #define DMX_ISR_ATTR IRAM_ATTR
 
 /* Shared lease-access logic from production code */

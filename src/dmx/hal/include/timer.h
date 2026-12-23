@@ -12,12 +12,8 @@
 
 #include "dmx/include/types.h"
 
-#if ESP_IDF_VERSION_MAJOR >= 5
 #include "driver/gptimer.h"
 #include "esp_timer.h"
-#else
-#include "driver/timer.h"
-#endif
 
 #ifndef CONFIG_RDM_DISCOVERY_TRANSACTION_SPACING
 /* The amount of time in microseconds that an RDM discovery transaction should
