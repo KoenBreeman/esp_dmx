@@ -255,7 +255,7 @@ class K14Tests(unittest.TestCase):
             with (out/'events.csv').open(encoding='utf-8-sig') as f:
                 self.assertEqual(len(list(csv.DictReader(f))),5)
             report = (out/'report.html').read_text(encoding='utf-8')
-            for value in ('0.3.1','send_failed','expired','K15Z','n &lt; 100','Geen automatisch verliespercentage'):
+            for value in (lat.VERSION,'send_failed','expired','K15Z','n &lt; 100','Geen automatisch verliespercentage'):
                 self.assertIn(value,report)
 
 

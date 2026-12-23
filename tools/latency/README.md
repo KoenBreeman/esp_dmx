@@ -72,3 +72,47 @@ fields. K16N snapshots are checked separately from K15Z. Raw send exits and
 cumulative counters are not loss rates. Missing records remain flagged.
 
 Review: K14R statistics separate buffer response, exit reason and multi-handler samples; LATE statistics separate root/sub/ALL. HTML shows at most 100 checks; checks.csv retains all. Clock wrap or restart warnings require splitting captures before interpreting loop matches.
+
+## 0.4.0-rc1 — combined validation candidate
+
+F21 daily captures: use `--official-window START END` with local HH:MM:SS or
+ISO local date/time; end exclusive. Keep independent boards separate. K17
+trace records are inventoried and retained, not decoded into task timelines.
+K17HEAP reports sampled minima. K18DMX reports first-to-last counter deltas
+per monotonic segment. Its lost/unclear labels describe main-loop observation,
+not physical or driver loss; driver drops remain unknown. No causal inference.
+Run `python -B -m unittest test_lat test_f21 test_k18` from tools/latency.
+
+Validation: 38 unit tests passed; K16 four captures produced identical stats.csv
+against 0.3.1 (11,046 records each). K17/K18 captures: 40,516 records, 4,985
+checks flagged; own two F21 captures: 1,631 records, 2 checks flagged. Checks
+have not all been adjudicated. K17 trace reconstruction and independent K18
+counter reconciliation remain open; this is a release candidate, not final.
+
+### 0.4.0-rc2 validation
+
+Auxiliary RDMCTL records are retained by category, not counted as directed replies.
+K17 trace.csv decodes snapshot words in per-core capture order; cycle deltas are
+modulo 2^32, not elapsed microseconds. Missing headers, offsets and word counts
+are flagged. No cross-core synchronization, task residency or causal attribution
+is claimed. K18 lost and unclear are separate main-loop observation categories;
+actual driver drops remain unmeasured. K16 stats.csv matches 0.3.1 byte for byte;
+checks.csv intentionally changes due to newly recognized controller records.
+
+## 0.4.0 — final validation
+
+K17 exports calibrated trace.csv, task_intervals.csv, interrupt_intervals.csv
+and combined_intervals.csv. The clock assumes 240 MHz; nearest K17C calibration
+provides estimated device time, not a proven cross-core uncertainty bound.
+Task spans include interrupts; combined spans subtract the union of observed
+interrupts only where boundaries are usable. Missing boundaries leave net time
+blank. These are snapshot-local observations, not whole-run CPU utilization.
+
+Final regression run: 46 tests passed. K16: 12,259 records, 17 checks; stats.csv
+byte-identical to 0.3.1 (11,046 records). Additional controller records explain
+why record counts need not match. K17/K18: 45,454 records, 54 checks, including
+missing trace words, sequence/request gaps, incomplete batches and two captures
+without recognized records. These checks are retained, not treated as hardware
+failures or silently repaired. Own F21 logs: 1,631 records, two legacy-exclusion
+notices. Demo: 110 records, five checks. No claim of complete trace coverage,
+physical wire timing or driver loss from main-loop gaps.

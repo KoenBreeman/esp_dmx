@@ -7,8 +7,10 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 import k14
+import f21
+import k18
 
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 HEX = r"0x[0-9a-f]+"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 PATTERNS = {
@@ -41,6 +43,9 @@ RULES = [(k, re.compile(p, re.I), names.split()) for k,(p,names) in PATTERNS.ite
 
 
 def parse(line):
+    extra = k18.parse(line)
+    if extra:
+        return extra
     if 'K14' in line or 'K15' in line or 'K16' in line:
         try:
             record = k14.parse(line)
@@ -81,6 +86,12 @@ def parse(line):
             if a in d and b in d and d[b] >= d[a]:
                 d[k] = d[b]-d[a]
         return d
+
+    extra = re.search(r"RDMCTL\s+(DISC|DIAG|STREAM|MAPWIN|WATCH|PERSIST|SUMMARY|FAIL|SETALLREP|SETSAME|sub|device|discovery|dynamic|reference)\b(.*)", line)
+    if extra:
+        return dict(kind="CTL_"+extra[1].upper(), payload=extra[2].strip())
+    if re.search(r"RDMCTL\s+=====", line):
+        return dict(kind="CTL_BOUNDARY", payload=line.split("RDMCTL",1)[1].strip())
 
 
 def read(path):
@@ -195,12 +206,21 @@ def table(headers, rows, bars=False):
     return s+"</table></div>"
 
 
-def analyze(paths, out):
+def analyze(paths, out, official_window=None):
     if len({p.name.casefold() for p in paths}) != len(paths):
         raise ValueError("Use unique filenames per capture")
     events, overview, alerts = [], [], []
     for path in paths:
+        own, own_checks, digest = f21.read(path)
         rows, notes, ignored = read(path)
+        if own:
+            # Keep historical records out of the F21 run analysis.
+            rows = own
+            notes = [f"L{n} {msg}" for n, msg in own_checks]
+            notes.append("F21 capture: legacy records excluded; use separate legacy captures")
+            ignored = "not counted"
+            for row in rows:
+                row.update(source=path.name, sha256=digest)
         events.extend(rows)
         counts = Counter(d["kind"] for d in rows)
         ctl = Counter(d["result"] for d in rows if d["kind"]=="CTL")
@@ -210,12 +230,26 @@ def analyze(paths, out):
         alerts.extend([path.name,n] for n in notes)
         if not rows:
             alerts.append([path.name,"No recognized records"])
+    official = f21.official_windows(events, *official_window) if official_window else []
     out.mkdir(parents=True,exist_ok=True)
     keys = ["source","line","kind"]+sorted(set().union(*(d.keys() for d in events))-{"source","line","kind"})
     save(out/"events.csv",[keys]+[[d.get(k,"") for k in keys] for d in events])
     summary = summarize(events)
     cols = "source kind pid cc target result reason scope metric n P50 P95 P99 max".split()
     save(out/"stats.csv",[cols]+summary)
+    trace, trace_checks = k18.trace_rows(events)
+    if trace:
+        save(out/"trace.csv", [["source","snapshot","request","core","index","cycle32","delta_cycles","event","payload28","word","relative_to_core_snapshot_us_at_240mhz","estimated_device_time_us","calibration_sample_width_us"]]+trace)
+    intervals = k18.task_intervals(trace)
+    if intervals:
+        save(out/"task_intervals.csv", [["source","snapshot","request","core","start_index","end_index","task_field","priority_at_switch","start_relative_us","end_relative_us","elapsed_including_interrupts_us"]]+intervals)
+    combined = k18.combined_intervals(trace)
+    if combined:
+        save(out/"combined_intervals.csv", [["source","snapshot","request","core","start_index","end_index","task_field","priority_at_switch","start_relative_us","end_relative_us","elapsed_us","observed_isr_union_us","elapsed_minus_observed_isr_us","qualification"]]+combined)
+    interrupts = k18.interrupt_intervals(trace)
+    if interrupts:
+        save(out/"interrupt_intervals.csv", [["source","snapshot","request","core","start_index","end_index","interrupt_number","observed_depth","start_relative_us","end_relative_us","elapsed_including_nested_us","exit_kind"]]+interrupts)
+    alerts.extend(trace_checks)
     save(out/"checks.csv",[["source","check"]]+alerts)
     report = """<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>ESP-DMX | Latency</title><style>body{margin:4%;font:16px/1.5 system-ui;color:#162e44;background:#f4f7fb}
@@ -229,6 +263,55 @@ Tel kolommen niet bij elkaar op. Een waarschuwing en een ontbrekend controlleran
 Ontbrekende records of onvolledige vensters kunnen aantallen vertekenen.</p>"""
     report += table(["Bestand","LATE","SETALL","Waarsch.","CTL","CTL NONE","CTL NACK","Vensters","Loopwarn.","K14 (+ex)","K15-lijst","K15Z","Genegeerd"],overview)
     report += k14.report(events, table, stats)
+    report += k18.report(events, table)
+    if trace:
+        report += f"<h2>K17 decoded trace</h2><p>{len(trace)} words in trace.csv; per-core cycle order and relative time assuming 240 MHz; estimated device time from nearest calibration where available; sample width is not a total uncertainty bound; no task attribution.</p>"
+    if intervals:
+        report += f"<h2>K17 task switch spans</h2><p>{len(intervals)} spans in task_intervals.csv; inclusive of interrupts, not CPU runtime. No extrapolation across missing indices or snapshot boundaries.</p>"
+    if interrupts:
+        report += f"<h2>K17 interrupt spans</h2><p>{len(interrupts)} matched spans in interrupt_intervals.csv; nested durations overlap; incomplete spans omitted.</p>"
+    ctl_extra = Counter((e["source"],e["kind"]) for e in events if e["kind"].startswith("CTL_"))
+    if ctl_extra:
+        report += "<h2>Controller auxiliary records</h2>"+table(["File","Kind","Count"], [[a,b,n] for (a,b),n in sorted(ctl_extra.items())])
+    groups = defaultdict(list)
+    for d in events:
+        if d["kind"] == "F21":
+            groups[(d["source"], d["segment"], d["run"])].append(d)
+    if groups:
+        streams = defaultdict(list)
+        for d in events:
+            if d["kind"] == "STREAM":
+                streams[(d["source"], d["segment"], d["run"])].append(d)
+        run_rows = []
+        for key, r in groups.items():
+            st = streams[key]
+            fps = ""
+            if len(st) >= 2 and st[-1]["up_ms"] > st[0]["up_ms"]:
+                fps = round(1000 * (st[-1]["frames"]-st[0]["frames"])/(st[-1]["up_ms"]-st[0]["up_ms"]), 3)
+            run_rows.append([*key, r[0]["build"], r[0]["cfg"], r[0]["target"], r[0]["up_s"], r[-1]["up_s"], len(r), r[0]["heap"], r[-1]["heap"], min(d["min_heap"] for d in r), len(st), fps])
+        report += "<h2>Fix21 meter runs</h2><p>FPS is the observed TX counter delta over the observed stream interval, not RX delivery or a complete target window.</p>" + table(
+            ["File", "Segment", "Run", "Build", "Config", "Target s", "First uptime s", "Last uptime s", "Samples", "First heap", "Last heap", "Minimum observed heap", "Stream samples", "Observed TX fps"], run_rows)
+    windows = f21.windows(events)
+    if windows:
+        report += "<h2>Fix21 uptime windows</h2><p>Target is relative to device boot, not the official test start. Boundary-crossing stream intervals are excluded. Heap is sampled current heap, not the lifetime minimum. Missing coverage is not inferred.</p>" + table(["File", "Segment", "Run", "Window", "Target s", "First meter s", "Last meter s", "Meter samples", "Lowest sampled heap", "Stream samples", "TX counter fps"], windows)
+    if official_window:
+        report += "<h2>Official capture-clock windows</h2><p>Explicit local capture clock: " + esc(str(official_window)) + ". End exclusive. No cross-boundary counter deltas; missing coverage is not inferred. Untimed records are excluded from timed windows.</p>" + table(["File","Segment","Run","Window","First log time","Last log time","Meter samples","Lowest sampled heap","Stream samples","TX counter fps","Directed replies","Directed NONE"], official)
+    replies, rounds = f21.rdm_report(events)
+    if replies or rounds:
+        report += "<h2>Fix21 RDM observations</h2><p>NACK is a reply. NONE is an observed outcome, not necessarily loss. Round counters and individual observations overlap; never add them. Cumulative totals are snapshots.</p>"
+        report += table(["File", "Segment", "Run", "Operation", "ACK", "NACK", "NONE", "ACK_TIMER", "ACK_OVERFLOW"], replies)
+        report += table(["File", "Segment", "Run", "Round", "Checks", "Fail", "Requests", "No response", "Total requests", "Total no response"], rounds)
+    nack, fail = f21.detail_report(events)
+    if nack:
+        report += "<h2>Fix21 NACK reasons</h2><p>Observed replies; no automatic judgment of protocol correctness.</p>" + table(["File", "Segment", "Run", "Operation", "PID", "Reason", "Count"], nack)
+    if fail:
+        report += "<h2>Fix21 recurring functional failures</h2><p>Literal test expectations; not proof of responder defects.</p>" + table(["File", "Segment", "Run", "Description", "Count"], fail)
+    cumulative = f21.cumulative_report(events)
+    if cumulative:
+        report += "<h2>Fix21 cumulative counter checks</h2><p>Deltas cover the indicated number of rounds. Gaps are aggregates, not reconstructed individual rounds.</p>" + table(["File", "Segment", "Run", "Round", "Rounds covered", "Delta checks", "Delta fail", "Delta requests", "Delta no response", "Status"], cumulative)
+    outcomes = f21.outcome_report(events)
+    if outcomes:
+        report += "<h2>Fix21 outcome categories</h2><p>Discovery silence is not automatically failure. Directed NONE is an observed missing reply, not a wire-loss measurement. Functional FAIL markers may describe the same request and must not be added to NONE.</p>" + table(["File", "Segment", "Run", "Directed replies", "Directed NONE", "Discovery ACK", "Discovery NONE", "Discovery NACK", "Functional FAIL markers"], outcomes)
     report += "<h2>Controles</h2>"+(table(["Bestand","Signaal"],alerts[:100]) if alerts else "<p>Geen afwijkingen in de uitgevoerde controles. Volledigheid onbekend.</p>")
     if len(alerts) > 100:
         report += f"<p>Eerste 100 van {len(alerts)} controles. Alle meldingen staan in checks.csv.</p>"
@@ -255,14 +338,15 @@ if __name__ == "__main__":
     cli.add_argument("--demo",action="store_true")
     cli.add_argument("--out",type=Path,default=Path("lat-report"))
     cli.add_argument("--version",action="version",version=VERSION)
+    cli.add_argument("--official-window", nargs=2, metavar=("START", "END"), help="Local HH:MM:SS or YYYY-MM-DDTHH:MM:SS, end exclusive")
     args = cli.parse_args()
     if args.demo == bool(args.files):
         cli.error("Supply either --demo or input files")
     paths = sorted(Path(__file__).resolve().with_name("demo").glob("*.txt")) if args.demo else args.files
     try:
-        if any(p.resolve() in {(args.out/q).resolve() for q in ["events.csv","stats.csv","checks.csv","report.html"]} for p in paths):
+        if any(p.resolve() in {(args.out/q).resolve() for q in ["events.csv","stats.csv","checks.csv","report.html","trace.csv","task_intervals.csv","interrupt_intervals.csv","combined_intervals.csv"]} for p in paths):
             cli.error("Output would overwrite input")
-        if not analyze(paths,args.out):
+        if not analyze(paths,args.out,args.official_window):
             raise SystemExit(2)
     except (OSError,ValueError) as exc:
         cli.error(str(exc))
