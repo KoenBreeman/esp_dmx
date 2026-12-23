@@ -19,6 +19,10 @@
 // ANSI E1.11-2024 Table 6. Allow one extra tick for microsecond quantization.
 enum { DMX_TX_BREAK_SPACING_US = 1204 + 1 };
 
+#ifdef DMX_HAS_AUTO_TX
+#include "auto_tx.inc"
+#endif
+
 static bool dmx_pending_rdm_store(dmx_port_t port, dmx_driver_t *driver,
                                   dmx_rx_lease_t *lease);
 
@@ -43,9 +47,8 @@ static bool dmx_pending_rdm_is_protected(dmx_driver_t *driver) {
       dmx_rdm_answerless_is_eligible(driver, lease, &header);
 }
 
-static bool dmx_receive_pool_next(dmx_port_t dmx_num,
-                                  dmx_rx_lease_t *lease,
-                                  TickType_t wait_ticks);
+static bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
+                                  TickType_t wait_ticks, dmx_receive_result_t *result);
 
 size_t dmx_tx_read(dmx_port_t dmx_num, size_t offset, void *destination,
                    size_t size) {
@@ -143,6 +146,9 @@ size_t dmx_write_offset(dmx_port_t dmx_num, size_t offset, const void *source,
   const TaskHandle_t owner_task = xTaskGetCurrentTaskHandle();
 
   const bool owner_allowed =
+#ifdef DMX_HAS_AUTO_TX
+      !driver->automatic &&
+#endif
       (driver->controller_owner == NULL ||
        driver->controller_owner == owner_task) &&
       (driver->discovery_owner == NULL ||
@@ -215,7 +221,7 @@ size_t dmx_receive_dmx(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
   if (size > DMX_PACKET_SIZE_MAX) size = DMX_PACKET_SIZE_MAX;
 
   dmx_rx_lease_t lease = {0};
-  if (!dmx_receive_pool_next(dmx_num, &lease, wait_ticks)) {
+  if (!dmx_receive_pool_next(dmx_num, &lease, wait_ticks, NULL)) {
     if (packet != NULL) {
       packet->err = DMX_ERR_TIMEOUT;
       packet->sc = -1;
@@ -266,7 +272,7 @@ size_t dmx_receive_dmx(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
   if (!released) {
-    ESP_LOGE(TAG, "Failed to release DMX RX lease");
+    ESP_LOGE(TAG, "%s", "Failed to release DMX RX lease");
     if (packet != NULL) {
       packet->err = DMX_ERR_TIMEOUT;
       packet->sc = -1;
@@ -577,14 +583,9 @@ size_t dmx_receive(dmx_port_t dmx_num, dmx_packet_t *packet,
 
   return dmx_receive_num(dmx_num, packet, DMX_PACKET_SIZE_MAX, wait_ticks);
 }
+// Both callers hold an installed driver guard through release.
 static bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
-                           TickType_t wait_ticks) {
-  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
-  DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
-  DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
-  DMX_CHECK(dmx_driver_is_enabled(dmx_num), false, "driver is not enabled");
-  DMX_CHECK(lease != NULL, false, "lease is null");
-
+                                  TickType_t wait_ticks, dmx_receive_result_t *result) {
   dmx_driver_t *const driver = dmx_driver[dmx_num];
   memset(lease, 0, sizeof(*lease));
 
@@ -597,9 +598,10 @@ static bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
   /* READY DMX frames are independent of bus ownership.
    * Only physical bus turnaround requires the driver mutex. */
   for (;;) {
-    if (!dmx_driver_is_enabled(dmx_num)) {
-      return false;
-    }
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    const bool enabled = driver->is_enabled;
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+    if (!enabled) return false;
 
     if (xSemaphoreTake(driver->rx_dmx_ready, 0)) {
       break;
@@ -612,6 +614,9 @@ static bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     const bool needs_turnaround =
         driver->is_enabled &&
+#ifdef DMX_HAS_AUTO_TX
+        !driver->automatic &&
+#endif
         driver->controller_owner == NULL &&
         driver->discovery_owner == NULL &&
         driver->dmx.status != DMX_STATUS_SENDING &&
@@ -621,6 +626,9 @@ static bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
     if (needs_turnaround && xSemaphoreTakeRecursive(driver->mux, 0)) {
       taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
       if (driver->is_enabled &&
+#ifdef DMX_HAS_AUTO_TX
+        !driver->automatic &&
+#endif
           driver->controller_owner == NULL &&
           driver->discovery_owner == NULL &&
           driver->dmx.status != DMX_STATUS_SENDING &&
@@ -674,6 +682,7 @@ static bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
     return false;
   }
 
+  if (result) *result = DMX_RX_FAILED;
   if (!acquired) {
     /* No corresponding READY frame: discard the inconsistent token. */
     return false;
@@ -687,6 +696,53 @@ static bool dmx_receive_pool_next(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
   }
 
   return true;
+}
+
+dmx_receive_result_t dmx_receive_dmx_into(dmx_port_t port, void *destination,
+    size_t capacity, int required_start_code, dmx_packet_t *packet,
+    TickType_t wait_ticks) {
+  if ((unsigned)port >= DMX_NUM_MAX || !destination || !capacity || !packet ||
+      (unsigned)required_start_code > UINT8_MAX) return DMX_RX_FAILED;
+  DMX_DRIVER_GUARD_OR_RETURN(port, DMX_RX_FAILED);
+  if (!dmx_driver_is_installed(port)) return DMX_RX_FAILED;
+  dmx_driver_t *driver = _dmx_driver_guard.driver;
+  dmx_rx_lease_t lease;
+  dmx_receive_result_t result = DMX_RX_EMPTY;
+  *packet = (dmx_packet_t){.err = DMX_ERR_TIMEOUT, .sc = -1};
+  if (!dmx_receive_pool_next(port, &lease, wait_ticks, &result)) return result;
+
+  // Only release may recycle LEASED. Disable aborts ACTIVE, delete rejects
+  // guards and leases. No driver lock or user callback during the copy.
+  packet->err = lease.metadata.error;
+  packet->sc = lease.metadata.start_code;
+  packet->size = lease.metadata.size;
+  packet->is_rdm = dmx_start_code_is_rdm(packet->sc);
+  result = DMX_RX_REJECTED;
+  if (packet->err == DMX_OK && packet->sc == required_start_code &&
+      lease.metadata.size > 0) {
+    size_t n = lease.metadata.size;
+    if (n > capacity) n = capacity;
+    if (n > DMX_PACKET_SIZE_MAX) n = DMX_PACKET_SIZE_MAX;
+    memcpy(destination, lease.data, n);
+    result = DMX_RX_COPIED;
+  }
+  // Legacy readers must see the full consumed frame, including rejects.
+  // Release and snapshot publication share the port lock with dmx_read_offset.
+  const uint8_t *frame = lease.data;
+  size_t raw = lease.metadata.size;
+  if (raw > DMX_PACKET_SIZE_MAX) raw = DMX_PACKET_SIZE_MAX;
+  taskENTER_CRITICAL(DMX_SPINLOCK(port));
+  const bool released = dmx_rx_pool_release(&driver->rx_pool, &lease);
+  if (released) {
+    memcpy(driver->rx_snapshot_data, frame, raw);
+    driver->rx_snapshot_size = raw;
+  } else {
+    driver->rx_snapshot_size = 0;
+  }
+  taskEXIT_CRITICAL(DMX_SPINLOCK(port));
+  if (!released) return DMX_RX_FAILED;
+  dmx_driver_lease_released(port);
+  return result;
 }
 
 bool dmx_rdm_pool_acquire(dmx_port_t dmx_num, dmx_rx_lease_t *lease,
@@ -876,6 +932,10 @@ static size_t send_num_guarded(dmx_port_t dmx_num, size_t size,
   const TaskHandle_t owner_task = xTaskGetCurrentTaskHandle();
 
   const bool owner_allowed =
+#ifdef DMX_HAS_AUTO_TX
+      (!driver->automatic || (driver->controller_owner == owner_task &&
+                              dmx_auto_granted_locked(driver))) &&
+#endif
       (driver->controller_owner == NULL ||
        driver->controller_owner == owner_task) &&
       (driver->discovery_owner == NULL ||
@@ -1036,6 +1096,9 @@ static size_t send_num_guarded(dmx_port_t dmx_num, size_t size,
     if (reason) *reason = failure;
     return 0;
   }
+#ifdef DMX_HAS_AUTO_TX
+  if (driver->automatic) driver->automatic->status.phase = DMX_AUTO_RDM_TX;
+#endif
   driver->rx_request_observed_us = 0;
   driver->rx_request_sequence = 0;
   driver->rx_dmx_at_capacity = false;
@@ -1174,6 +1237,11 @@ bool dmx_wait_sent(dmx_port_t dmx_num, TickType_t wait_ticks) {
       (driver->discovery_owner == NULL ||
        driver->discovery_owner == owner_task);
 
+#ifdef DMX_HAS_AUTO_TX
+  const dmx_auto_state_t *automatic = driver->automatic;
+  const uint64_t ticket = automatic ? automatic->status.started : 0;
+  const bool waiting_auto = automatic && ticket != automatic->status.completed;
+#endif
   const bool already_sent =
       driver->dmx.status != DMX_STATUS_SENDING;
 
@@ -1192,7 +1260,11 @@ bool dmx_wait_sent(dmx_port_t dmx_num, TickType_t wait_ticks) {
   for (;;) {
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
 
-    if (driver->dmx.status != DMX_STATUS_SENDING) {
+    if (driver->dmx.status != DMX_STATUS_SENDING
+#ifdef DMX_HAS_AUTO_TX
+        || (waiting_auto && automatic->status.completed >= ticket)
+#endif
+    ) {
       result = true;
       taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
       break;
@@ -1216,6 +1288,9 @@ bool dmx_wait_sent(dmx_port_t dmx_num, TickType_t wait_ticks) {
     }
 
     result = driver->dmx.status != DMX_STATUS_SENDING;
+#ifdef DMX_HAS_AUTO_TX
+    if (waiting_auto && automatic->status.completed >= ticket) result = true;
+#endif
 
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 

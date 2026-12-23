@@ -375,6 +375,10 @@ size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
   const TaskHandle_t owner_task = xTaskGetCurrentTaskHandle();
 
   const bool owner_allowed =
+#ifdef DMX_HAS_AUTO_TX
+      (!driver->automatic || (driver->controller_owner == owner_task &&
+                              dmx_auto_granted_locked(driver))) &&
+#endif
       (driver->controller_owner == NULL ||
        driver->controller_owner == owner_task) &&
       (driver->discovery_owner == NULL ||
@@ -395,7 +399,10 @@ size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
   /* Encode privately, then publish the complete packet atomically. */
-  uint8_t encoded[DMX_PACKET_SIZE_MAX] = {0};
+  _Static_assert(sizeof(rdm_header_t) == 24 && sizeof(rdm_uid_t) == 6,
+                 "RDM encoder requires packed wire types");
+  _Static_assert(RDM_PD_SIZE_MAX == 231, "invalid RDM payload limit");
+  uint8_t encoded[24 + RDM_PD_SIZE_MAX + 2] = {0};
 
   // Encode a standard RDM packet or a RDM_CC_DISC_COMMAND_RESPONSE packet
   size_t written;
@@ -440,8 +447,8 @@ size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
     void *data = &encoded[24];
     if (pd != NULL && header->pdl > 0) {
       size_t pdl =
-          rdm_format_encode(data, format, pd, header->pdl, 231, encode_nulls);
-      if (pdl == 0 || pdl == SIZE_MAX) {
+          rdm_format_encode(data, format, pd, header->pdl, sizeof(encoded) - 26, encode_nulls);
+      if (pdl == 0 || pdl > sizeof(encoded) - 26) {
         xSemaphoreGiveRecursive(driver->mux);
         return 0;
       }
@@ -454,9 +461,13 @@ size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
       }
       data += pdl;
     } else {
-      message_len = sizeof(rdm_header_t);
+      message_len = 24;
     }
 
+    if (message_len > sizeof(encoded) - 2 || data != encoded + message_len) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return 0;
+    }
     // Calculate and serialize the checksum
     uint16_t checksum = RDM_SC + RDM_SUB_SC;
     for (int i = 2; i < message_len; ++i) {

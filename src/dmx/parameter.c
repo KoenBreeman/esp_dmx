@@ -149,42 +149,56 @@ size_t dmx_parameter_copy(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
   return size;
 }
 
-static dmx_parameter_t *snapshot_entry(dmx_port_t port,
+static dmx_parameter_t *snapshot_entry(dmx_driver_t *driver,
                                         const dmx_parameter_snapshot_item_t *item) {
-  return dmx_parameter_get_entry(port, item->sub_device, item->pid);
+  return dmx_entry_locked(dmx_device_find(driver, item->sub_device), item->pid);
 }
 
-bool dmx_parameter_copy_snapshot(dmx_port_t port,
+static bool copy_snapshot(dmx_port_t port, dmx_driver_t *driver, bool try_only,
     const dmx_parameter_snapshot_item_t *items, size_t count,
     uint64_t *generation) {
   if (!generation || (count && !items) || (unsigned)port >= DMX_NUM_MAX)
     return false;
-  DMX_DRIVER_GUARD_OR_RETURN(port, false);
-  dmx_driver_t *driver = dmx_driver[port];
-  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+
+  if (!xSemaphoreTakeRecursive(driver->mux, try_only ? 0 : portMAX_DELAY)) return false;
   bool success = false;
   if (driver->device.preparing_set_all) goto done;
   for (size_t i = 0; i < count; ++i) {
     const dmx_parameter_snapshot_item_t *item = &items[i];
     if (!item->pid || item->sub_device >= RDM_SUB_DEVICE_MAX ||
         !item->destination || !item->size) goto done;
-    const dmx_parameter_t *entry = snapshot_entry(port, item);
+    const dmx_parameter_t *entry = snapshot_entry(driver, item);
     if (!entry || !entry->data || entry->size != item->size ||
         (entry->type != DMX_PARAMETER_TYPE_DYNAMIC &&
          entry->type != DMX_PARAMETER_TYPE_NON_VOLATILE &&
          entry->type != DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED)) goto done;
   }
   for (size_t i = 0; i < count; ++i) {
-    const dmx_parameter_t *entry = snapshot_entry(port, &items[i]);
+    const dmx_parameter_t *entry = snapshot_entry(driver, &items[i]);
     taskENTER_CRITICAL(DMX_SPINLOCK(port));
     memcpy(items[i].destination, entry->data, items[i].size);
     taskEXIT_CRITICAL(DMX_SPINLOCK(port));
   }
   *generation = driver->device.value_generation;
+  if (try_only) *generation += driver->device.registration_generation;
   success = true;
 done:
   xSemaphoreGiveRecursive(driver->mux);
   return success;
+}
+
+bool dmx_parameter_copy_snapshot(dmx_port_t port,
+    const dmx_parameter_snapshot_item_t *items, size_t count,
+    uint64_t *generation) {
+  DMX_DRIVER_GUARD_OR_RETURN(port, false);
+  return copy_snapshot(port, _dmx_driver_guard.driver, false, items, count, generation);
+}
+
+bool dmx_parameter_try_snapshot(dmx_port_t port,
+    const dmx_parameter_snapshot_item_t *items, size_t count,
+    uint64_t *version) {
+  DMX_DRIVER_GUARD_OR_RETURN(port, false);
+  return copy_snapshot(port, _dmx_driver_guard.driver, true, items, count, version);
 }
 
 size_t dmx_parameter_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,

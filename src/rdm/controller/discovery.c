@@ -87,7 +87,11 @@ int rdm_discover_with_callback_bounded(dmx_port_t dmx_num, rdm_disc_cb_t cb,
       driver->is_enabled &&
       driver->discovery_owner == NULL &&
       driver->controller_owner == NULL &&
+#ifdef DMX_HAS_AUTO_TX
+      (driver->automatic || driver->dmx.status != DMX_STATUS_SENDING);
+#else
       driver->dmx.status != DMX_STATUS_SENDING;
+#endif
 
   if (claimed) {
     driver->discovery_owner = xTaskGetCurrentTaskHandle();

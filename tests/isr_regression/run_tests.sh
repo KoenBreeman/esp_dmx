@@ -38,6 +38,8 @@ run() {
   fi
 }
 run test_isr_regression "$HERE/tests/test_isr_regression.c"
+run test_auto_tx -DDMX_EXPERIMENTAL_TX_HOST=1 -DDMX_TEST_TX_SPACING=1 \
+  "$HERE/tests/test_auto_tx.c" "$R/src/dmx/io.c" "$R/src/rdm/controller/utils.c"
 run test_tx_spacing -DDMX_TEST_TX_SPACING=1 "$HERE/tests/test_tx_spacing.c" "$R/src/dmx/io.c"
 run test_rx_consumer_io "$HERE/tests/test_rx_consumer_io.c" "$R/src/dmx/io.c"
 run test_broadcast_dispatch "$HERE/tests/test_broadcast_dispatch.c" "$R/src/dmx/io.c" "$R/src/rdm/responder.c"

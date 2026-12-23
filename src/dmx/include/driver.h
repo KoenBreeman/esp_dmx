@@ -294,6 +294,51 @@ size_t dmx_receive_num(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
 size_t dmx_receive_dmx(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
                        TickType_t wait_ticks);
 
+// Hardware activation requires a validated cache-safe timer and UART backend.
+#if defined(DMX_HAS_AUTO_TX)
+#error DMX_HAS_AUTO_TX is a driver capability, not a build option
+#endif
+#if defined(DMX_EXPERIMENTAL_TX_HOST) && defined(DMX_RX_POOL_HOST_TEST) && !defined(ESP_PLATFORM) && !defined(ARDUINO)
+#define DMX_HAS_AUTO_TX 1
+typedef enum {
+  DMX_AUTO_STOPPED, DMX_AUTO_INTERVAL, DMX_AUTO_BREAK, DMX_AUTO_MAB,
+  DMX_AUTO_DATA, DMX_AUTO_RESERVED, DMX_AUTO_RDM_TX, DMX_AUTO_RDM_WAIT,
+  DMX_AUTO_FAULT
+} dmx_auto_phase_t;
+
+typedef struct {
+  dmx_auto_phase_t phase;
+  uint32_t effective_us;
+  uint64_t version, started, completed;
+  bool stopping, clamped, missed_refresh;
+} dmx_auto_status_t;
+
+// Experimental single-port NSC scheduler. Start with a complete snapshot.
+// Stop before changing configuration, disabling or deleting the port.
+// A failed stop retains ownership until a successful retry.
+bool dmx_auto_start(dmx_port_t port, const void *frame, size_t size,
+                    uint32_t interval_ms, bool mixed);
+bool dmx_auto_update(dmx_port_t port, size_t offset, const void *values, size_t count);
+bool dmx_auto_stop(dmx_port_t port, TickType_t wait_ticks);
+bool dmx_auto_status(dmx_port_t port, dmx_auto_status_t *status);
+#endif
+
+#define DMX_HAS_RECEIVE_INTO 1
+typedef enum {
+  DMX_RX_EMPTY, DMX_RX_COPIED, DMX_RX_REJECTED, DMX_RX_FAILED
+} dmx_receive_result_t;
+
+/** Single DMX consumer, independent of the responder ring. Consuming a frame
+ * refreshes the full legacy read snapshot even on REJECTED. Capacity
+ * limits the caller copy only. EMPTY includes disable before lease acquisition and leaves both buffers
+ * intact. A lease already acquired can finish normally during disable.
+ * packet->size reports raw bytes. COPIED writes min(size, capacity, 513).
+ * REJECTED consumes a bad frame without writing. Discard output on FAILED.
+ * Use a private destination disjoint from packet and driver storage. */
+dmx_receive_result_t dmx_receive_dmx_into(dmx_port_t port, void *destination,
+    size_t capacity, int required_start_code, dmx_packet_t *packet,
+    TickType_t wait_ticks);
+
 /** ISR notification only. Must be nonblocking, ISR-safe and IRAM-safe
  * when the driver uses IRAM interrupts. Do not call driver APIs here.
  * Set *task_awoken to pdTRUE if a higher-priority task is awakened;

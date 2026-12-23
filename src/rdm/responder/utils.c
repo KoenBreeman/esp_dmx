@@ -158,21 +158,22 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
     }
   }
 
-  // Ensure the sub-device has the requested parameter
-  if (!dmx_parameter_exists(dmx_num, header->sub_device, header->pid)) {
-    return rdm_write_nack_reason(dmx_num, header,
-                                 RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
-  }
-
-  // Handle the GET or SET command
   if (header->cc == RDM_CC_GET_COMMAND) {
-    // Get the parameter and write it to the RDM bus
-    size_t pdl = dmx_parameter_size(dmx_num, header->sub_device, header->pid);
-    const void *pd =
-        dmx_parameter_get_data(dmx_num, header->sub_device, header->pid);
-    format = definition->get.response.format;
-    return rdm_write_ack(dmx_num, header, format, pd, pdl);
+    // Pin borrowed data through encoding even for direct calls outside dispatch.
+    dmx_driver_t *driver = dmx_driver[dmx_num];
+    if (!xSemaphoreTakeRecursive(driver->mux, 0)) return 0;
+    const dmx_parameter_t *entry =
+        dmx_parameter_get_entry(dmx_num, header->sub_device, header->pid);
+    const size_t written = entry
+        ? rdm_write_ack(dmx_num, header, definition->get.response.format,
+                        entry->data, entry->size)
+        : rdm_write_nack_reason(dmx_num, header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+    xSemaphoreGiveRecursive(driver->mux);
+    return written;
   } else {
+    if (!dmx_parameter_exists(dmx_num, header->sub_device, header->pid)) {
+      return rdm_write_nack_reason(dmx_num, header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+    }
     // Get the parameter from the request and write it to the RDM driver
     uint8_t pd[231];
     format = definition->set.request.format;
@@ -428,7 +429,8 @@ bool rdm_definition_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
       }
       rdm_sub_pid_t *pids = driver->rdm.supported.sub_pids;
       memmove(&pids[i + 1], &pids[i], (count - i) * sizeof(*pids));
-      pids[i] = (rdm_sub_pid_t){.pid = pid};
+      pids[i] = (rdm_sub_pid_t){
+          .pid = pid, .in_root = dmx_entry_locked(&driver->device.root, pid) != NULL};
       ++driver->rdm.supported.sub_count;
     }
     ++driver->rdm.supported.sub_pids[i].devices;

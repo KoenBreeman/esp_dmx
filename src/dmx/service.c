@@ -42,6 +42,16 @@ void dmx_device_destroy_contents(dmx_device_t *device) {
   device->parameter_capacity = 0;
 }
 
+_Static_assert(RDM_SUB_DEVICE_MAX <= 32768, "subdevice count exceeds union field");
+
+static void set_root_membership_locked(dmx_driver_t *driver, rdm_pid_t pid,
+                                       bool present) {
+  const size_t i = rdm_sub_pid_lower_bound(driver, pid);
+  if (i < driver->rdm.supported.sub_count &&
+      driver->rdm.supported.sub_pids[i].pid == pid)
+    driver->rdm.supported.sub_pids[i].in_root = present;
+}
+
 void dmx_parameter_discard_last_root_locked(dmx_driver_t *driver, rdm_pid_t pid) {
   dmx_device_t *root = &driver->device.root;
   if (root->parameter_count == 0) return;
@@ -50,6 +60,8 @@ void dmx_parameter_discard_last_root_locked(dmx_driver_t *driver, rdm_pid_t pid)
   if (parameter->pid != pid) return;
   root->parameters[last] = NULL;
   --root->parameter_count;
+  ++driver->device.registration_generation;
+  set_root_membership_locked(driver, pid, false);
   dmx_parameter_destroy(parameter);
 }
 
@@ -124,21 +136,6 @@ bool dmx_sub_device_set_index_capacity(dmx_port_t dmx_num, size_t highest) {
   return true;
 }
 
-// Caller holds the recursive driver mutex. The list owns all devices.
-static dmx_device_t *dmx_device_find(dmx_driver_t *driver,
-                                    dmx_device_num_t device_num) {
-  if (device_num > 0 && device_num <= driver->device.index_capacity) {
-    return driver->device.index[device_num - 1];
-  }
-  dmx_device_t *device = &driver->device.root;
-
-  while (device != NULL && device->num < device_num) {
-    device = device->next;
-  }
-
-  return device != NULL && device->num == device_num ? device : NULL;
-}
-
 dmx_device_t *dmx_device_get(dmx_port_t dmx_num,
                              dmx_device_num_t device_num) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, NULL);
@@ -182,6 +179,7 @@ static dmx_device_t *dmx_device_create(dmx_port_t dmx_num,
 
 // Caller holds the driver mutex. Publish only after initialization succeeds.
 static void dmx_device_link(dmx_driver_t *driver, dmx_device_t *new_device) {
+  ++driver->device.registration_generation;
   const dmx_device_num_t device_num = new_device->num;
   dmx_device_t *last = driver->device.tail ?
       driver->device.tail : &driver->device.root;
@@ -415,6 +413,9 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
   parameter->context = NULL;
 
   device->parameters[device->parameter_count++] = parameter;
+  ++driver->device.registration_generation;
+  if (device_num == RDM_SUB_DEVICE_ROOT)
+    set_root_membership_locked(driver, pid, true);
   // Root insertion shifts the sub-union portion of the combined enumeration.
   if (device_num == RDM_SUB_DEVICE_ROOT &&
       (driver->rdm.supported.sub_device ||
@@ -453,17 +454,7 @@ dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t dmx_num,
   }
 
   dmx_device_t *device = dmx_device_find(driver, device_num);
-  dmx_parameter_t *result = NULL;
-
-  if (device != NULL) {
-    for (size_t i = 0; i < device->parameter_count; ++i) {
-      if (device->parameters[i]->pid == pid) {
-        result = device->parameters[i];
-        break;
-      }
-    }
-  }
-
+  dmx_parameter_t *result = dmx_entry_locked(device, pid);
   xSemaphoreGiveRecursive(driver->mux);
   return result;
 }

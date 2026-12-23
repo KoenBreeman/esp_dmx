@@ -663,6 +663,9 @@ bool dmx_driver_disable(dmx_port_t dmx_num) {
   bool ret = false;
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
   if (driver->is_enabled &&
+#ifdef DMX_HAS_AUTO_TX
+      !driver->automatic &&
+#endif
       !driver->uart_isr_active &&
       driver->controller_owner == NULL &&
       driver->discovery_owner == NULL &&
@@ -770,6 +773,9 @@ static bool dmx_bus_config_lock(dmx_port_t dmx_num,
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
 
   const bool allowed =
+#ifdef DMX_HAS_AUTO_TX
+      !driver->automatic &&
+#endif
       driver->controller_owner == NULL &&
       driver->discovery_owner == NULL &&
       driver->dmx.status != DMX_STATUS_SENDING;

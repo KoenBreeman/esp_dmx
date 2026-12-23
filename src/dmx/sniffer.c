@@ -13,13 +13,24 @@ bool dmx_sniffer_enable(dmx_port_t dmx_num, int intr_pin) {
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
+#ifdef DMX_HAS_AUTO_TX
+  if (!xSemaphoreTakeRecursive(driver->mux, 0)) return false;
+  if (driver->automatic) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return false;
+  }
+#endif
   // Set sniffer default values
   driver->sniffer.last_neg_edge_ts = -1;  // Negative edge hasn't been seen yet
 
   dmx_driver[dmx_num]->sniffer.is_enabled = true;
 
   // Add the GPIO interrupt handler
-  return dmx_gpio_init(dmx_num, driver, intr_pin);
+  const bool ok = dmx_gpio_init(dmx_num, driver, intr_pin);
+#ifdef DMX_HAS_AUTO_TX
+  xSemaphoreGiveRecursive(driver->mux);
+#endif
+  return ok;
 }
 
 bool dmx_sniffer_disable(dmx_port_t dmx_num) {

@@ -199,7 +199,29 @@ static void t_enhanced_pages(void) {
   }
 }
 
+static void t_try_snapshot(void) {
+  reset(0);
+  uint64_t before, after;
+  CHECK(dmx_parameter_try_snapshot(0, NULL, 0, &before));
+  hm_mutex_busy = true;
+  CHECK(!dmx_parameter_try_snapshot(0, NULL, 0, &after));
+  hm_mutex_busy = false;
+  set_parameter(1, 23);
+  uint8_t value = 0;
+  dmx_parameter_snapshot_item_t item = {1, PID, &value, sizeof(value)};
+  CHECK(dmx_parameter_try_snapshot(0, &item, 1, &after));
+  CHECK(value == 23 && before != after);
+  CHECK(dmx_device_remove(0, 1));
+  CHECK(!dmx_parameter_try_snapshot(0, &item, 1, &before));
+  CHECK(value == 23);
+  set_parameter(1, 42);
+  CHECK(dmx_parameter_try_snapshot(0, &item, 1, &before));
+  CHECK(value == 42 && before != after);
+  free_all();
+}
+
 int main(void){
+  TF_RUN(t_try_snapshot);
   TF_RUN(t_all_no_sub); TF_RUN(t_all_root_exclusion); TF_RUN(t_all_missing);
   TF_RUN(t_all_without_root); TF_RUN(t_all_broadcast); TF_RUN(t_address_echo);
   TF_RUN(t_classic_list); TF_RUN(t_commit_transport);

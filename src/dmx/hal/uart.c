@@ -768,6 +768,9 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
         driver->dmx.progress = DMX_PROGRESS_COMPLETE;
       }
       driver->dmx.status = DMX_STATUS_IDLE;
+#ifdef DMX_HAS_AUTO_TX
+      dmx_auto_done_locked(driver, now);
+#endif
       if (driver->task_waiting) {
         xTaskNotifyFromISR(driver->task_waiting, DMX_OK, eNoAction,
                            &task_awoken);

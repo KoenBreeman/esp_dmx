@@ -125,10 +125,15 @@ typedef struct dmx_device_t {
  * and RDM.*/
 typedef struct {
   rdm_pid_t pid;
-  uint16_t devices;
+  uint16_t devices : 15;
+  uint16_t in_root : 1;  // Includes root entries without a definition.
 } rdm_sub_pid_t;
 
 typedef struct dmx_driver_t {
+#ifdef DMX_HAS_AUTO_TX
+  struct dmx_auto_state *automatic;
+  uint64_t alarm_epoch;
+#endif
   // Driver configuration
   dmx_port_t dmx_num;  // The driver's DMX port number.
   rdm_uid_t uid;       // The driver's UID.
@@ -273,6 +278,7 @@ typedef struct dmx_driver_t {
     bool preparing_set_all;
     bool nvs_commit_active;
     uint64_t value_generation;
+    uint64_t registration_generation;
     char default_language[2];
     struct dmx_driver_parameter_count_t {
       unsigned int root;  // The number of parameters supported by the root device.
@@ -287,6 +293,19 @@ typedef struct dmx_driver_t {
   } device;
 } dmx_driver_t;
 
+#ifdef DMX_HAS_AUTO_TX
+// Checked one-shot operations on the port's existing timer. A cancelled
+// generation must never be reported as a new one by the backend.
+bool dmx_auto_alarm_arm(dmx_port_t port, uint64_t epoch, uint32_t delay_us);
+bool dmx_auto_alarm_cancel(dmx_port_t port);
+void dmx_auto_alarm_locked(dmx_driver_t *driver, uint64_t epoch, int64_t now);
+void dmx_auto_timer_fault_locked(dmx_driver_t *driver);
+void dmx_auto_done_locked(dmx_driver_t *driver, int64_t now);
+bool dmx_auto_reserve(dmx_driver_t *driver);
+void dmx_auto_resume_locked(dmx_driver_t *driver);
+bool dmx_auto_granted_locked(const dmx_driver_t *driver);
+#endif
+
 static inline bool rdm_parameter_applies(
     const rdm_parameter_definition_t *def, uint8_t personality) {
   return def && (!def->personalities ||
@@ -297,6 +316,32 @@ static inline bool rdm_parameter_applies(
 void dmx_parameter_discard_last_root_locked(dmx_driver_t *driver, rdm_pid_t pid);
 
 /* Catalog entries are sorted by PID. Caller owns mux. */
+// Caller holds the recursive driver mutex. The list owns all devices.
+static inline dmx_device_t *dmx_device_find(dmx_driver_t *driver,
+                                    dmx_device_num_t device_num) {
+  if (device_num > 0 && device_num <= driver->device.index_capacity) {
+    return driver->device.index[device_num - 1];
+  }
+  dmx_device_t *device = &driver->device.root;
+
+  while (device != NULL && device->num < device_num) {
+    device = device->next;
+  }
+
+  return device != NULL && device->num == device_num ? device : NULL;
+}
+
+// Caller pins the driver and holds mux. Re-lookup after any user callback.
+static inline dmx_parameter_t *dmx_entry_locked(const dmx_device_t *device,
+                                                 rdm_pid_t pid) {
+  if (device != NULL) {
+    for (size_t i = 0; i < device->parameter_count; ++i) {
+      if (device->parameters[i]->pid == pid) return device->parameters[i];
+    }
+  }
+  return NULL;
+}
+
 static inline size_t rdm_sub_pid_lower_bound(const dmx_driver_t *driver,
                                             rdm_pid_t pid) {
   size_t lo = 0, hi = driver->rdm.supported.sub_count;

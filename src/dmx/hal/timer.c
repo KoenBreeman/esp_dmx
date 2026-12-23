@@ -9,7 +9,12 @@
 static struct dmx_timer_t {
 #if ESP_IDF_VERSION_MAJOR >= 5
   gptimer_handle_t gptimer_handle;
+#ifdef DMX_HAS_AUTO_TX
+  bool auto_owned;
+  uint64_t auto_epoch, auto_alarm;
+#endif
 #else
+  bool initialized, callback_installed;
   timer_group_t group;  // The timer group to use for DMX functions.
   timer_idx_t idx;      // The timer index to use for DMX functions.
 #endif
@@ -22,6 +27,33 @@ static struct dmx_timer_t {
   int64_t counter_set_us;
   int64_t earliest_alarm_us;
 } dmx_timer_context[DMX_NUM_MAX] = {0};
+
+#if defined(DMX_HAS_AUTO_TX) && ESP_IDF_VERSION_MAJOR >= 5
+// Keep the low 20 bits for a sub-second interval. The high field tags
+// pending callbacks on the simulated GPTimer, including after cancellation.
+bool dmx_auto_alarm_arm(dmx_port_t port, uint64_t epoch, uint32_t delay_us) {
+  struct dmx_timer_t *timer = &dmx_timer_context[port];
+  if (!timer->gptimer_handle || timer->is_running || !delay_us ||
+      delay_us >= (1U << 20)) return false;
+  const uint64_t base = ((epoch & UINT64_C(0xffffffff)) + 1) << 20;
+  const gptimer_alarm_config_t alarm = {.alarm_count = base + delay_us};
+  if (gptimer_set_raw_count(timer->gptimer_handle, base) != ESP_OK ||
+      gptimer_set_alarm_action(timer->gptimer_handle, &alarm) != ESP_OK ||
+      gptimer_start(timer->gptimer_handle) != ESP_OK) return false;
+  timer->auto_owned = timer->is_running = true;
+  timer->auto_alarm = alarm.alarm_count;
+  timer->auto_epoch = epoch;
+  return true;
+}
+
+bool dmx_auto_alarm_cancel(dmx_port_t port) {
+  struct dmx_timer_t *timer = &dmx_timer_context[port];
+  if (!timer->auto_owned || !timer->is_running ||
+      gptimer_stop(timer->gptimer_handle) != ESP_OK) return false;
+  timer->auto_owned = timer->is_running = false;
+  return true;
+}
+#endif
 
 static bool DMX_ISR_ATTR dmx_timer_isr(
 #if ESP_IDF_VERSION_MAJOR >= 5
@@ -41,6 +73,23 @@ static bool DMX_ISR_ATTR dmx_timer_isr(
   /* A stopped timer may still have a callback pending. It must not
    * advance TX or notify a waiter after cancellation. */
   struct dmx_timer_t *timer = &dmx_timer_context[dmx_num];
+#if defined(DMX_HAS_AUTO_TX) && ESP_IDF_VERSION_MAJOR >= 5
+  if (timer->auto_owned) {
+    if (event_data && event_data->alarm_value == timer->auto_alarm) {
+      const uint64_t epoch = timer->auto_epoch;
+      if (dmx_auto_alarm_cancel(dmx_num))
+        dmx_auto_alarm_locked(driver, epoch, dmx_timer_get_micros_since_boot());
+      else
+        dmx_auto_timer_fault_locked(driver);
+    }
+    taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+    return false;
+  }
+  if (event_data && event_data->alarm_value >= (UINT64_C(1) << 20)) {
+    taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+    return false;
+  }
+#endif
   if (!timer->is_running) {
     taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
     return false;
@@ -154,8 +203,11 @@ bool dmx_timer_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
   if (err != ESP_OK) {
     return false;
   }
-  timer_isr_callback_add(timer->group, timer->idx, dmx_timer_isr, isr_context,
-                         isr_flags);
+  timer->initialized = true;
+  err = timer_isr_callback_add(timer->group, timer->idx, dmx_timer_isr,
+                               isr_context, isr_flags);
+  if (err != ESP_OK) return false;  // Driver rollback deinitializes the timer.
+  timer->callback_installed = true;
 #endif
   timer->is_running = false;
   timer->phase = DMX_TIMER_IDLE;
@@ -191,14 +243,13 @@ bool dmx_timer_deinit(dmx_port_t dmx_num) {
     timer->gptimer_handle = NULL;
   }
 #else
-  esp_err_t err = timer_isr_callback_remove(timer->group, timer->idx);
-  if (err != ESP_OK) {
-    return false;
+  if (timer->callback_installed) {
+    if (timer_isr_callback_remove(timer->group, timer->idx) != ESP_OK) return false;
+    timer->callback_installed = false;
   }
-
-  err = timer_deinit(timer->group, timer->idx);
-  if (err != ESP_OK) {
-    return false;
+  if (timer->initialized) {
+    if (timer_deinit(timer->group, timer->idx) != ESP_OK) return false;
+    timer->initialized = false;
   }
 #endif
 

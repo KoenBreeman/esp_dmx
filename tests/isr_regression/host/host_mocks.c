@@ -11,6 +11,7 @@ struct hm_notification hm_notify;
 dmx_driver_t *dmx_driver[DMX_NUM_MAX] = {&hm_driver};
 const char *TAG = "host";
 struct hm_sem hm_dm, hm_rd, hm_mixed, hm_request, hm_start;
+unsigned hm_mutex_calls;
 int hm_mutex_depth, hm_guards, hm_leases, hm_task_id;
 bool hm_mutex_busy;
 int64_t hm_now_us = 1000;
@@ -64,6 +65,7 @@ BaseType_t xTaskCheckForTimeOut(TimeOut_t *s, TickType_t *rem) {
 BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t m, TickType_t w) {
   assert(m == &hm_mutex_depth); (void)w;
   if (hm_mutex_busy) return pdFALSE;
+  ++hm_mutex_calls;
   ++hm_mutex_depth;
   if (hm_on_mutex_acquired) {
     void (*hook)(void) = hm_on_mutex_acquired;
@@ -101,7 +103,12 @@ BaseType_t xTaskNotifyFromISR(TaskHandle_t t, uint32_t v, eNotifyAction a, BaseT
 }
 /* ---- driver registry (normally driver.c) ---- */
 bool dmx_driver_guard_acquire(dmx_port_t p, dmx_driver_guard_t *g) { assert(p == 0); g->driver = &hm_driver; g->port = p; ++hm_guards; return true; }
-void dmx_driver_guard_release(dmx_driver_guard_t *g) { assert(hm_guards > 0); g->driver = NULL; --hm_guards; }
+void dmx_driver_guard_release(dmx_driver_guard_t *g) {
+  if (!g->driver) return;
+  assert(hm_guards > 0);
+  g->driver = NULL;
+  --hm_guards;
+}
 bool dmx_driver_lease_acquired(dmx_port_t p) { assert(p == 0); ++hm_leases; return true; }
 void dmx_driver_lease_released(dmx_port_t p) { assert(p == 0 && hm_leases > 0); --hm_leases; }
 bool dmx_driver_is_installed(dmx_port_t p) { return p == 0; }

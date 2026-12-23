@@ -41,6 +41,9 @@ static void rdm_controller_finish(dmx_port_t dmx_num,
                                   dmx_driver_t *driver) {
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
   driver->controller_owner = NULL;
+#ifdef DMX_HAS_AUTO_TX
+  dmx_auto_resume_locked(driver);
+#endif
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
   xSemaphoreGiveRecursive(driver->mux);
 
@@ -87,13 +90,27 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) {
     return 0;
   }
+#ifdef DMX_HAS_AUTO_TX
+  if (!dmx_auto_reserve(driver)) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return 0;
+  }
+#endif
   if (!dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23))) {
+#ifdef DMX_HAS_AUTO_TX
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    dmx_auto_resume_locked(driver);
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+#endif
     xSemaphoreGiveRecursive(driver->mux);
     return 0;
   }
 
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
   const bool claimed =
+#ifdef DMX_HAS_AUTO_TX
+      dmx_auto_granted_locked(driver) &&
+#endif
       driver->is_enabled &&
       driver->controller_owner == NULL &&
       (driver->discovery_owner == NULL ||
@@ -101,6 +118,10 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
 
   if (claimed) {
     driver->controller_owner = xTaskGetCurrentTaskHandle();
+#ifdef DMX_HAS_AUTO_TX
+  } else {
+    dmx_auto_resume_locked(driver);
+#endif
   }
 
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));

@@ -192,11 +192,22 @@ static void t_boundary(void) {
   reset(0);
   rdm_header_t h = {.cc=RDM_CC_GET_COMMAND, .pid=0x8001, .src_uid={0x05e0,7}};
   uint8_t pd[231]; memset(pd, 0xab, sizeof pd);
+  const size_t valid[] = {0, 1, 230, 231};
+  for (size_t i = 0; i < sizeof(valid) / sizeof(*valid); ++i) {
+    const size_t n = valid[i];
+    memset(hm_driver.dmx.data, 0x5a, DMX_PACKET_SIZE_MAX);
+    CHECK(rdm_write_ack(0, &h, "b", pd, n) == n + 26);
+    CHECK(hm_driver.dmx.data[26 + n] == 0x5a);
+    CHECK(!memcmp(hm_driver.dmx.data + 24, pd, n));
+  }
   CHECK(rdm_write_ack(0,&h,"b",pd,231) == 257);
   CHECK(hm_driver.dmx.data[2] == 255 && hm_driver.dmx.data[23] == 231);
   CHECK(rdm_write_ack_overflow(0,&h,"b",pd,231) == 257);
   CHECK(hm_driver.dmx.data[16] == RDM_RESPONSE_TYPE_ACK_OVERFLOW);
   uint8_t prior[257]; memcpy(prior,hm_driver.dmx.data,sizeof prior);
+  CHECK(!rdm_write_ack(0, &h, "w", pd, 1));
+  CHECK(!rdm_write_ack(0, &h, "a", "", 1));
+  CHECK(!memcmp(prior, hm_driver.dmx.data, sizeof prior));
   const size_t sizes[] = {232,255,256,300,SIZE_MAX};
   for (size_t i=0;i<sizeof sizes/sizeof *sizes;++i) {
     CHECK(rdm_write_ack(0,&h,"b",pd,sizes[i]) == 0);
@@ -383,7 +394,45 @@ static void t_shared_registration_order(void) {
   INFO_VAL("Shared PID registration order: %u requests", requests);
 }
 
+extern unsigned hm_mutex_calls;
+static void t_k18(void) {
+  const unsigned scales[] = {8, 104, 256, 512};
+  for (unsigned index = 0; index <= 1; ++index) {
+    for (unsigned k = 0; k < 4; ++k) {
+      const unsigned n = scales[k];
+      reset(0);
+      CHECK(dmx_sub_device_set_index_capacity(0, index ? n : 0));
+      for (unsigned sd = 1; sd <= n; ++sd) {
+        CHECK(dmx_device_add(0, sd));
+        add(sd, 0x8000 + sd);
+        add(0, 0x8000 + sd);
+      }
+      for (unsigned enhanced = 0; enhanced <= 1; ++enhanced) {
+        for (unsigned sub = 0; sub <= 1; ++sub) {
+          const unsigned before = hm_mutex_calls;
+          unsigned pages = 0;
+          do {
+            CHECK(request(enhanced ? RDM_PID_SUPPORTED_PARAMETERS_ENHANCED :
+                          RDM_PID_SUPPORTED_PARAMETERS, sub ? n : 0, 9, 1, 0));
+            CHECK(++pages <= 12);
+            printf("K18 %u %u %u %u %u ", n, index, enhanced, sub, pages);
+            for (size_t b = 0; b < tx_size; ++b) printf("%02x", hm_driver.dmx.data[b]);
+            puts("");
+          } while (hm_driver.rdm.supported.next && pages < 12);
+          CHECK(!hm_driver.rdm.supported.next);
+          INFO_VAL("K18 locks %u/%u/%u/%u = %u over %u pages", n, index,
+                   enhanced, sub, hm_mutex_calls - before, pages);
+          CHECK(hm_mutex_calls - before <= 24 * pages);
+        }
+      }
+      CHECK(dmx_sub_device_set_index_capacity(0, 0));
+      cleanup();
+    }
+  }
+}
+
 int main(void) {
+  TF_RUN(t_k18);
   TF_RUN(t_storage); TF_RUN(t_shared); TF_RUN(t_shared_registration_order);
   TF_RUN(t_pages); TF_RUN(t_interrupt); TF_RUN(t_failure); TF_RUN(t_lifecycle); TF_RUN(t_boundary);
   return tf_finish(0,0,0);

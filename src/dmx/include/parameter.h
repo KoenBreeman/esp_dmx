@@ -132,6 +132,13 @@ bool dmx_parameter_copy_snapshot(dmx_port_t port,
     const dmx_parameter_snapshot_item_t *items, size_t count,
     uint64_t *generation);
 
+#define DMX_HAS_TRY_SNAPSHOT 1
+/** Nonblocking snapshot. Its version also includes registration changes.
+ * Compare only with versions from this API on the same installed port. */
+bool dmx_parameter_try_snapshot(dmx_port_t port,
+    const dmx_parameter_snapshot_item_t *items, size_t count,
+    uint64_t *version);
+
 /**
  * @brief Sets the value of a desired parameter.
  *

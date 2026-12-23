@@ -22,6 +22,10 @@ foreach(version 4 5)
         ESP_IDF_VERSION_MAJOR=${version} IRAM_ATTR=)
 endforeach()
 
+add_rx_runtime_test(dmx_auto_timer_test dmx_timer_runtime_test.c ../src/dmx/hal/timer.c)
+target_compile_definitions(dmx_auto_timer_test PRIVATE
+    ESP_IDF_VERSION_MAJOR=5 IRAM_ATTR= DMX_EXPERIMENTAL_TX_HOST=1)
+
 add_rx_runtime_test(rdm_decoder_runtime_test
     rdm_decoder_runtime_test.c ../src/rdm/driver.c ${RX_RUNTIME_POOL})
 # Production codec uses GNU pointer arithmetic and existing signed/unsigned

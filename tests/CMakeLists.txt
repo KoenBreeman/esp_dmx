@@ -148,8 +148,22 @@ target_compile_options(driver_semaphore_allocation_test PRIVATE
 set_property(TARGET driver_semaphore_allocation_test APPEND_STRING
     PROPERTY LINK_FLAGS " -Wl,--gc-sections"
 )
+# Pause real receive before/after the caller copy while a second thread
+# exercises disable and the production registry teardown gate.
+add_executable(rx_into_lifecycle_test rx_into_lifecycle_test.c
+    ../src/dmx/io.c ../src/dmx/service.c ../src/dmx/driver.c ../src/dmx/rx_pool.c)
+foreach(prop INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS)
+    get_target_property(rx_prop driver_semaphore_allocation_test ${prop})
+    set_property(TARGET rx_into_lifecycle_test PROPERTY ${prop} "${rx_prop}")
+endforeach()
+target_compile_definitions(rx_into_lifecycle_test PRIVATE _POSIX_C_SOURCE=200809L)
+target_compile_options(rx_into_lifecycle_test PRIVATE -fno-builtin-memcpy)
+target_link_libraries(rx_into_lifecycle_test PRIVATE Threads::Threads)
+set_property(TARGET rx_into_lifecycle_test APPEND_STRING PROPERTY LINK_FLAGS
+    " -Wl,--gc-sections,--wrap=memcpy,--wrap=xSemaphoreTake,--wrap=dmx_driver_lease_released")
 # Register all tests
 enable_testing()
+add_test(NAME rx_into_lifecycle_test COMMAND rx_into_lifecycle_test)
 
 add_test(
     NAME driver_rdm_source_regression_test

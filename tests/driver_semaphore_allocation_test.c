@@ -151,7 +151,16 @@ bool rdm_register_parameter_description(dmx_port_t p, rdm_callback_t cb, void *c
 { (void)p; (void)cb; (void)ctx; return true; }
 
 bool dmx_uart_init(dmx_port_t p, void *ctx, int flags)
-{ (void)p; (void)ctx; (void)flags; return true; }
+{
+    (void)p; (void)ctx; (void)flags;
+#ifdef DMX_TEST_RX_INSTALL
+    dmx_packet_t packet;
+    uint8_t slot = 99;
+    assert(dmx_receive_dmx_into(p, &slot, 1, 0, &packet, 0) == DMX_RX_FAILED);
+    assert(slot == 99);
+#endif
+    return true;
+}
 bool dmx_timer_init(dmx_port_t p, void *ctx, int flags)
 { (void)p; (void)ctx; (void)flags; return true; }
 

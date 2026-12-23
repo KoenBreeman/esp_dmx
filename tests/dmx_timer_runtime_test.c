@@ -13,6 +13,7 @@ dmx_driver_t *dmx_driver[DMX_NUM_MAX] = { &driver };
 static int64_t now;
 static uint64_t alarm_value, counter_value;
 static bool running;
+static int fail_step;
 static unsigned invert_count, writes, notifications, start_events;
 static int event, waiter;
 static void *callback_arg;
@@ -23,15 +24,15 @@ esp_err_t gptimer_register_event_callbacks(gptimer_handle_t h, const gptimer_eve
 esp_err_t gptimer_enable(gptimer_handle_t h) { (void)h; return ESP_OK; }
 esp_err_t gptimer_disable(gptimer_handle_t h) { (void)h; return ESP_OK; }
 esp_err_t gptimer_del_timer(gptimer_handle_t h) { (void)h; return ESP_OK; }
-esp_err_t gptimer_start(gptimer_handle_t h) { (void)h; running = true; return ESP_OK; }
-esp_err_t gptimer_stop(gptimer_handle_t h) { (void)h; running = false; return ESP_OK; }
-esp_err_t gptimer_set_raw_count(gptimer_handle_t h, uint64_t n) { (void)h; counter_value = n; return ESP_OK; }
-esp_err_t gptimer_set_alarm_action(gptimer_handle_t h, const gptimer_alarm_config_t *a) { (void)h; alarm_value = a->alarm_count; return ESP_OK; }
+esp_err_t gptimer_start(gptimer_handle_t h) { (void)h; if (fail_step == 3) return 1; running = true; return ESP_OK; }
+esp_err_t gptimer_stop(gptimer_handle_t h) { (void)h; if (fail_step == 4) return 1; running = false; return ESP_OK; }
+esp_err_t gptimer_set_raw_count(gptimer_handle_t h, uint64_t n) { (void)h; if (fail_step == 1) return 1; counter_value = n; return ESP_OK; }
+esp_err_t gptimer_set_alarm_action(gptimer_handle_t h, const gptimer_alarm_config_t *a) { (void)h; if (fail_step == 2) return 1; alarm_value = a->alarm_count; return ESP_OK; }
 static void interrupt_at(int64_t at) { now = at; gptimer_alarm_event_data_t data = {0}; callback(&driver, &data, callback_arg); }
 #else
 static bool (*callback)(void *);
 esp_err_t timer_init(timer_group_t g, timer_idx_t i, const timer_config_t *c) { (void)g; (void)i; assert(c->divider == 80); return ESP_OK; }
-esp_err_t timer_isr_callback_add(timer_group_t g, timer_idx_t i, bool (*cb)(void *), void *arg, int flags) { (void)g; (void)i; (void)flags; callback = cb; callback_arg = arg; return ESP_OK; }
+esp_err_t timer_isr_callback_add(timer_group_t g, timer_idx_t i, bool (*cb)(void *), void *arg, int flags) { (void)g; (void)i; (void)flags; if (fail_step) return 1; callback = cb; callback_arg = arg; return ESP_OK; }
 esp_err_t timer_isr_callback_remove(timer_group_t g, timer_idx_t i) { (void)g; (void)i; return ESP_OK; }
 esp_err_t timer_deinit(timer_group_t g, timer_idx_t i) { (void)g; (void)i; return ESP_OK; }
 void timer_group_set_counter_enable_in_isr(timer_group_t g, timer_idx_t i, int en) { (void)g; (void)i; running = en != 0; }
@@ -48,8 +49,49 @@ void dmx_uart_enable_interrupt(dmx_port_t p, int mask) { (void)mask; assert(p ==
 BaseType_t xTaskNotifyFromISR(TaskHandle_t t, uint32_t value, eNotifyAction a, BaseType_t *woken) { assert(t == &waiter && value == DMX_OK && a == eSetValueWithOverwrite); ++notifications; *woken = pdTRUE; return pdTRUE; }
 BaseType_t xSemaphoreGiveFromISR(SemaphoreHandle_t s, BaseType_t *woken) { assert(s == &event); ++start_events; *woken = pdTRUE; return pdTRUE; }
 static void arm(uint64_t counter, uint64_t alarm, dmx_timer_phase_t phase) { dmx_timer_set_counter(0, counter); dmx_timer_set_alarm(0, alarm, false); dmx_timer_start(0, phase); assert(running); }
+#ifdef DMX_HAS_AUTO_TX
+static int auto_events, auto_faults;
+void dmx_auto_timer_fault_locked(dmx_driver_t *d) {
+  assert(d == &driver);
+  ++auto_faults;
+}
+void dmx_auto_alarm_locked(dmx_driver_t *d, uint64_t epoch, int64_t time) {
+  assert(d == &driver && epoch == 8 && time == now);
+  ++auto_events;
+}
+#endif
 int main(void) {
+#if ESP_IDF_VERSION_MAJOR < 5
+  fail_step = 1;
+  assert(!dmx_timer_init(0, &driver, 0));
+  assert(dmx_timer_deinit(0));
+  fail_step = 0;
+#endif
   assert(dmx_timer_init(0, &driver, 0));
+#ifdef DMX_HAS_AUTO_TX
+  for (fail_step = 1; fail_step <= 3; ++fail_step) {
+    assert(!dmx_auto_alarm_arm(0, 7, 25000) && !running);
+  }
+  fail_step = 0;
+  assert(dmx_auto_alarm_arm(0, 7, 25000));
+  gptimer_alarm_event_data_t old = {.alarm_value = alarm_value};
+  assert(!dmx_auto_alarm_arm(0, 8, 25000));
+  assert(dmx_auto_alarm_cancel(0));
+  assert(dmx_auto_alarm_arm(0, 8, 25000));
+  gptimer_alarm_event_data_t current = {.alarm_value = alarm_value};
+  callback(&driver, &old, callback_arg);
+  assert(!auto_events && running);
+  callback(&driver, &current, callback_arg);
+  assert(auto_events == 1 && !running);
+  assert(dmx_auto_alarm_arm(0, 9, 176));
+  current.alarm_value = alarm_value;
+  fail_step = 4;
+  callback(&driver, &current, callback_arg);
+  assert(auto_faults == 1 && running && !dmx_auto_alarm_cancel(0));
+  fail_step = 0;
+  assert(dmx_auto_alarm_cancel(0));
+  puts("PASS: checked GPTimer, generation, error and cancellation recovery");
+#endif
   driver.rx_controller_start = &event;
   driver.task_waiting = &waiter;
   now = 1000;

@@ -144,7 +144,7 @@ static void reset(void) {
 static void publish(bool is_rdm, size_t size, uint8_t value, bool current) {
   const dmx_rx_frame_kind_t kind = is_rdm ? DMX_RX_FRAME_KIND_RDM : DMX_RX_FRAME_KIND_DMX;
   const uint8_t idx = dmx_rx_pool_reserve_isr(&driver.rx_pool, kind);
-  assert(idx != DMX_RX_POOL_INVALID_INDEX && size >= 2);
+  assert(idx != DMX_RX_POOL_INVALID_INDEX && size >= (is_rdm ? 2u : 1u));
   dmx_rx_buffer_t *b = &driver.rx_pool.buffers[idx];
   memset(b->data, value, size);
   b->data[0] = is_rdm ? RDM_SC : 0;
@@ -453,7 +453,64 @@ static void test_rdm_token_recovery(void) {
   puts("PASS: RDM token restoration, registry-failure and stale-token recovery");
 }
 
+static void test_into(void) {
+  reset();
+  uint8_t out[515];
+  dmx_packet_t packet;
+  memset(out, 0x5a, sizeof(out));
+  assert(dmx_receive_dmx_into(0, out, 1, 0, &packet, 0) == DMX_RX_EMPTY);
+  assert(!mutex_attempts);
+  publish(false, 25, 1, false);
+  assert(dmx_receive_dmx(0, &packet, 513, 0) == 25);
+  publish(false, 513, 2, false);
+  assert(dmx_receive_dmx_into(0, out, 0, 0, &packet, 0) == DMX_RX_FAILED);
+  assert(dmx_receive_dmx_into(0, out, 2, 256, &packet, 0) == DMX_RX_FAILED);
+  assert(dm.count == 1 && dmx_read(0, out, 1) == 1);
+  out[0] = 0xa5;
+  disable_on_take = true;
+  for (int i = 0; i < 3; ++i) {
+    assert(dmx_receive_dmx_into(0, out, 1, 0, &packet, 0) == DMX_RX_EMPTY);
+    assert(dm.count == 1 && out[0] == 0xa5);
+  }
+  driver.is_enabled = true;
+  assert(dmx_receive_dmx_into(0, out + 1, 2, 0, &packet, 0) == DMX_RX_COPIED);
+  assert(packet.size == 513 && out[2] == 2 && out[3] == 0x5a);
+  uint8_t snapshot[513];
+  assert(dmx_read(0, snapshot, sizeof(snapshot)) == 513 && snapshot[512] == 2);
+  assert(dmx_read_slot(0, 512) == 2);
+  publish(true, 26, 0x77, true);
+  const size_t sizes[] = {513, 512, 25, 2, 1, 1};
+  for (size_t i = 0; i < sizeof(sizes) / sizeof(*sizes); ++i) {
+    publish(false, sizes[i], 11 + i, false);
+    assert(dmx_receive_dmx_into(0, out + 1, SIZE_MAX, 0, &packet, 0) == DMX_RX_COPIED);
+    assert((size_t)packet.size == sizes[i] && out[513] == 11 && out[514] == 0x5a);
+    assert(dmx_read(0, snapshot, sizeof(snapshot)) == sizes[i]);
+    assert(dmx_read_slot(0, sizes[i]) == -1);
+    assert(!memcmp(snapshot, out + 1, sizes[i]));
+    assert_balanced();
+  }
+  assert(rd.count == 1);
+  publish(false, 2, 55, false);
+  assert(dmx_receive_dmx_into(0, out + 1, 2, 1, &packet, 0) == DMX_RX_REJECTED);
+  assert(packet.err == DMX_OK && out[2] == 14);
+  assert(dmx_read_offset(0, 1, snapshot, 512) == 1 && snapshot[0] == 55);
+  publish(false, 2, 56, false);
+  driver.rx_pool.buffers[driver.rx_pool.dmx_ready.indices[driver.rx_pool.dmx_ready.head]].metadata.error = DMX_ERR_TIMEOUT;
+  assert(dmx_receive_dmx_into(0, out + 1, 2, 0, &packet, 0) == DMX_RX_REJECTED);
+  assert(packet.err == DMX_ERR_TIMEOUT && out[2] == 14);
+  assert(dmx_read(0, snapshot, 513) == 2 && snapshot[1] == 56);
+  assert(dmx_receive_dmx_into(0, out, 513, 0, &packet, 0) == DMX_RX_EMPTY);
+  assert(dmx_read_slot(0, 1) == 56);
+  dmx_rx_lease_t rdm = {0};
+  assert(dmx_rdm_pool_acquire(0, &rdm, 0) && rdm.data[2] == 0x77);
+  assert(dmx_pool_release_lease(0, &rdm) && dmx_read_slot(0, 1) == 56);
+  publish(false, 2, 57, false);
+  assert(dmx_receive_dmx(0, &packet, 2, 0) == 2 && dmx_read(0, out, 2) == 2 && out[1] == 57);
+  assert_balanced();
+}
+
 int main(void) {
+  test_into();
   test_rdm_token_recovery();
   test_empty_dmx_turnaround_gate();
   test_burst_and_snapshot();

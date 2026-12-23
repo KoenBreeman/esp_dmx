@@ -109,11 +109,12 @@ static size_t rdm_rhd_get_supported_parameters(
                          pid != RDM_PID_DEVICE_INFO))) continue;
       if (!sub_device && shared && !enhanced) continue;
     } else {
-      pid = driver->rdm.supported.sub_pids[i - root_count].pid;
+      const rdm_sub_pid_t *item = &driver->rdm.supported.sub_pids[i - root_count];
+      pid = item->pid;
       const bool shared = driver->rdm.supported.shared_first &&
                           pid >= driver->rdm.supported.shared_first &&
                           pid <= driver->rdm.supported.shared_last;
-      const bool already_in_root = dmx_parameter_get_entry(dmx_num, 0, pid) != NULL;
+      const bool already_in_root = item->in_root;
       if ((shared && already_in_root) ||
           (!sub_device && enhanced && already_in_root)) continue;
     }
@@ -124,9 +125,9 @@ static size_t rdm_rhd_get_supported_parameters(
     if (count + words > sizeof(pids) / sizeof(pids[0])) break;
     pids[count++] = pid;
     if (enhanced) {
-      const rdm_parameter_definition_t *def = sub_device ?
-          rdm_definition_get(dmx_num, device->num, pid) :
-          (root_entry ? root_entry->definition : NULL);
+      const dmx_parameter_t *entry =
+          sub_device ? dmx_entry_locked(device, pid) : root_entry;
+      const rdm_parameter_definition_t *def = entry ? entry->definition : NULL;
       if (!def && sub_device && root_entry &&
           (pid == RDM_PID_SUPPORTED_PARAMETERS ||
            pid == RDM_PID_SUPPORTED_PARAMETERS_ENHANCED ||
