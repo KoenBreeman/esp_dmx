@@ -70,9 +70,17 @@ The implementation aims to preserve the original ESP-DMX public API and existing
 
 ## Testing and verification
 
-**Development preview — planned v5.0.0, not released.** This documentation describes the functional baseline [b2f58688](https://github.com/KoenBreeman/esp_dmx/commit/b2f58688360679506566a88b3e6335089b000163). The version metadata still reports 4.1.0. See the [changelog](CHANGELOG.md) and [migration guide](MIGRATION.md) for changed receive semantics and remaining release work.
+**Development preview — planned v5.0.0, not released.** This documentation describes the functional baseline [791f135f](https://github.com/KoenBreeman/esp_dmx/commit/791f135ff056286979f97c5ecdae488588de55e5). The version metadata still reports 4.1.0. See the [changelog](CHANGELOG.md) and [migration guide](MIGRATION.md) for changed receive semantics and remaining release work.
 
-The preceding combined Fix22Q/S/R/T/W/V baseline (7b0da7e2) passed all seven workflows. Fix22U passed the local GCC/Clang regular and sanitizer matrices; its target CI and hardware validation must be checked separately. The host tests exercise the production receive, pool, RDM controller and responder logic using deterministic hardware/RTOS mocks. ESP-IDF and ESPHome builds passed for the targets listed under [Testing and Verification](#testing-and-verification-1). Two known short-frame expectations remain deferred. Hardware validation, particularly latency, concurrent DMX/RDM, cache-disabled interrupt operation and LP-UART, is still required.
+The current functional baseline passed all seven ESP-DMX CI workflows.
+Host regressions exercise production receive, pool, RDM controller
+and responder logic using deterministic hardware/RTOS boundaries.
+See the current and historical verification sections for the scope
+and limitations of this evidence.
+
+Hardware validation of sustained DMX/RDM operation, physical timing,
+cache-disabled execution and LP-UART remains separate from software
+validation. Two historical short-frame expectations remain deferred.
 
 For installation instructions, API usage, DMX/RDM protocol background and code examples, see the sections below.
 
@@ -164,7 +172,7 @@ DMX imposes very strict timing requirements to allow for backwards compatibility
 
 Today, DMX often struggles to keep up with the demands of the latest hardware. Its low data rate and small packet size sees it losing market popularity over more capable protocols. However its simplicity and robustness often makes it the first choice for small scale projects.
 
-For in-depth information on DMX, see the [E1.11 standards document](https://tsp.esta.org/tsp/documents/docs/ANSI-ESTA_E1-11_2008R2018.pdf).
+For in-depth information on DMX, see the [ANSI E1.11-2024](https://tsp.esta.org/tsp/documents/published_docs.php).
 
 ### What is RDM?
 
@@ -172,11 +180,23 @@ RDM stands for Remote Device Management. It is an extension to the DMX protocol 
 
 When RDM capable devices must be configured but are inconveniently out of reach, it is said that RDM is "faster than the ladder." Instead of needing to climb a ladder to reach a device users are able to make changes to device settings from their DMX controller.
 
-For in-depth information on RDM, see the [E1.20 standards document](https://getdlight.com/media/kunena/attachments/42/ANSI_E1-20_2010.pdf).
+For in-depth information on RDM, see the [ANSI E1.20-2025](https://tsp.esta.org/tsp/documents/published_docs.php).
 
 ## DMX Basics
 
-In a typical configuration, a DMX system consists of one DMX controller and up to 32 DMX fixtures per DMX port. A five-pin XLR cable, commonly known as a DMX cable, is connected to the DMX-out port of the DMX controller and into the the DMX-in port of the first DMX fixture. Each subsequent fixture is connected by a DMX cable between the DMX-out port of the previous fixture and the DMX-in port of the next fixture. A DMX terminator may be connected to the DMX-out port of the final fixture. This is only required when using RDM but can be helpful to ensure DMX signal stability when connecting more than 32 fixtures or for long runs of DMX cable.
+A typical DMX system uses one controller and a daisy-chained
+RS-485 data link. Use suitable DMX cable and terminate the far
+end of the link with a nominal 120-ohm termination resistor
+across the differential data pair.
+
+Correct termination is required for DMX, not only for RDM.
+RDM additionally requires suitable bidirectional line
+termination and biasing at the controller.
+
+Respect the electrical loading limits of each segment.
+The traditional RS-485 limit is 32 unit loads, not necessarily
+32 physical fixtures. Use suitable active splitters or
+repeaters when additional segments are required.
 
 ### Addresses and the Start Code
 
@@ -198,7 +218,7 @@ When more than 512 DMX addresses are used, it is required to use multiple DMX po
 
 ## RDM Basics
 
-Compared to DMX, RDM is a fairly complex protocol which utilizes different packet and data types depending on the information that is being requested. This library attempts to abstract away many of the details of the RDM implementation to facilitate code ease-of-use while still providing a powerful feature set. The following sections are intended to provide a introduction to RDM as it pertains to this library. For a more comprehensive introduction of RDM, see the [E1.20 standards document](https://getdlight.com/media/kunena/attachments/42/ANSI_E1-20_2010.pdf).
+Compared to DMX, RDM is a fairly complex protocol which utilizes different packet and data types depending on the information that is being requested. This library attempts to abstract away many of the details of the RDM implementation to facilitate code ease-of-use while still providing a powerful feature set. The following sections are intended to provide an introduction to RDM as it pertains to this library. For a more comprehensive introduction of RDM, see the [ANSI E1.20-2025](https://tsp.esta.org/tsp/documents/published_docs.php).
 
 ### Unique IDs
 
@@ -806,26 +826,35 @@ Some start codes are considered invalid and should not be used in a DMX packet. 
 
 ### Using Flash or Disabling Cache
 
-When calling functions that read from or write to flash memory on the ESP32, cache is momentarily disabled and certain interrupts are prevented from firing. This can result in data corruption if the DMX driver is configured improperly.
+ESP32 flash operations can temporarily disable the flash cache.
+Interrupt handlers that execute during this period must use
+cache-accessible code and data throughout their complete call paths.
 
-The included `Kconfig` file in this library instructs the ESP32's build system to place the DMX driver and some of its functions into IRAM. This and other configuration options can be disabled using the ESP32's `menuconfig`. The use of `menuconfig` and `Kconfig` files is not supported when using the Arduino framework.
+`CONFIG_DMX_ISR_IN_IRAM` requests IRAM placement for driver interrupt
+functions and selects applicable GPTimer cache-safe configuration
+options. It defaults to enabled.
 
-The DMX driver can be placed in either IRAM or flash memory. The DMX driver and its associated functions are automatically placed in IRAM to reduce the penalty associated with loading code from flash. Placing the DMX driver in flash is acceptable although less performant. When using the Arduino framework, the DMX driver may be placed in flash.
+This setting does not place the complete DMX/RDM driver in IRAM
+and does not guarantee cache-disabled operation. Application
+callbacks, SDK functions, referenced data and target-specific
+interrupt paths must also be considered.
 
-When the driver is not placed in IRAM, functions which disable the cache will also temporarily disable the DMX driver. To prevent data corruption, it is required to gracefully disable the DMX driver before cache is disabled. This can be done with `dmx_driver_disable()`. The driver can be reenabled with `dmx_driver_enable()`. The function `dmx_driver_is_enabled()` can be used to check the status of the DMX driver.
+Where cache-disabled operation has not been validated, coordinate
+application tasks and gracefully disable the driver before flash
+operations that disable the cache. Resume operation afterwards
+if appropriate. This interrupts normal DMX/RDM service.
 
-```c
-// Disable the DMX driver if it isn't already
-if (dmx_driver_is_enabled(DMX_NUM_1)) {
-  dmx_driver_disable(DMX_NUM_1);
-}
+Check the return values of `dmx_driver_disable()` and
+`dmx_driver_enable()` and respect driver lifetime and ownership
+requirements.
 
-// Read from or write to flash memory (or otherwise disable the cache) here...
+Arduino builds depend on their framework's effective SDK
+configuration; do not assume ESP-IDF component defaults apply.
 
-dmx_driver_enable(DMX_NUM_1);
-```
-
-Disabling and reenabling the DMX driver before disabling the cache is not required if the DMX driver is placed in IRAM.
+Task-context RDM latency optimization is separate from interrupt
+cache safety. The compact eight-function IRAM candidate is
+undergoing independent hardware validation and is not part
+of this functional baseline.
 
 ### Wiring an RS-485 Circuit
 
@@ -839,13 +868,20 @@ Because `DE` and `/RE` enable writing and reading respectively, and because `DE`
 
 In this example circuit, R1 and R3 are 680 ohms each. Many RS-485 breakout boards set these resistor values to 20k ohm or higher. Such high resistance values are acceptable and should still allow DMX to be written and read.
 
-R2, the 120 ohm resistor, is a terminating resistor. It is required only when using RDM. Including this resistor in schematics can also ensure system stability when connecting long lines of DMX consisting of multiple devices. If it is decided not to include this resistor, DMX-A and DMX-B should not be shorted together.
+R2 is the nominal 120-ohm termination resistor across the
+differential data pair. Termination must be provided at the
+appropriate end of the DMX link. Do not enable a termination
+resistor at every intermediate receiver.
+
+For RDM, also follow the controller-side termination and
+biasing requirements. Never short the differential data pair
+when omitting or disabling a termination resistor.
 
 Many RS-485 chips, such as the [Maxim MAX485](https://datasheets.maximintegrated.com/en/ds/MAX1487-MAX491.pdf) are 3.3v tolerant. This means that it can be controlled with the ESP32 without any additional electrical components. Other RS-485 chips may require 5v data to transmit DMX. In this case, it is required to convert the output of the ESP32 to 5v using a logic level converter.
 
 ### Hardware Specifications
 
-ANSI-ESTA E1.11 DMX512-A specifies that DMX devices be electrically isolated from other devices on the DMX bus. In the event of a power surge, the likely worse-case scenario would mean the failure of the RS-485 circuitry and not the entire DMX device. Some DMX devices may function without isolation, but using non-isolated equipment is not recommended.
+ANSI-ESTA E1.11 DMX512-A specifies that DMX devices be electrically isolated from other devices on the DMX bus. In the event of a power surge, the likely worst-case scenario would mean the failure of the RS-485 circuitry and not the entire DMX device. Some DMX devices may function without isolation, but using non-isolated equipment is not recommended.
 
 ## To Do
 
@@ -945,6 +981,41 @@ The LP-UART implementation has been reviewed against the ESP-IDF peripheral defi
 The current CI verification covers conventional UART targets. Runtime testing of LP-UART operation still requires physical ESP32-C6 or ESP32-H2 hardware.
 
 ### Testing and Verification
+
+#### Current development verification
+
+The current functional baseline is commit
+[`791f135f`](https://github.com/KoenBreeman/esp_dmx/commit/791f135ff056286979f97c5ecdae488588de55e5).
+
+- All seven ESP-DMX GitHub Actions workflows passed at this revision,
+  including the ESP-IDF build matrix.
+- The latest host validation series covers 27 CTest tests per
+  compiler, production ISR regressions and targeted autonomous
+  TX and RDM serialization tests.
+- Two historical short-frame expectations remain known expected
+  failures.
+- Dedicated ESPHome DMX checks passed. The aggregate ESPHome PR
+  CI status remains incomplete because two macOS pytest jobs
+  were cancelled.
+- ESP-IDF 5.4.3 is the minimum supported SDK.
+- Classic ESP32 and ESP32-S3 development firmware has been built
+  using ESP-IDF 6.1.1.
+
+The experimental autonomous TX backend remains disabled by
+default. It requires separate target-specific timing,
+fault-recovery and cache-safety validation.
+
+The compact RDM IRAM optimization remains an independent
+candidate. Both instrumented A/B variants compile, with all
+eight selected functions verified in IRAM for the optimized
+variant. Hardware latency and reliability results remain pending.
+
+Software tests and successful builds do not establish electrical
+protocol compliance, sustained hardware reliability or complete
+cache-off safety.
+
+The historical results below are retained for traceability.
+
 
 Historical verification at Fix10 baseline [9d942587](https://github.com/KoenBreeman/esp_dmx/commit/9d942587d342f1ab91ca9b5f462e1817d2d010fb): all six driver workflows passed (RX Pool, RDM Lease, RDM Sub-device, RDM Controller Queue, ISR regression with GCC and Clang, ESP-IDF Build). See the [Actions runs](https://github.com/KoenBreeman/esp_dmx/actions) and [host regression guide](tests/isr_regression/README.md).
 

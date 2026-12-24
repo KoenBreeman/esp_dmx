@@ -4,9 +4,18 @@ This changelog starts with the receive-architecture development series of the ES
 
 ## Unreleased — planned 5.0.0
 
-Functional baseline: [`b2f58688360679506566a88b3e6335089b000163`](https://github.com/KoenBreeman/esp_dmx/commit/b2f58688360679506566a88b3e6335089b000163) (Fix22U, 2026-12-21). The library still identifies itself as 4.1.0. No 5.0.0 release or tag is implied.
+Functional baseline: [`791f135ff056286979f97c5ecdae488588de55e5`](https://github.com/KoenBreeman/esp_dmx/commit/791f135ff056286979f97c5ecdae488588de55e5) (2026-12-24). The library still identifies itself as 4.1.0. No 5.0.0 release or tag is implied.
 
 ### Added
+
+- Experimental autonomous DMX transmission using the GPTimer
+  backend, disabled by default. Runtime capability checks and
+  target-specific SDK requirements apply.
+- Extend host validation for autonomous TX state transitions,
+  timer failures, ownership and recovery.
+- Extend target build coverage for the updated UART and GPTimer
+  implementations.
+
 
 - Add enhanced RDM supported-parameter discovery, controller fallback to classic, and coherent parameter snapshots with a write generation (Fix22U). See [RDM transaction and integration contract](docs/Fix22U-RDM-contract.md).
 - Validate ALL SET before committing its subdevice values, exclude the root and retain committed state when the ACK is lost. Register subdevices contiguously, decouple local storage from wire addresses, and echo the requested address in out-of-range NACKs.
@@ -36,6 +45,18 @@ Functional baseline: [`b2f58688360679506566a88b3e6335089b000163`](https://github
 
 ### Changed
 
+- Raise the minimum supported ESP-IDF version to 5.4.3.
+  Remove the legacy ESP-IDF 4.x timer backend.
+- Preserve receive and responder ownership contracts while
+  refining timer and transmission handling.
+- Streamline RDM response header serialization. The optimized
+  implementation was compared against the previous encoder
+  using more than two million host comparisons across GCC
+  and Clang.
+- Refine UART compatibility for newer ESP-IDF targets,
+  including ESP32-P4, ESP32-C5 and ESP32-C61.
+
+
 - Store dynamic sub-device values of 1–4 bytes in the parameter allocation when possible. Keep separate storage as a fallback and retain existing root, static and non-volatile ownership rules.
 
 - Reserve RX storage using the actual first received start code; BREAK alone does not reserve a pool slot. Do not retry allocation repeatedly for later chunks of a dropped frame.
@@ -45,6 +66,16 @@ Functional baseline: [`b2f58688360679506566a88b3e6335089b000163`](https://github
 - Preserve eligible response-free UID broadcasts across subsequent DMX frames or RDM requests (fix 09). Targeted SET, DISC_MUTE and DISC_UN_MUTE may be dispatched once without a response. Unicast and DUB remain subject to current request identity and timing.
 
 ### Fixed
+
+- Restore transmit direction state during autonomous BREAK/MAB
+  timer failures and timer-arm failures.
+- Tighten autonomous TX capability checks using effective
+  GPTimer and DMX ISR configuration values.
+- Preserve synchronization and teardown barriers during
+  updated timer and UART handling.
+- Correct target-specific UART clock, baud-rate and configuration
+  synchronization handling.
+
 
 - Fix22Q/S/R/T: tighten responder request validation, ownership and transaction handling; retain existing synchronization and lifetime protections.
 - Fix22W: serialize RX/TX state transitions, recheck ownership after decode, and preserve TX progress during RX and sniffer handling. Notifications occur outside the port spinlock.
@@ -90,7 +121,18 @@ Functional baseline: [`b2f58688360679506566a88b3e6335089b000163`](https://github
 - `rdm_ack_t` now exposes the actual response command class and sub-device. `rdm_queued_message_t` contains the response metadata and raw PD (up to 231 bytes); rebuild callers and use its PDL, not the return value, to distinguish a zero-length ACK. Classic and enhanced supported-parameter continuation and deferred responder queue support are available; consult the transaction contract and the individual API contracts for capacity, completion and fallback rules.
 - See [Migration guide](MIGRATION.md) for examples, task ownership, event notification, shutdown and frame-error semantics.
 
-### Verification at the functional baseline
+### Current verification
+
+- All seven ESP-DMX workflows passed at commit `791f135f`.
+- The current validation series includes 27 CTest tests per
+  compiler, ISR regression tests and targeted timer,
+  autonomous TX and RDM serialization checks.
+- Physical timing and extended hardware reliability remain
+  separate release requirements.
+- The compact IRAM optimization is not integrated into this
+  baseline. Independent A/B hardware validation is pending.
+
+### Historical verification at Fix22U
 
 - Fix22U local validation: GCC and Clang each passed 24/24 CTest tests in regular and ASan/UBSan builds; 169 targeted checks per compiler; 17 ISR binaries with 16,131,049 passing assertions per compiler, exactly two known B1-XFAILs and no XPASS. The 104/256/512 sub-device matrix passed with leak checking. These are host results, not target timing or heap measurements.
 - The preceding combined Fix22Q/S/R/T/W/V commit `7b0da7e2` passed all seven workflows, including the latency toolkit. Check [Fix22U Actions](https://github.com/KoenBreeman/esp_dmx/actions?query=branch%3Afeature%2Flossless-rx-frames) for the exact candidate's target results.

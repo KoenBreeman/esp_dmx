@@ -399,3 +399,48 @@ The lifecycle tests preserve a held lease while discarding active RX at
 successful disable. The ISR-active gate rejects concurrent disable. The RCC
 source test checks that shared UART clock/reset operations use the IDF lock.
 It does not exercise registers, cross-core ordering or clock acquisition.
+
+## Fix21 development validation
+
+The subsequent Fix21 development series updates the timer backend,
+target compatibility, transmission ownership and fault recovery.
+
+The minimum supported ESP-IDF version is now 5.4.3.
+The legacy ESP-IDF 4.x timer backend is no longer supported.
+
+The experimental autonomous TX backend remains disabled by default.
+Its validation includes timer ownership, BREAK/MAB state transitions,
+timer-arm failures, direction restoration and recovery. Host tests
+exercise deterministic state transitions and injected failure paths;
+they do not reproduce physical UART timing or multicore scheduling.
+
+Effective GPTimer cache-safe interrupt and IRAM control settings,
+together with DMX ISR placement, are required for autonomous TX
+capability. These settings alone do not prove complete cache-disabled
+execution safety.
+
+The RDM response header serialization optimization was checked
+against the previous implementation using 1,012,290 comparisons
+per compiler across GCC and Clang, with sanitizer coverage.
+This is differential software evidence, not an exhaustive proof
+of every possible header or physical response timing.
+
+The functional baseline 791f135ff056286979f97c5ecdae488588de55e5
+passed all seven ESP-DMX GitHub Actions workflows.
+
+The two historical B1 short-frame expected failures remain.
+Their presence does not change the documented BREAK-delimited
+short-frame receive contract.
+
+The compact task-context RDM IRAM optimization is a separate
+candidate. Its instrumented A/B builds have passed compilation
+and ELF placement checks, but independent hardware performance
+validation remains pending.
+
+Keep software regressions, target compilation, ELF placement,
+hardware reliability and electrical protocol timing as separate
+categories of evidence. A successful result in one category does
+not establish the others.
+
+See the repository README and CHANGELOG for the current
+development status and remaining release requirements.

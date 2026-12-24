@@ -1,4 +1,4 @@
-# ESP-DMX v5.0.0 / Fix21J Migration
+# ESP-DMX v5.0.0 development migration
 
 ## Raised minimum SDK
 - ESP-IDF **5.4.3** or newer (5.5.x and 6.1.1 included)
@@ -15,13 +15,32 @@
 - UART FIFO thresholds, RX-pool ownership, mutexes and spinlocks
 - ISR synchronization model
 - Autonomous TX remains disabled by default
-- Existing IRAM placement under `CONFIG_DMX_ISR_IN_IRAM`
+- Existing ISR placement policy under `CONFIG_DMX_ISR_IN_IRAM`
+
+## Experimental transmission backend
+
+The autonomous TX backend remains opt-in and disabled by default.
+Existing applications should retain the legacy TX backend unless
+deliberately testing the experimental implementation.
+
+The backend requires compatible target hardware and effective
+GPTimer cache-safe interrupt and IRAM control settings.
+Successful compilation alone does not establish its timing
+or cache-disabled safety.
+
+`CONFIG_DMX_ISR_IN_IRAM` is an interrupt placement policy,
+not a guarantee that the complete driver, SDK call paths
+and application callbacks can execute with flash cache disabled.
+
+The compact task-context RDM IRAM candidate is being validated
+separately. No migration to that candidate is required for
+the current functional baseline.
 
 ---
 
 # Migrating to the new ESP-DMX receive architecture
 
-**Development preview (planned v5.0.0, not released).** This guide describes the fork at driver commit [`b2f58688`](https://github.com/KoenBreeman/esp_dmx/commit/b2f58688360679506566a88b3e6335089b000163). The version macros still report 4.1.0. Rebuild applications against the matching headers and library; do not mix binaries or internal driver structures from older versions.
+**Development preview (planned v5.0.0, not released).** This guide describes the fork at driver commit [`791f135f`](https://github.com/KoenBreeman/esp_dmx/commit/791f135ff056286979f97c5ecdae488588de55e5). The version macros still report 4.1.0. Rebuild applications against the matching headers and library; do not mix binaries or internal driver structures from older versions.
 
 ## 1. Choose one receive model per port
 
