@@ -13,13 +13,23 @@ menu "DMX/RDM Configuration"
         bool "Place DMX ISR functions in IRAM"
         default y
         select GPTIMER_ISR_IRAM_SAFE
+        select GPTIMER_ISR_CACHE_SAFE
         select GPTIMER_CTRL_FUNC_IN_IRAM
         help
-            Placing DMX driver ISR functions in IRAM makes DMX functions
-            slightly more performant. It allows the DMX driver to continue
-            operation when cache is disabled. ESP-IDF v5 only: enabling this
-            option places the GPTimer functions in IRAM as well.
+            Placing DMX driver ISR functions in IRAM reduces cache-related
+            latency. GPTimer cache-safe interrupts and IRAM control
+            functions are requested using the SDK configuration symbols.
+            Complete cache-off operation requires target-specific validation.
     
+    config DMX_EXPERIMENTAL_AUTO_TX
+        bool "Enable experimental autonomous DMX transmission"
+        default n
+        depends on DMX_ISR_IN_IRAM
+        help
+            Enable the experimental hardware autonomous TX backend.
+            Requires target-specific timing and cache-safety validation.
+            Leave disabled for production until validated.
+
     config DMX_NVS_PARTITION_NAME
         string "NVS partition name for DMX parameters"
         default "nvs"

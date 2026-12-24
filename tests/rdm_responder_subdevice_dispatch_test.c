@@ -75,14 +75,11 @@ const char *TAG = "rdm-test";
 
 static rdm_header_t request;
 static int send_count;
-static int subdevice_exists_calls;
-static int definition_lookup_calls;
 static int get_handler_calls;
 static int set_handler_calls;
 static rdm_nr_t written_nack;
 static rdm_header_t written_header;
 static bool is_installed = true;
-static bool subdevices[ RDM_SUB_DEVICE_MAX ];
 static dmx_rx_lease_t test_lease;
 
 static size_t test_get(dmx_port_t port, const rdm_parameter_definition_t *def,
@@ -125,22 +122,6 @@ bool rdm_read_header_with_lease(dmx_port_t port, const dmx_rx_lease_t *lease,
   (void)port; (void)lease; *header = request; return true;
 }
 const rdm_uid_t *rdm_uid_get(dmx_port_t port) { return &dmx_driver[port]->uid; }
-bool dmx_sub_device_exists(dmx_port_t port, dmx_device_num_t num) {
-  (void)port;
-  ++subdevice_exists_calls;
-  assert(num < RDM_SUB_DEVICE_MAX);
-  return subdevices[num];
-}
-const rdm_parameter_definition_t *rdm_definition_get(
-    dmx_port_t port, rdm_sub_device_t subdevice, rdm_pid_t pid) {
-  (void)port;
-  ++definition_lookup_calls;
-  if (pid != 0x1234) return NULL;
-  if (subdevice == RDM_SUB_DEVICE_ROOT) return &root_definition;
-  if (subdevice < RDM_SUB_DEVICE_MAX && subdevices[subdevice])
-    return &sub_definition;
-  return NULL;
-}
 size_t rdm_set_all_locked(dmx_port_t p, dmx_driver_t *driver,
                           const rdm_header_t *h, const dmx_rx_lease_t *lease,
                           bool answerless);
@@ -233,7 +214,6 @@ static void reset_request(uint16_t subdevice, uint8_t cc, uint16_t pid,
   request.pdl = 0;
   written_nack = 0;
   written_header = (rdm_header_t){0};
-  definition_lookup_calls = subdevice_exists_calls = 0;
   get_handler_calls = set_handler_calls = 0;
 }
 
@@ -258,23 +238,36 @@ int main(void) {
   test_lease.owner = &driver.rx_pool;
   test_lease.kind = DMX_RX_FRAME_KIND_RDM;
   test_lease.valid = true;
-  memset(subdevices, 0, sizeof(subdevices));
-  subdevices[1] = true;
-  subdevices[512] = true;
+  static dmx_parameter_t root_entry = {
+      .pid = 0x1234, .definition = &root_definition};
+  static dmx_parameter_t sub_entry = {
+      .pid = 0x1234, .definition = &sub_definition};
+  static dmx_parameter_t *root_params[] = {&root_entry};
+  static dmx_parameter_t *sub_params[] = {&sub_entry};
+  static dmx_device_t sd512 = {
+      .num = 512, .parameter_count = 1,
+      .parameter_capacity = 1, .parameters = sub_params};
+  static dmx_device_t sd1 = {
+      .num = 1, .next = &sd512, .parameter_count = 1,
+      .parameter_capacity = 1, .parameters = sub_params};
+  driver.device.root.parameters = root_params;
+  driver.device.root.parameter_count = 1;
+  driver.device.root.parameter_capacity = 1;
+  driver.device.root.next = &sd1;
 
   reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_GET_COMMAND, 0x1234, false);
   CHECK(rdm_send_response_with_lease(0, &test_lease), "known PID GET ALL sends NACK");
   CHECK(written_nack == RDM_NR_SUB_DEVICE_OUT_OF_RANGE &&
         written_header.sub_device == RDM_SUB_DEVICE_ALL,
         "known PID GET ALL returns NACK 9 with ALL header");
-  CHECK(definition_lookup_calls == 0 && get_handler_calls == 0,
-        "GET ALL exits before PID lookup and handler");
+  CHECK(set_handler_calls == 0 && get_handler_calls == 0,
+        "GET ALL exits without handler dispatch");
 
   reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_GET_COMMAND, 0x4321, false);
   CHECK(rdm_send_response_with_lease(0, &test_lease), "unknown PID GET ALL sends NACK");
   CHECK(written_nack == RDM_NR_SUB_DEVICE_OUT_OF_RANGE &&
-        definition_lookup_calls == 0,
-        "unknown PID GET ALL returns NACK 9 before lookup");
+        get_handler_calls == 0 && set_handler_calls == 0,
+        "unknown PID GET ALL returns NACK 9 without handler dispatch");
 
   reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_SET_COMMAND, 0x1234, false);
   CHECK(rdm_send_response_with_lease(0, &test_lease), "ALL SET sends response");
@@ -305,25 +298,25 @@ int main(void) {
   reset_request(2, RDM_CC_GET_COMMAND, 0x4321, false);
   CHECK(rdm_send_response_with_lease(0, &test_lease) &&
         written_nack == RDM_NR_SUB_DEVICE_OUT_OF_RANGE &&
-        definition_lookup_calls == 0,
-        "missing subdevice returns NACK 9 before PID lookup");
+        get_handler_calls == 0 && set_handler_calls == 0,
+        "missing subdevice returns NACK 9 without handler dispatch");
 
   reset_request(513, RDM_CC_GET_COMMAND, 0x1234, false);
   CHECK(rdm_send_response_with_lease(0, &test_lease) &&
         written_nack == RDM_NR_SUB_DEVICE_OUT_OF_RANGE &&
-        subdevice_exists_calls == 0 && definition_lookup_calls == 0,
-        "subdevice 513 returns NACK 9 without device/PID lookup");
+        get_handler_calls == 0 && set_handler_calls == 0,
+        "subdevice 513 returns NACK 9 without handler dispatch");
   reset_request(65534, RDM_CC_GET_COMMAND, 0x1234, false);
   CHECK(rdm_send_response_with_lease(0, &test_lease) &&
         written_nack == RDM_NR_SUB_DEVICE_OUT_OF_RANGE &&
-        subdevice_exists_calls == 0 && definition_lookup_calls == 0,
-        "subdevice 65534 returns NACK 9 without device/PID lookup");
+        get_handler_calls == 0 && set_handler_calls == 0,
+        "subdevice 65534 returns NACK 9 without handler dispatch");
 
   reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_GET_COMMAND, 0x1234, false);
   CHECK(rdm_send_response_with_lease(0, &test_lease) &&
         written_nack == RDM_NR_SUB_DEVICE_OUT_OF_RANGE &&
-        definition_lookup_calls == 0 && get_handler_calls == 0,
-        "subdevice 65535 GET returns NACK 9 before lookup");
+        set_handler_calls == 0 && get_handler_calls == 0,
+        "subdevice 65535 GET returns NACK 9 without handler dispatch");
   reset_request(RDM_SUB_DEVICE_ALL, RDM_CC_SET_COMMAND, 0x1234, false);
   CHECK(rdm_send_response_with_lease(0, &test_lease) && set_handler_calls == 0 &&
         written_header.sub_device == RDM_SUB_DEVICE_ALL,

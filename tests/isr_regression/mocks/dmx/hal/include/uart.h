@@ -17,3 +17,4 @@ void dmx_uart_set_rts(dmx_port_t, int);
 int dmx_uart_get_rts(dmx_port_t);
 void dmx_uart_write_txfifo(dmx_port_t, const void *, int *);
 void dmx_uart_invert_tx(dmx_port_t, int);
+void dmx_uart_txfifo_reset(dmx_port_t dmx_num);

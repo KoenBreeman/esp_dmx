@@ -13,12 +13,13 @@ extern unsigned hm_break_count;
 static unsigned waits;
 static int early, timeout;
 
-BaseType_t hm_spacing_wait(void) {
+BaseType_t hm_spacing_wait(uint32_t *value) {
   ++waits;
   CHECK(hm_driver.task_waiting != NULL);
   CHECK(hm_timer_alarm > hm_timer_counter);
   if (timeout) return pdFALSE;
   hm_now_us += (int64_t)(hm_timer_alarm - hm_timer_counter) - early;
+  if (value) *value = DMX_OK;
   return pdTRUE;
 }
 static void reset_tx(void) {

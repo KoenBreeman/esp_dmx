@@ -46,7 +46,7 @@ cc -std=c11 -Wall -Wextra -Werror -pedantic \
   -DDMX_HOST_TEST=1 \
   -Itests \
   -Isrc \
-  tests/rdm_responder_all_set_test.c \
+  -Isrc/dmx/include -Isrc/rdm/include tests/rdm_responder_all_set_test.c tests/rdm_driver_accessible_stub.c \
   -o /tmp/esp_dmx_rdm_responder_all_set_test
 
 /tmp/esp_dmx_rdm_responder_all_set_test

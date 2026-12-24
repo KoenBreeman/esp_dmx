@@ -211,6 +211,8 @@ bool dmx_driver_install(dmx_port_t dmx_num, const dmx_config_t *config,
       MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT
   );
   DMX_CHECK(driver != NULL, false, "DMX driver malloc error");
+  /* Initialize all state before publishing the driver. */
+  memset(driver, 0, driver_size);
   taskENTER_CRITICAL(&registry_mux);
   if (dmx_driver[dmx_num] != NULL ||
       registry_installing[dmx_num] ||
@@ -667,11 +669,11 @@ bool dmx_driver_disable(dmx_port_t dmx_num) {
       !driver->uart_isr_active &&
       driver->controller_owner == NULL &&
       driver->discovery_owner == NULL &&
-      driver->dmx.status != DMX_STATUS_SENDING) {
+      driver->dmx.status != DMX_STATUS_SENDING &&
+      dmx_timer_stop(dmx_num)) {
     dmx_uart_disable_interrupt(dmx_num, DMX_INTR_RX_ALL);
     dmx_uart_clear_interrupt(dmx_num, DMX_INTR_RX_ALL);
 
-    dmx_timer_stop(dmx_num);
     driver->controller_start_deadline_us = 0;
     driver->is_enabled = false;
     driver->rdm.supported.next = 0;

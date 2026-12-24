@@ -340,11 +340,15 @@ size_t rdm_get_parameter_description(dmx_port_t dmx_num, rdm_pid_t pid,
   DMX_CHECK(parameter != NULL, false, "parameter is null");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
 
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return 0;
+  size_t result = 0;
+
   // Ensure the request PID is known
   const rdm_parameter_definition_t *requested_definition =
       rdm_definition_get(dmx_num, RDM_SUB_DEVICE_ROOT, pid);
   if (requested_definition == NULL) {
-    return 0;
+    goto done;
   }
 
   // Copy the parameter
@@ -357,8 +361,16 @@ size_t rdm_get_parameter_description(dmx_port_t dmx_num, rdm_pid_t pid,
   parameter->min_value = requested_definition->min_value;
   parameter->max_value = requested_definition->max_value;
   parameter->default_value = requested_definition->default_value;
-  strncpy(parameter->description, requested_definition->description,
-          RDM_ASCII_SIZE_MAX);
+  memset(parameter->description, 0,
+         sizeof(parameter->description));
+  if (requested_definition->description != NULL) {
+    strncpy(parameter->description, requested_definition->description,
+            RDM_ASCII_SIZE_MAX);
+  }
 
-  return sizeof(rdm_parameter_description_t);
+  result = sizeof(rdm_parameter_description_t);
+
+done:
+  xSemaphoreGiveRecursive(driver->mux);
+  return result;
 }

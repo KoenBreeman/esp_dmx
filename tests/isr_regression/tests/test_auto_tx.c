@@ -8,8 +8,10 @@ void dmx_uart_txfifo_reset(dmx_port_t p) { (void)p; }
 
 extern uint64_t hm_timer_counter, hm_timer_alarm;
 static uint64_t epoch;
+static int64_t previous_nsc_break;
+static int64_t maximum_nsc_gap;
 static int64_t due;
-static bool fail_arm, fail_cancel, block;
+static bool fail_arm, fail_cancel, block, stale_notify;
 static uint8_t frame[513];
 static const uint8_t rgbw[] = {7, 8, 9, 10};
 static unsigned requests;
@@ -57,15 +59,29 @@ static void fire(void) {
   CHECK(due > 0);
   hm_now_us = due;
   due = 0;
+  const uint64_t started = status().started;
   dmx_auto_alarm_locked(&hm_driver, epoch, hm_now_us);
+  if (status().started != started) {
+    if (previous_nsc_break) {
+      const int64_t gap = hm_now_us - previous_nsc_break;
+      CHECK(gap > 0);
+      if (gap > maximum_nsc_gap) maximum_nsc_gap = gap;
+    }
+    previous_nsc_break = hm_now_us;
+  }
 }
 static void done(void) {
   hm_now_us += hm_driver.dmx.size * 44;
   hm_hw_status |= DMX_INTR_TX_DONE;
   dmx_uart_isr(&hm_driver);
 }
-BaseType_t hm_spacing_wait(void) {
+BaseType_t hm_spacing_wait(uint32_t *value) {
   if (block) return pdFALSE;
+  if (stale_notify) {
+    stale_notify = false;
+    if (value) *value = DMX_OK;
+    return pdTRUE;
+  }
   if (status().phase == DMX_AUTO_RDM_TX) {
     ++requests;
     CHECK(!due && !hm_rts);
@@ -86,9 +102,12 @@ BaseType_t hm_spacing_wait(void) {
     CHECK(hm_timer_alarm >= hm_timer_counter);
     hm_now_us += hm_timer_alarm - hm_timer_counter;
   }
+  if (value) *value = DMX_OK;
   return pdTRUE;
 }
 static void setup(void) {
+  previous_nsc_break = 0;
+  maximum_nsc_gap = 0;
   hm_reset(false);
   hm_driver.uid = (rdm_uid_t){0x05e0, 7};
   hm_now_us = 4294967200LL;
@@ -99,7 +118,7 @@ static void setup(void) {
   requests = 0;
   response = -1;
   due = 0;
-  fail_cancel = fail_arm = block = false;
+  fail_cancel = fail_arm = block = stale_notify = false;
 }
 static void lifecycle(void) {
   const uint32_t intervals[] = {1, 10, 22, 23, 25, 1000, 5000};
@@ -160,6 +179,81 @@ static void faults(void) {
   CHECK(status().phase == DMX_AUTO_FAULT);
   CHECK(dmx_auto_stop(0, 0));
 }
+static void fault_recovery(void) {
+  for (unsigned stage = 0; stage < 4; ++stage) {
+    setup();
+
+    CHECK(dmx_tx_is_idle(0));
+    CHECK(dmx_wait_sent(0, 0));
+
+    CHECK(dmx_auto_stop(0, 0));
+    CHECK(!hm_guards && !hm_mutex_depth);
+
+    CHECK(dmx_auto_start(0, frame, 513, 25, false));
+
+    CHECK(!dmx_tx_is_idle(0));
+
+    if (stage >= 1) fire();
+    if (stage == 3) fire();
+
+    CHECK(!dmx_tx_is_idle(0));
+
+    if (stage < 2) {
+      fail_arm = true;
+      fire();
+    } else {
+      CHECK(hm_rts == 0);
+      CHECK(status().phase ==
+            (stage == 2 ? DMX_AUTO_BREAK : DMX_AUTO_MAB));
+      dmx_auto_timer_fault_locked(&hm_driver);
+    }
+
+    CHECK(hm_rts == 1);
+
+    CHECK(status().phase == DMX_AUTO_FAULT);
+    CHECK(hm_driver.tx_failed);
+    CHECK(hm_driver.dmx.status == DMX_STATUS_IDLE);
+    CHECK(hm_driver.dmx.progress == DMX_PROGRESS_STALE);
+    CHECK(!dmx_wait_sent(0, 0));
+
+    CHECK(!dmx_tx_is_idle(0));
+
+    const int64_t floor = hm_driver.dmx.next_controller_break_us;
+
+    if (stage == 0) {
+      CHECK(floor >= hm_now_us + 1205);
+    }
+
+    CHECK(dmx_auto_stop(0, 0));
+    CHECK(status().phase == DMX_AUTO_STOPPED);
+    CHECK(dmx_tx_is_idle(0));
+    CHECK(!dmx_wait_sent(0, 0));
+    CHECK(dmx_auto_stop(0, 0));
+    CHECK(hm_driver.tx_failed);
+    CHECK(!hm_guards && !hm_mutex_depth && !hm_leases);
+
+    fail_arm = false;
+    CHECK(dmx_auto_start(0, frame, 513, 25, false));
+    CHECK(due >= floor);
+    CHECK(!dmx_tx_is_idle(0));
+
+    fire();
+    CHECK(!hm_driver.tx_failed);
+    CHECK(status().phase == DMX_AUTO_BREAK);
+
+    fire();
+    fire();
+    done();
+
+    CHECK(status().completed == 1);
+    CHECK(dmx_wait_sent(0, 0));
+    CHECK(dmx_auto_stop(0, 35));
+    CHECK(dmx_tx_is_idle(0));
+    CHECK(dmx_wait_sent(0, 0));
+    CHECK(!hm_guards && !hm_mutex_depth && !hm_leases);
+  }
+}
+
 static void exchanges(void) {
   const rdm_uid_t target = {0x05e0, 9};
   const rdm_uid_t bounds[2] = {{0, 0}, {0xffff, 0xffffffff}};
@@ -212,10 +306,112 @@ static void sustained(void) {
   CHECK(requests == 320 && status().completed > 1 && !status().missed_refresh);
   CHECK(dmx_auto_stop(0, 35));
 }
+static void refresh_notifications(void) {
+  const rdm_uid_t target = {0x05e0, 9};
+  const rdm_request_t rq = {
+      .dest_uid = &target,
+      .cc = RDM_CC_GET_COMMAND,
+      .pid = RDM_PID_DMX_START_ADDRESS,
+  };
+
+  for (unsigned timeout = 0; timeout < 2; ++timeout) {
+    setup();
+    CHECK(dmx_auto_start(0, frame, 513, 25, true));
+
+    stale_notify = !timeout;
+    block = timeout;
+    response = RDM_RESPONSE_TYPE_ACK;
+
+    uint8_t bytes[231];
+    rdm_ack_t ack = {0};
+    rdm_send_request(0, &rq, "b", bytes, sizeof bytes, &ack);
+
+    CHECK(hm_driver.task_waiting == NULL);
+    CHECK(hm_driver.controller_owner == NULL);
+    CHECK(!hm_mutex_depth && !hm_leases);
+
+    if (timeout) {
+      CHECK(requests == 0);
+      CHECK(status().completed == 0);
+      CHECK(status().phase == DMX_AUTO_INTERVAL && due);
+
+      block = false;
+      memset(&ack, 0, sizeof ack);
+      rdm_send_request(0, &rq, "b", bytes, sizeof bytes, &ack);
+    }
+
+    CHECK(!stale_notify);
+    CHECK(requests == 1);
+    CHECK(ack.err == DMX_OK);
+    CHECK(ack.type == RDM_RESPONSE_TYPE_ACK);
+    CHECK(status().completed >= 1);
+    CHECK(status().phase == DMX_AUTO_INTERVAL && due);
+    CHECK(!status().missed_refresh);
+
+    CHECK(dmx_auto_stop(0, 35));
+    CHECK(!hm_guards && !hm_mutex_depth && !hm_leases);
+  }
+}
+
+static void sustained_maximum(void) {
+  const rdm_uid_t target = {0x05e0, 9};
+  uint8_t payload[231];
+  memset(payload, 42, sizeof payload);
+
+  const rdm_request_t rq = {
+      .dest_uid = &target,
+      .cc = RDM_CC_SET_COMMAND,
+      .pid = 0x8001,
+      .format = "b",
+      .pd = payload,
+      .pdl = sizeof payload,
+  };
+
+  const uint32_t intervals[] = {25, 990};
+
+  for (unsigned i = 0; i < 2; ++i) {
+    setup();
+    previous_nsc_break = 0;
+    maximum_nsc_gap = 0;
+    CHECK(dmx_auto_start(0, frame, 513, intervals[i], true));
+
+    for (unsigned n = 0; n < 320; ++n) {
+      response = -1;
+      rdm_ack_t ack = {0};
+
+      rdm_send_request(0, &rq, NULL, NULL, 0, &ack);
+
+      CHECK(requests == n + 1);
+      CHECK(status().phase == DMX_AUTO_INTERVAL);
+      CHECK(!status().missed_refresh);
+      CHECK(hm_driver.controller_owner == NULL);
+      CHECK(hm_driver.task_waiting == NULL);
+      CHECK(!hm_mutex_depth && !hm_leases);
+
+      hm_now_us += 1000;
+    }
+
+    CHECK(status().completed > 1);
+    printf("REFRESH interval=%u ms max_gap=%lld us completed=%llu\n",
+           (unsigned) intervals[i],
+           (long long) maximum_nsc_gap,
+           (unsigned long long) status().completed);
+    CHECK(maximum_nsc_gap > 0);
+    CHECK(maximum_nsc_gap <= 1000000);
+    previous_nsc_break = 0;
+    maximum_nsc_gap = 0;
+    CHECK(dmx_auto_stop(0, 35));
+    CHECK(!hm_guards && !hm_mutex_depth && !hm_leases);
+  }
+}
+
 int main(void) {
+  TF_RUN(sustained_maximum);
+  TF_RUN(refresh_notifications);
   TF_RUN(sustained);
   TF_RUN(lifecycle);
   TF_RUN(faults);
+  TF_RUN(fault_recovery);
   TF_RUN(exchanges);
   return tf_finish(0, 0, 0);
 }

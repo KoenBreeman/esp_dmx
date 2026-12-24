@@ -225,21 +225,29 @@ bool rdm_register_device_label(dmx_port_t dmx_num, const char *device_label,
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
 
+
+
   const rdm_pid_t pid = RDM_PID_DEVICE_LABEL;
 
-  if (!dmx_parameter_exists(dmx_num, RDM_SUB_DEVICE_ROOT, pid)) {
-    DMX_CHECK(device_label != NULL, false, "device_label is null");
-    DMX_CHECK(strnlen(device_label, RDM_ASCII_SIZE_MAX) < RDM_ASCII_SIZE_MAX,
-              false, "device_label error");
-  }
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  bool success = false;
 
-  // Allocate parameter data
-  char init_value[RDM_ASCII_SIZE_MAX];
-  strncpy(init_value, device_label, 32);
-  if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
-                         DMX_PARAMETER_TYPE_NON_VOLATILE, init_value,
-                         sizeof(init_value))) {
-    return false;
+  if (!dmx_parameter_exists(dmx_num, RDM_SUB_DEVICE_ROOT, pid)) {
+    if (device_label == NULL ||
+        strnlen(device_label, RDM_ASCII_SIZE_MAX) >=
+            RDM_ASCII_SIZE_MAX) {
+      goto done;
+    }
+
+    // Allocate parameter data
+    char init_value[RDM_ASCII_SIZE_MAX];
+    strncpy(init_value, device_label, 32);
+    if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
+                           DMX_PARAMETER_TYPE_NON_VOLATILE, init_value,
+                           sizeof(init_value))) {
+      goto done;
+    }
   }
 
   // Define the parameter
@@ -258,9 +266,13 @@ bool rdm_register_device_label(dmx_port_t dmx_num, const char *device_label,
       .units = RDM_UNITS_NONE,
       .prefix = RDM_PREFIX_NONE,
       .description = NULL};
-  rdm_definition_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition);
+  success = rdm_definition_set(
+      dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition) &&
+      rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
 
-  return rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
+done:
+  xSemaphoreGiveRecursive(driver->mux);
+  return success;
 }
 
 size_t rdm_get_device_label(dmx_port_t dmx_num, char *device_label,
@@ -296,24 +308,27 @@ bool rdm_register_software_version_label(dmx_port_t dmx_num,
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
-  if (dmx_parameter_get_data(dmx_num, RDM_SUB_DEVICE_ROOT,
-                        RDM_PID_SOFTWARE_VERSION_LABEL) == NULL) {
-    DMX_CHECK(software_version_label != NULL, false,
-              "software_version_label is null");
-    DMX_CHECK(strnlen(software_version_label, RDM_ASCII_SIZE_MAX) <
-                  RDM_ASCII_SIZE_MAX,
-              false, "software_version_label error");
-  }
-
   const rdm_pid_t pid = RDM_PID_SOFTWARE_VERSION_LABEL;
 
-  // Add the parameter as a non-const, dynamic variable
-  char pd[RDM_ASCII_SIZE_MAX];
-  strncpy(pd, software_version_label, RDM_ASCII_SIZE_MAX);
-  const size_t size = strnlen(software_version_label, RDM_ASCII_SIZE_MAX);
-  if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
-                         DMX_PARAMETER_TYPE_DYNAMIC, pd, size)) {
-    return false;
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  bool success = false;
+
+  if (!dmx_parameter_exists(dmx_num, RDM_SUB_DEVICE_ROOT, pid)) {
+    if (software_version_label == NULL ||
+        strnlen(software_version_label, RDM_ASCII_SIZE_MAX) >=
+            RDM_ASCII_SIZE_MAX) {
+      goto done;
+    }
+
+    // Add the parameter as a non-const, dynamic variable
+    char pd[RDM_ASCII_SIZE_MAX];
+    strncpy(pd, software_version_label, RDM_ASCII_SIZE_MAX);
+    const size_t size = strnlen(software_version_label, RDM_ASCII_SIZE_MAX);
+    if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
+                           DMX_PARAMETER_TYPE_DYNAMIC, pd, size)) {
+      goto done;
+    }
   }
 
   // Define the parameter
@@ -330,9 +345,13 @@ bool rdm_register_software_version_label(dmx_port_t dmx_num,
       .units = RDM_UNITS_NONE,
       .prefix = RDM_PREFIX_NONE,
       .description = NULL};
-  rdm_definition_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition);
+  success = rdm_definition_set(
+      dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition) &&
+      rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
 
-  return rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
+done:
+  xSemaphoreGiveRecursive(driver->mux);
+  return success;
 }
 
 size_t rdm_get_software_version_label(dmx_port_t dmx_num,
@@ -356,21 +375,25 @@ bool rdm_register_manufacturer_label(dmx_port_t dmx_num,
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
-  if (dmx_parameter_get_data(dmx_num, RDM_SUB_DEVICE_ROOT,
-                        RDM_PID_SOFTWARE_VERSION_LABEL) == NULL) {
-    DMX_CHECK(manufacturer_label != NULL, false, "manufacturer_label is null");
-    DMX_CHECK(
-        strnlen(manufacturer_label, RDM_ASCII_SIZE_MAX) < RDM_ASCII_SIZE_MAX,
-        false, "manufacturer_label error");
-  }
-
   const rdm_pid_t pid = RDM_PID_MANUFACTURER_LABEL;
 
-  // Add the parameter as a static variable
-  const size_t size = strnlen(manufacturer_label, RDM_ASCII_SIZE_MAX);
-  if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
-                         DMX_PARAMETER_TYPE_STATIC, manufacturer_label, size)) {
-    return false;
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  bool success = false;
+
+  if (!dmx_parameter_exists(dmx_num, RDM_SUB_DEVICE_ROOT, pid)) {
+    if (manufacturer_label == NULL ||
+        strnlen(manufacturer_label, RDM_ASCII_SIZE_MAX) >=
+            RDM_ASCII_SIZE_MAX) {
+      goto done;
+    }
+
+    // Add the parameter as a static variable
+    const size_t size = strnlen(manufacturer_label, RDM_ASCII_SIZE_MAX);
+    if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
+                           DMX_PARAMETER_TYPE_STATIC, manufacturer_label, size)) {
+      goto done;
+    }
   }
 
   // Define the parameter
@@ -387,9 +410,13 @@ bool rdm_register_manufacturer_label(dmx_port_t dmx_num,
       .units = RDM_UNITS_NONE,
       .prefix = RDM_PREFIX_NONE,
       .description = NULL};
-  rdm_definition_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition);
+  success = rdm_definition_set(
+      dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition) &&
+      rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
 
-  return rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
+done:
+  xSemaphoreGiveRecursive(driver->mux);
+  return success;
 }
 
 size_t rdm_get_manufacturer_label(dmx_port_t dmx_num, char *manufacturer_label,
@@ -411,24 +438,27 @@ bool rdm_register_device_model_description(dmx_port_t dmx_num,
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
-  if (dmx_parameter_get_data(dmx_num, RDM_SUB_DEVICE_ROOT,
-                        RDM_PID_DEVICE_MODEL_DESCRIPTION) == NULL) {
-    DMX_CHECK(device_model_description != NULL, false,
-              "device_model_description is null");
-    DMX_CHECK(strnlen(device_model_description, RDM_ASCII_SIZE_MAX) <
-                  RDM_ASCII_SIZE_MAX,
-              false, "device_model_description error");
-  }
-
   const rdm_pid_t pid = RDM_PID_DEVICE_MODEL_DESCRIPTION;
 
-  // Add the parameter as a non-const, dynamic variable
-  char pd[RDM_ASCII_SIZE_MAX];
-  strncpy(pd, device_model_description, RDM_ASCII_SIZE_MAX);
-  const size_t size = strnlen(device_model_description, RDM_ASCII_SIZE_MAX);
-  if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
-                         DMX_PARAMETER_TYPE_DYNAMIC, pd, size)) {
-    return false;
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  bool success = false;
+
+  if (!dmx_parameter_exists(dmx_num, RDM_SUB_DEVICE_ROOT, pid)) {
+    if (device_model_description == NULL ||
+        strnlen(device_model_description, RDM_ASCII_SIZE_MAX) >=
+            RDM_ASCII_SIZE_MAX) {
+      goto done;
+    }
+
+    // Add the parameter as a non-const, dynamic variable
+    char pd[RDM_ASCII_SIZE_MAX];
+    strncpy(pd, device_model_description, RDM_ASCII_SIZE_MAX);
+    const size_t size = strnlen(device_model_description, RDM_ASCII_SIZE_MAX);
+    if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
+                           DMX_PARAMETER_TYPE_DYNAMIC, pd, size)) {
+      goto done;
+    }
   }
 
   // Define the parameter
@@ -445,9 +475,13 @@ bool rdm_register_device_model_description(dmx_port_t dmx_num,
       .units = RDM_UNITS_NONE,
       .prefix = RDM_PREFIX_NONE,
       .description = NULL};
-  rdm_definition_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition);
+  success = rdm_definition_set(
+      dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition) &&
+      rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
 
-  return rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
+done:
+  xSemaphoreGiveRecursive(driver->mux);
+  return success;
 }
 
 size_t rdm_get_device_model_description(dmx_port_t dmx_num,

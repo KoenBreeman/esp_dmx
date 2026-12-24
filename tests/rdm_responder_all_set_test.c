@@ -76,7 +76,15 @@ static const rdm_parameter_definition_t shared_definition = {
     .prefix = RDM_PREFIX_NONE,
 };
 
+static bool fail_index_realloc;
+
+static void *test_index_realloc(void *ptr, size_t size) {
+  return fail_index_realloc ? NULL : realloc(ptr, size);
+}
+
+#define realloc test_index_realloc
 #include "../src/rdm/responder/utils.c"
+#undef realloc
 
 bool dmx_driver_is_installed(dmx_port_t port) { return port == TEST_PORT; }
 const rdm_uid_t *rdm_uid_get(dmx_port_t port) {
@@ -122,6 +130,24 @@ dmx_parameter_t *dmx_parameter_get_entry(dmx_port_t port,
   }
   return NULL;
 }
+static void sync_registry(void) {
+  dmx_device_t *tail = &test_driver.device.root;
+  for (size_t sd = 0; sd < DEVICE_COUNT; ++sd) {
+    if (sd != 0 && !devices[sd]) continue;
+    if (sd != 0) {
+      tail->next = &nodes[sd];
+      tail = tail->next;
+    }
+    tail->num = sd;
+    tail->parameters = entries[sd];
+    tail->parameter_count = parameter_counts[sd];
+    tail->parameter_capacity = 2;
+    for (size_t i = 0; i < parameter_counts[sd]; ++i) {
+      entries[sd][i] = &parameters[sd][i];
+    }
+  }
+  tail->next = NULL;
+}
 bool dmx_parameter_add(dmx_port_t port, dmx_device_num_t device, rdm_pid_t pid,
                        int type, void *data, size_t size) {
   (void)port;
@@ -144,6 +170,7 @@ bool dmx_parameter_add(dmx_port_t port, dmx_device_num_t device, rdm_pid_t pid,
     entry->data = data;
   }
   devices[device] = true;
+  sync_registry();
   return true;
 }
 size_t dmx_parameter_size(dmx_port_t port, rdm_sub_device_t device,
@@ -203,16 +230,7 @@ static size_t all_set(void) {
       .cc = RDM_CC_SET_COMMAND,
       .pdl = sizeof(request_data),
   };
-  dmx_device_t *tail = &test_driver.device.root;
-  for (size_t sd = 1; sd < DEVICE_COUNT; ++sd) {
-    if (!devices[sd]) continue;
-    tail->next = &nodes[sd];
-    tail = tail->next;
-    tail->num = sd;
-    tail->parameters = entries[sd];
-    tail->parameter_count = parameter_counts[sd];
-    for (size_t i = 0; i < parameter_counts[sd]; ++i) entries[sd][i] = &parameters[sd][i];
-  }
+  sync_registry();
   const dmx_rx_lease_t lease = {.valid = true, .kind = DMX_RX_FRAME_KIND_RDM,
       .metadata = {.sequence = 1, .completion_observed_us = 1}};
   test_driver.rx_request_sequence = 1;
@@ -307,7 +325,23 @@ int main(void) {
       DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED;
   test_driver.device.parameter_count.staged = 1;
   devices[2] = true;
+
+  fail_index_realloc = true;
+  assert(!rdm_subdevice_parameter_clone(TEST_PORT, 2, TEST_PID));
+  assert(!dmx_parameter_get_entry(TEST_PORT, 2, TEST_PID));
+  assert(parameter_counts[2] == 0);
+  assert(test_driver.device.parameter_count.staged == 1);
+  assert(test_driver.rdm.supported.sub_count == 0);
+  assert(test_driver.rdm.supported.sub_capacity == 0);
+  assert(test_driver.rdm.supported.sub_pids == NULL);
+
+  fail_index_realloc = false;
   assert(rdm_subdevice_parameter_clone(TEST_PORT, 2, TEST_PID));
+  assert(test_driver.rdm.supported.sub_count == 1);
+  assert(test_driver.rdm.supported.sub_pids[0].pid == TEST_PID);
+  assert(test_driver.rdm.supported.sub_pids[0].devices == 1);
+  assert(dmx_parameter_get_entry(TEST_PORT, 2, TEST_PID)->definition ==
+         &shared_definition);
   assert(dmx_parameter_get_entry(TEST_PORT, 2, TEST_PID)->type ==
          DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED);
   assert(test_driver.device.parameter_count.staged == 2);

@@ -17,6 +17,8 @@ static int fail_step;
 static int init_fail_step;
 static unsigned invert_count, writes, notifications, start_events;
 static int event, waiter;
+static uint32_t expected_notification = DMX_OK;
+static unsigned bus_releases;
 static void *callback_arg;
 static bool (*callback)(gptimer_handle_t, const gptimer_alarm_event_data_t *, void *);
 esp_err_t gptimer_new_timer(const gptimer_config_t *c, gptimer_handle_t *h) { assert(c->resolution_hz == 1000000); if (init_fail_step == 1) return 1; *h = &driver; return ESP_OK; }
@@ -34,8 +36,24 @@ bool dmx_uart_isr_quiesce(dmx_port_t p) { assert(p == 0); return true; }
 void dmx_uart_invert_tx(dmx_port_t p, int invert) { assert(p == 0 && invert == 0); ++invert_count; }
 void dmx_uart_write_txfifo(dmx_port_t p, const void *buf, int *size) { assert(p == 0 && buf == driver.dmx.data && *size == 26); ++writes; }
 void dmx_uart_enable_interrupt(dmx_port_t p, int mask) { (void)mask; assert(p == 0); }
-BaseType_t xTaskNotifyFromISR(TaskHandle_t t, uint32_t value, eNotifyAction a, BaseType_t *woken) { assert(t == &waiter && value == DMX_OK && a == eSetValueWithOverwrite); ++notifications; *woken = pdTRUE; return pdTRUE; }
+BaseType_t xTaskNotifyFromISR(TaskHandle_t t, uint32_t value, eNotifyAction a, BaseType_t *woken) { assert(t == &waiter && value == expected_notification && a == eSetValueWithOverwrite); ++notifications; *woken = pdTRUE; return pdTRUE; }
 BaseType_t xSemaphoreGiveFromISR(SemaphoreHandle_t s, BaseType_t *woken) { assert(s == &event); ++start_events; *woken = pdTRUE; return pdTRUE; }
+void dmx_uart_disable_interrupt(dmx_port_t p, int mask) {
+  (void)mask; assert(p == 0);
+}
+void dmx_uart_clear_interrupt(dmx_port_t p, int mask) {
+  (void)mask; assert(p == 0);
+}
+void dmx_uart_txfifo_reset(dmx_port_t p) {
+  assert(p == 0);
+}
+void dmx_uart_rxfifo_reset(dmx_port_t p) {
+  assert(p == 0);
+}
+void dmx_uart_set_rts(dmx_port_t p, int set) {
+  assert(p == 0 && set == 1);
+  ++bus_releases;
+}
 static void arm(uint64_t counter, uint64_t alarm, dmx_timer_phase_t phase) { dmx_timer_set_counter(0, counter); dmx_timer_set_alarm(0, alarm, false); dmx_timer_start(0, phase); assert(running); }
 #ifdef DMX_HAS_AUTO_TX
 static int auto_events, auto_faults;
@@ -131,6 +149,67 @@ int main(void) {
   dmx_timer_cancel(0, DMX_TIMER_TURNAROUND);
   interrupt_at(9200);
   assert(!running && notifications == 1);
+
+  /* Initial timer programming failures. */
+  fail_step = 1;
+  assert(!dmx_timer_set_counter(0, 0));
+  fail_step = 2;
+  assert(!dmx_timer_set_alarm(0, 176, false));
+  fail_step = 0;
+  assert(dmx_timer_set_counter(0, 0));
+  assert(dmx_timer_set_alarm(0, 176, false));
+  fail_step = 3;
+  assert(!dmx_timer_start(0, DMX_TIMER_TX_BREAK));
+  assert(!running);
+  fail_step = 0;
+
+  /* BREAK-to-MAB programming failure must release the bus. */
+  now = 10000;
+  driver.dmx.status = DMX_STATUS_SENDING;
+  driver.dmx.progress = DMX_PROGRESS_IN_BREAK;
+  driver.tx_failed = false;
+  arm(0, 176, DMX_TIMER_TX_BREAK);
+  expected_notification = DMX_ERR_TIMEOUT;
+  fail_step = 2;
+  interrupt_at(10176);
+  assert(driver.tx_failed);
+  assert(driver.dmx.status == DMX_STATUS_IDLE);
+  assert(bus_releases == 1 && writes == 1);
+  assert(notifications == 2 && !running);
+  fail_step = 0;
+  interrupt_at(10200);
+  assert(notifications == 2 && writes == 1);
+
+  /* MAB stop failure must not write packet data. */
+  now = 11000;
+  driver.tx_failed = false;
+  driver.dmx.status = DMX_STATUS_SENDING;
+  driver.dmx.progress = DMX_PROGRESS_IN_MAB;
+  arm(0, 12, DMX_TIMER_TX_MAB);
+  fail_step = 4;
+  interrupt_at(11012);
+  assert(driver.tx_failed);
+  assert(driver.dmx.status == DMX_STATUS_IDLE);
+  assert(bus_releases == 2 && writes == 1);
+  assert(notifications == 3 && running);
+  interrupt_at(11020);
+  assert(notifications == 3 && writes == 1);
+  fail_step = 0;
+  assert(dmx_timer_stop(0));
+  assert(!running);
+
+  /* Turnaround stop failure must notify an error. */
+  now = 12000;
+  arm(0, 100, DMX_TIMER_TURNAROUND);
+  fail_step = 4;
+  interrupt_at(12100);
+  assert(notifications == 4 && running);
+  fail_step = 0;
+  assert(dmx_timer_stop(0));
+  assert(!running);
+
+  puts("PASS: legacy timer failure and recovery");
+
   assert(dmx_timer_deinit(0));
   return 0;
 }

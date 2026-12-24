@@ -18,9 +18,7 @@ static bool rdm_restore_tx_buffer(dmx_port_t dmx_num,
     return false;
   }
 
-  if (!dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23))) {
-    return false;
-  }
+  (void)dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23));
 
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
 
@@ -96,7 +94,14 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
     return 0;
   }
 #endif
-  if (!dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23))) {
+  bool ready = dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23));
+  if (!ready) {
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    ready = driver->tx_failed &&
+            driver->dmx.status != DMX_STATUS_SENDING;
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  }
+  if (!ready) {
 #ifdef DMX_HAS_AUTO_TX
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     dmx_auto_resume_locked(driver);
@@ -200,12 +205,14 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   // Return early if no response is expected.
   if (rdm_uid_is_broadcast(request->dest_uid) &&
       request->pid != RDM_PID_DISC_UNIQUE_BRANCH) {
+    const bool sent =
+        dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23));
     const bool restored =
         rdm_restore_tx_buffer(dmx_num, driver, old_data, packet_size);
 
     rdm_controller_finish(dmx_num, driver);
     if (ack != NULL) {
-      ack->err = restored ? DMX_OK : DMX_ERR_TIMEOUT;
+      ack->err = sent && restored ? DMX_OK : DMX_ERR_TIMEOUT;
       ack->size = 0;
       ack->src_uid = (rdm_uid_t){0, 0};
       ack->pid = 0;
@@ -250,11 +257,14 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   const int64_t deadline = tx_done_observed_us + 5000;
   const int64_t delay = deadline - dmx_timer_get_micros_since_boot();
   if (!activity_seen && tx_done_observed_us > 0 && delay > 0) {
-    dmx_timer_stop(dmx_num);  // TX_DONE guarantees previous TX phase ended.
-    driver->controller_start_deadline_us = deadline;
-    dmx_timer_set_counter(dmx_num, 0);
-    dmx_timer_set_alarm(dmx_num, (uint64_t)delay, false);
-    dmx_timer_start(dmx_num, DMX_TIMER_CONTROLLER_SOP);
+    if (dmx_timer_stop(dmx_num) &&
+        dmx_timer_set_counter(dmx_num, 0) &&
+        dmx_timer_set_alarm(dmx_num, (uint64_t)delay, false) &&
+        dmx_timer_start(dmx_num, DMX_TIMER_CONTROLLER_SOP)) {
+      driver->controller_start_deadline_us = deadline;
+    } else {
+      driver->controller_start_deadline_us = 0;
+    }
   }
   bool start_pending = driver->controller_start_deadline_us != 0;
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));

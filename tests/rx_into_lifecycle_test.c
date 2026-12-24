@@ -38,7 +38,7 @@ void __wrap_dmx_driver_lease_released(dmx_port_t p) {
   pause_at(4);
   __real_dmx_driver_lease_released(p);
 }
-void dmx_timer_stop(dmx_port_t p) { (void)p; }
+bool dmx_timer_stop(dmx_port_t p) { (void)p; return true; }
 int dmx_uart_get_rts(dmx_port_t p) { (void)p; return 1; }
 void dmx_uart_disable_interrupt(dmx_port_t p, int m) { (void)p; (void)m; }
 void dmx_uart_clear_interrupt(dmx_port_t p, int m) { (void)p; (void)m; }

@@ -40,7 +40,21 @@ run() {
 run test_isr_regression "$HERE/tests/test_isr_regression.c"
 run test_auto_tx -DDMX_EXPERIMENTAL_TX_HOST=1 -DDMX_TEST_TX_SPACING=1 \
   "$HERE/tests/test_auto_tx.c" "$R/src/dmx/io.c" "$R/src/rdm/controller/utils.c"
-run test_tx_spacing -DDMX_TEST_TX_SPACING=1 "$HERE/tests/test_tx_spacing.c" "$R/src/dmx/io.c"
+
+# Exercise production timer, send path and UART ISR together.
+for timer_idf in 5 6; do
+    run "test_tx_spacing_integration_idf${timer_idf}" \
+        -UESP_IDF_VERSION_MAJOR \
+        -DESP_IDF_VERSION_MAJOR="${timer_idf}" \
+        -DDMX_TEST_REAL_TIMER=1 \
+        -DDMX_TEST_TX_SPACING=1 \
+        -DIRAM_ATTR= \
+        -include "$HERE/host/timer_integration.h" \
+        "$HERE/tests/test_tx_spacing_integration.c" \
+        "$HERE/host/timer_hardware.c" \
+        "$R/src/dmx/hal/timer.c" \
+        "$R/src/dmx/io.c"
+done
 run test_rx_consumer_io "$HERE/tests/test_rx_consumer_io.c" "$R/src/dmx/io.c"
 run test_broadcast_dispatch "$HERE/tests/test_broadcast_dispatch.c" "$R/src/dmx/io.c" "$R/src/rdm/responder.c"
 for depth in 1 2 32 64; do

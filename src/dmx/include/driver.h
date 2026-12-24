@@ -58,9 +58,10 @@ bool dmx_driver_delete(dmx_port_t dmx_num);
  * cache, such as functions which read or write to flash, will also stop DMX
  * interrupts from firing. This can cause incoming DMX data to become corrupted.
  * To avoid this issue, the DMX driver should be disabled before disabling the
- * cache. When cache is reenabled, the DMX driver can be reenabled as well. When
- * the DMX driver is placed in IRAM, disabling and reenabling the DMX driver is
- * not needed.
+ * cache. When cache is reenabled, the DMX driver can be reenabled as well.
+ * IRAM placement alone does not guarantee cache-off safety.
+ * The complete ISR call chain, accessed data and registered callbacks
+ * must also be cache-safe.
  *
  * @param dmx_num The DMX port number.
  * @return true on success.
@@ -75,9 +76,10 @@ bool dmx_driver_disable(dmx_port_t dmx_num);
  * cache, such as functions which read or write to flash, will also stop DMX
  * interrupts from firing. This can cause incoming DMX data to become corrupted.
  * To avoid this issue, the DMX driver should be disabled before disabling the
- * cache. When cache is reenabled, the DMX driver can be reenabled as well. When
- * the DMX driver is placed in IRAM, disabling and reenabling the DMX driver is
- * not needed.
+ * cache. When cache is reenabled, the DMX driver can be reenabled as well.
+ * IRAM placement alone does not guarantee cache-off safety.
+ * The complete ISR call chain, accessed data and registered callbacks
+ * must also be cache-safe.
  *
  * @param dmx_num The DMX port number.
  * @return true on success.
@@ -101,9 +103,10 @@ bool dmx_driver_is_installed(dmx_port_t dmx_num);
  * cache, such as functions which read or write to flash, will also stop DMX
  * interrupts from firing. This can cause incoming DMX data to become corrupted.
  * To avoid this issue, the DMX driver should be disabled before disabling the
- * cache. When cache is reenabled, the DMX driver can be reenabled as well. When
- * the DMX driver is placed in IRAM, disabling and reenabling the DMX driver is
- * not needed.
+ * cache. When cache is reenabled, the DMX driver can be reenabled as well.
+ * IRAM placement alone does not guarantee cache-off safety.
+ * The complete ISR call chain, accessed data and registered callbacks
+ * must also be cache-safe.
  *
  * @param dmx_num The DMX port number.
  * @return true if the driver is enabled.
@@ -295,10 +298,23 @@ size_t dmx_receive_dmx(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
                        TickType_t wait_ticks);
 
 // Hardware activation requires a validated cache-safe timer and UART backend.
+#if defined(ESP_PLATFORM) && defined(CONFIG_DMX_EXPERIMENTAL_AUTO_TX) && CONFIG_DMX_EXPERIMENTAL_AUTO_TX
+#if !defined(CONFIG_DMX_ISR_IN_IRAM) || !CONFIG_DMX_ISR_IN_IRAM
+#error Autonomous DMX TX requires CONFIG_DMX_ISR_IN_IRAM
+#endif
+#if (!defined(CONFIG_GPTIMER_ISR_CACHE_SAFE) || !CONFIG_GPTIMER_ISR_CACHE_SAFE) && \
+    (!defined(CONFIG_GPTIMER_ISR_IRAM_SAFE) || !CONFIG_GPTIMER_ISR_IRAM_SAFE)
+#error Autonomous DMX TX requires cache-safe GPTimer interrupts
+#endif
+#if !defined(CONFIG_GPTIMER_CTRL_FUNC_IN_IRAM) || !CONFIG_GPTIMER_CTRL_FUNC_IN_IRAM
+#error Autonomous DMX TX requires CONFIG_GPTIMER_CTRL_FUNC_IN_IRAM
+#endif
+#endif
 #if defined(DMX_HAS_AUTO_TX)
 #error DMX_HAS_AUTO_TX is a driver capability, not a build option
 #endif
-#if defined(DMX_EXPERIMENTAL_TX_HOST) && defined(DMX_RX_POOL_HOST_TEST) && !defined(ESP_PLATFORM) && !defined(ARDUINO)
+#if (defined(DMX_EXPERIMENTAL_TX_HOST) && defined(DMX_RX_POOL_HOST_TEST) && !defined(ESP_PLATFORM) && !defined(ARDUINO)) || \
+    (defined(ESP_PLATFORM) && defined(CONFIG_DMX_EXPERIMENTAL_AUTO_TX) && CONFIG_DMX_EXPERIMENTAL_AUTO_TX && defined(CONFIG_DMX_ISR_IN_IRAM) && CONFIG_DMX_ISR_IN_IRAM)
 #define DMX_HAS_AUTO_TX 1
 typedef enum {
   DMX_AUTO_STOPPED, DMX_AUTO_INTERVAL, DMX_AUTO_BREAK, DMX_AUTO_MAB,
@@ -435,6 +451,18 @@ size_t dmx_send(dmx_port_t dmx_num);
  * @retval false if the function timed out.
  */
 bool dmx_wait_sent(dmx_port_t dmx_num, TickType_t wait_ticks);
+
+/**
+ * @brief Checks whether manual TX is idle and available to the caller.
+ *
+ * Unlike dmx_wait_sent(), a previous transmission failure does not
+ * prevent an idle result. This function does not wait or reserve TX.
+ *
+ * @param dmx_num The DMX port number.
+ * @return True if manual TX is idle and available, otherwise false.
+ */
+#define DMX_HAS_TX_IS_IDLE 1
+bool dmx_tx_is_idle(dmx_port_t dmx_num);
 
 #ifdef __cplusplus
 }

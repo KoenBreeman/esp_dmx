@@ -101,6 +101,10 @@ size_t rdm_get_dmx_personality_description(
             "personality_description is null");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return 0;
+  size_t result = 0;
+
   const rdm_pid_t pid = RDM_PID_DMX_PERSONALITY_DESCRIPTION;
 
   // Guard against an out-of-bounds error
@@ -109,7 +113,7 @@ size_t rdm_get_dmx_personality_description(
       sizeof(*personality_description);
 
   if (personality_num == 0 || personality_num > personality_num_max) {
-    return 0;
+    goto done;
   }
 
   // Get a pointer to the stored personalities
@@ -117,7 +121,7 @@ size_t rdm_get_dmx_personality_description(
       dmx_parameter_get_data(dmx_num, RDM_SUB_DEVICE_ROOT, pid);
 
   if (personalities == NULL) {
-    return 0;
+    goto done;
   }
 
   // Copy the parameter
@@ -125,7 +129,11 @@ size_t rdm_get_dmx_personality_description(
   memcpy(personality_description, &personalities[personality_num],
          sizeof(*personality_description));
 
-  return sizeof(*personality_description);
+  result = sizeof(*personality_description);
+
+done:
+  xSemaphoreGiveRecursive(driver->mux);
+  return result;
 }
 
 bool rdm_register_dmx_personality(dmx_port_t dmx_num, uint8_t personality_count,

@@ -13,6 +13,8 @@ static dmx_driver_t driver;
 dmx_driver_t *dmx_driver[DMX_NUM_MAX] = {&driver};
 const char *TAG = "rdm-decoder";
 static int depth, guards;
+static int task_id;
+TaskHandle_t xTaskGetCurrentTaskHandle(void) { return &task_id; }
 BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t mux, TickType_t wait) { (void)wait; assert(mux == &depth); ++depth; return pdTRUE; }
 BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t mux) { assert(mux == &depth && depth > 0); --depth; return pdTRUE; }
 bool dmx_driver_guard_acquire(dmx_port_t p, dmx_driver_guard_t *g) { assert(p == 0); g->driver = &driver; g->port = p; ++guards; return true; }
@@ -79,5 +81,29 @@ int main(void) {
   assert(out[0] == 'A' && out[1] == 'A' && out[2] == 'A' && out[3] == 0);
   for (size_t i = 4; i < sizeof(out); ++i) assert(out[i] == 0xa5);
   puts("PASS: ASCII truncation and terminator remain in bounds");
+
+  /* Verify production scalar encoding against independent wire bytes. */
+  _Alignas(uint32_t) uint8_t input[7];
+  const uint16_t w = 0x1234;
+  const uint32_t d = 0x89abcdef;
+  memcpy(input + 1, &w, sizeof(w));
+  memcpy(input + 3, &d, sizeof(d));
+
+  const uint8_t expected[] = {0x12, 0x34, 0x89, 0xab, 0xcd, 0xef};
+  rdm_header_t tx = {0};
+  tx.message_len = 30;
+  tx.cc = RDM_CC_GET_COMMAND_RESPONSE;
+  tx.pid = RDM_PID_DEVICE_INFO;
+  tx.pdl = sizeof(expected);
+
+  assert(rdm_write(0, &tx, "wd$", input + 1) == 32);
+  assert(!memcmp(driver.dmx.data + 24, expected, sizeof(expected)));
+
+  unsigned checksum = 0;
+  for (size_t i = 0; i < 30; ++i) checksum += driver.dmx.data[i];
+  assert(driver.dmx.data[30] == (uint8_t)(checksum >> 8));
+  assert(driver.dmx.data[31] == (uint8_t)checksum);
+  assert(!depth && !guards);
+  puts("PASS: unaligned scalar encoding and wire checksum");
   return 0;
 }

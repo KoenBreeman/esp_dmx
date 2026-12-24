@@ -114,15 +114,27 @@ void dmx_driver_lease_released(dmx_port_t p) { assert(p == 0 && hm_leases > 0); 
 bool dmx_driver_is_installed(dmx_port_t p) { return p == 0; }
 bool dmx_driver_is_enabled(dmx_port_t p) { return p == 0 && hm_driver.is_enabled; }
 /* ---- timer ---- */
+#ifndef DMX_TEST_REAL_TIMER
 int64_t dmx_timer_get_micros_since_boot(void) { return hm_now_us; }
-void dmx_timer_stop(dmx_port_t p) { (void)p; ++hm_timer_stops; }
-void dmx_timer_start(dmx_port_t p, dmx_timer_phase_t phase) { (void)p; (void)phase; }
-void dmx_timer_cancel(dmx_port_t p, dmx_timer_phase_t phase) { (void)phase; dmx_timer_stop(p); }
+#endif
+#ifndef DMX_TEST_REAL_TIMER
+bool dmx_timer_stop(dmx_port_t p) { (void)p; ++hm_timer_stops;  return true; }
+#endif
+#ifndef DMX_TEST_REAL_TIMER
+bool dmx_timer_start(dmx_port_t p, dmx_timer_phase_t phase) { (void)p; (void)phase;  return true; }
+#endif
+#ifndef DMX_TEST_REAL_TIMER
+bool dmx_timer_cancel(dmx_port_t p, dmx_timer_phase_t phase) { (void)phase; dmx_timer_stop(p);  return true; }
+#endif
 uint64_t hm_timer_counter, hm_timer_alarm;
 int64_t hm_break_at;
 unsigned hm_break_count;
-void dmx_timer_set_counter(dmx_port_t p, uint64_t c) { (void)p; hm_timer_counter = c; }
-void dmx_timer_set_alarm(dmx_port_t p, uint64_t a, bool r) { (void)p; hm_timer_alarm = a; (void)r; }
+#ifndef DMX_TEST_REAL_TIMER
+bool dmx_timer_set_counter(dmx_port_t p, uint64_t c) { (void)p; hm_timer_counter = c;  return true; }
+#endif
+#ifndef DMX_TEST_REAL_TIMER
+bool dmx_timer_set_alarm(dmx_port_t p, uint64_t a, bool r) { (void)p; hm_timer_alarm = a; (void)r;  return true; }
+#endif
 /* ---- fake UART ---- */
 int dmx_uart_get_interrupt_status(dmx_port_t p) {
   (void)p;

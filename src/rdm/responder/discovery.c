@@ -119,6 +119,10 @@ bool rdm_register_disc_mute(dmx_port_t dmx_num, rdm_callback_t cb,
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
 
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  bool success = false;
+
   const rdm_pid_t pid = RDM_PID_DISC_MUTE;
 
   // Add the parameter as a new variable or as an alias to its counterpart
@@ -129,13 +133,13 @@ bool rdm_register_disc_mute(dmx_port_t dmx_num, rdm_callback_t cb,
     if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
                            DMX_PARAMETER_TYPE_DYNAMIC, &init_value,
                            sizeof(init_value))) {
-      return false;
+      goto done;
     }
   } else {
     if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
                            DMX_PARAMETER_TYPE_STATIC, un_mute,
                            sizeof(*un_mute))) {
-      return false;
+      goto done;
     }
   }
 
@@ -153,9 +157,13 @@ bool rdm_register_disc_mute(dmx_port_t dmx_num, rdm_callback_t cb,
       .units = RDM_UNITS_NONE,
       .prefix = RDM_PREFIX_NONE,
       .description = NULL};
-  rdm_definition_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition);
+  success = rdm_definition_set(
+      dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition) &&
+      rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
 
-  return rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
+done:
+  xSemaphoreGiveRecursive(driver->mux);
+  return success;
 }
 
 bool rdm_register_disc_un_mute(dmx_port_t dmx_num, rdm_callback_t cb,
@@ -163,6 +171,10 @@ bool rdm_register_disc_un_mute(dmx_port_t dmx_num, rdm_callback_t cb,
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_accessible(dmx_num), false, "driver is not installed");
+
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  bool success = false;
 
   const rdm_pid_t pid = RDM_PID_DISC_UN_MUTE;
 
@@ -174,12 +186,12 @@ bool rdm_register_disc_un_mute(dmx_port_t dmx_num, rdm_callback_t cb,
     if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
                            DMX_PARAMETER_TYPE_DYNAMIC, &init_value,
                            sizeof(init_value))) {
-      return false;
+      goto done;
     }
   } else {
     if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
                            DMX_PARAMETER_TYPE_STATIC, mute, sizeof(*mute))) {
-      return false;
+      goto done;
     }
   }
 
@@ -197,7 +209,11 @@ bool rdm_register_disc_un_mute(dmx_port_t dmx_num, rdm_callback_t cb,
       .units = RDM_UNITS_NONE,
       .prefix = RDM_PREFIX_NONE,
       .description = NULL};
-  rdm_definition_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition);
+  success = rdm_definition_set(
+      dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition) &&
+      rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
 
-  return rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
+done:
+  xSemaphoreGiveRecursive(driver->mux);
+  return success;
 }

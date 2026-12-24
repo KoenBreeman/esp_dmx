@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "dmx/include/driver.h"
 #include "dmx/include/service.h"
@@ -85,7 +86,9 @@ BaseType_t xSemaphoreGive(SemaphoreHandle_t semaphore)
 void *heap_caps_malloc(size_t size, int caps)
 {
     (void)caps;
-    return malloc(size);
+    void *ptr = malloc(size);
+    if (ptr != NULL) memset(ptr, 0xA5, size);
+    return ptr;
 }
 
 void heap_caps_free(void *ptr)
@@ -227,6 +230,11 @@ int main(void)
         free_count = 0;
         assert(dmx_driver_install(DMX_NUM_0, &config, NULL, 0));
         assert(dmx_driver[0]->uid.dev_id == 0x12131415U);
+        assert(dmx_driver[0]->device.registration_generation == 0);
+#ifdef DMX_HAS_AUTO_TX
+        assert(dmx_driver[0]->automatic == NULL);
+        assert(dmx_driver[0]->alarm_epoch == 0);
+#endif
         assert(!dmx_driver[0]->device.index);
         assert(!dmx_driver[0]->device.index_capacity);
         assert(!dmx_device_get(0, 512));

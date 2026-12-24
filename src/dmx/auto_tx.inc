@@ -1,3 +1,7 @@
+#if defined(ESP_PLATFORM)
+#include "esp_heap_caps.h"
+#endif
+
 /* Experimental backend. Included by io.c only for the instrumented host HAL.
  * All *_locked calls, including UART completion, hold the port spinlock.
  * Only task code takes mux. Never take mux while holding the spinlock. */
@@ -11,9 +15,9 @@ typedef struct dmx_auto_state {
   uint8_t master[DMX_PACKET_SIZE_MAX];
 } dmx_auto_state_t;
 
-static int64_t auto_later(int64_t a, int64_t b) { return a > b ? a : b; }
+static int64_t DMX_ISR_ATTR auto_later(int64_t a, int64_t b) { return a > b ? a : b; }
 
-static bool auto_cancel_locked(dmx_driver_t *d) {
+static bool DMX_ISR_ATTR auto_cancel_locked(dmx_driver_t *d) {
   dmx_auto_state_t *a = d->automatic;
   ++d->alarm_epoch;
   if (a->armed && !dmx_auto_alarm_cancel(d->dmx_num)) {
@@ -24,7 +28,7 @@ static bool auto_cancel_locked(dmx_driver_t *d) {
   return true;
 }
 
-static bool auto_arm_locked(dmx_driver_t *d, dmx_auto_phase_t phase,
+static bool DMX_ISR_ATTR auto_arm_locked(dmx_driver_t *d, dmx_auto_phase_t phase,
                             int64_t now, int64_t due) {
   dmx_auto_state_t *a = d->automatic;
   a->due = auto_later(now + 1, due);
@@ -38,12 +42,12 @@ static bool auto_arm_locked(dmx_driver_t *d, dmx_auto_phase_t phase,
   return true;
 }
 
-static int64_t auto_earliest_locked(const dmx_driver_t *d) {
+static int64_t DMX_ISR_ATTR auto_earliest_locked(const dmx_driver_t *d) {
   return auto_later(d->dmx.next_controller_break_us,
                     d->dmx.controller_eop_timestamp + 176);
 }
 
-static bool auto_schedule_locked(dmx_driver_t *d, int64_t now) {
+static bool DMX_ISR_ATTR auto_schedule_locked(dmx_driver_t *d, int64_t now) {
   dmx_auto_state_t *a = d->automatic;
   if (a->status.stopping || a->reserved) {
     a->status.phase = DMX_AUTO_RESERVED;
@@ -62,7 +66,12 @@ bool dmx_auto_start(dmx_port_t port, const void *frame, size_t size,
   dmx_driver_t *d = _dmx_driver_guard.driver;
   if (!dmx_driver_is_installed(port) || !xSemaphoreTakeRecursive(d->mux, 0))
     return false;
+#if defined(ESP_PLATFORM)
+  dmx_auto_state_t *a = heap_caps_calloc(
+      1, sizeof(*a), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#else
   dmx_auto_state_t *a = calloc(1, sizeof(*a));
+#endif
   if (!a) {
     xSemaphoreGiveRecursive(d->mux);
     return false;
@@ -135,19 +144,21 @@ bool dmx_auto_status(dmx_port_t port, dmx_auto_status_t *status) {
   return true;
 }
 
-void dmx_auto_timer_fault_locked(dmx_driver_t *d) {
+void DMX_ISR_ATTR dmx_auto_timer_fault_locked(dmx_driver_t *d) {
   dmx_auto_state_t *a = d->automatic;
   if (!a) return;
   ++d->alarm_epoch;
-  if (a->status.phase == DMX_AUTO_BREAK) dmx_uart_invert_tx(d->dmx_num, 0);
   if (a->status.phase == DMX_AUTO_BREAK || a->status.phase == DMX_AUTO_MAB) {
+    dmx_uart_invert_tx(d->dmx_num, 0);
+    dmx_uart_set_rts(d->dmx_num, 1);
+    d->tx_failed = true;
     d->dmx.status = DMX_STATUS_IDLE;
     d->dmx.progress = DMX_PROGRESS_STALE;
   }
   a->status.phase = DMX_AUTO_FAULT;
 }
 
-void dmx_auto_alarm_locked(dmx_driver_t *d, uint64_t epoch, int64_t now) {
+void DMX_ISR_ATTR dmx_auto_alarm_locked(dmx_driver_t *d, uint64_t epoch, int64_t now) {
   dmx_auto_state_t *a = d->automatic;
   if (!a || !a->armed || epoch != d->alarm_epoch || !d->is_enabled) return;
   const dmx_port_t p = d->dmx_num;
@@ -185,26 +196,32 @@ void dmx_auto_alarm_locked(dmx_driver_t *d, uint64_t epoch, int64_t now) {
       d->dmx.last_request_was_broadcast = false;
       d->dmx.responder_sent_last = false;
       d->dmx.head = 0;
+      d->tx_failed = false;
       d->dmx.status = DMX_STATUS_SENDING;
       d->dmx.progress = DMX_PROGRESS_IN_BREAK;
       d->tx_mab_len = a->mab;
       dmx_uart_set_rts(p, 0);
       dmx_uart_invert_tx(p, 1);
       now = dmx_timer_get_micros_since_boot();
+      // Preserve BREAK spacing even if the alarm cannot be armed.
+      d->dmx.next_controller_break_us = now + DMX_TX_BREAK_SPACING_US;
       if (!auto_arm_locked(d, DMX_AUTO_BREAK, now, now + a->brk)) {
+        d->tx_failed = true;
         dmx_uart_invert_tx(p, 0);
+        dmx_uart_set_rts(p, 1);
         d->dmx.status = DMX_STATUS_IDLE;
         d->dmx.progress = DMX_PROGRESS_STALE;
         return;
       }
       if (a->last_nsc && now - a->last_nsc > 1000000) a->status.missed_refresh = true;
       a->last_nsc = now;
-      d->dmx.next_controller_break_us = now + DMX_TX_BREAK_SPACING_US;
       ++a->status.started;
       break;
     case DMX_AUTO_BREAK:
       dmx_uart_invert_tx(p, 0);
       if (!auto_arm_locked(d, DMX_AUTO_MAB, now, now + a->mab)) {
+        dmx_uart_set_rts(p, 1);
+        d->tx_failed = true;
         d->dmx.status = DMX_STATUS_IDLE;
         d->dmx.progress = DMX_PROGRESS_STALE;
         return;
@@ -225,7 +242,7 @@ void dmx_auto_alarm_locked(dmx_driver_t *d, uint64_t epoch, int64_t now) {
   }
 }
 
-void dmx_auto_done_locked(dmx_driver_t *d, int64_t now) {
+void DMX_ISR_ATTR dmx_auto_done_locked(dmx_driver_t *d, int64_t now) {
   dmx_auto_state_t *a = d->automatic;
   if (!a) return;
   if (a->status.phase == DMX_AUTO_DATA) {
@@ -255,18 +272,44 @@ bool dmx_auto_reserve(dmx_driver_t *d) {
             (!d->discovery_owner || d->discovery_owner == xTaskGetCurrentTaskHandle());
   if (ok && a->status.phase == DMX_AUTO_INTERVAL) {
     const int64_t now = dmx_timer_get_micros_since_boot();
+    // Evaluate the refresh requirement before cancelling the interval.
+    const bool refresh =
+        !a->last_nsc || now - a->last_nsc >= 920000 ||
+        ((now - a->last_nsc >= a->status.effective_us ||
+          now >= a->due) &&
+         a->status.started == a->status.completed);
     ok = auto_cancel_locked(d);
-    // 31.204 ms max packet twice, response wait, spacing and wake margin.
-    if (ok && (!a->last_nsc || now - a->last_nsc >= 920000 ||
-               (now >= a->due && a->status.started == a->status.completed))) {
+    if (ok && refresh) {
+      const uint64_t completed = a->status.completed;
       ok = auto_arm_locked(d, DMX_AUTO_INTERVAL, now, auto_earliest_locked(d));
       if (ok) {
-        d->task_waiting = xTaskGetCurrentTaskHandle();
-        taskEXIT_CRITICAL(DMX_SPINLOCK(p));
-        xTaskNotifyWait(0, UINT32_MAX, NULL, dmx_ms_to_ticks(35));
-        taskENTER_CRITICAL(DMX_SPINLOCK(p));
-        d->task_waiting = NULL;
-        ok = a->status.phase == DMX_AUTO_INTERVAL && a->last_nsc >= now &&
+        TimeOut_t timeout;
+        TickType_t remaining = dmx_ms_to_ticks(35);
+        const TaskHandle_t waiter = xTaskGetCurrentTaskHandle();
+        vTaskSetTimeOutState(&timeout);
+
+        // Notifications are hints; require a newly completed NSC frame.
+        while (a->status.completed == completed &&
+               a->status.phase != DMX_AUTO_FAULT && remaining) {
+          d->task_waiting = waiter;
+          taskEXIT_CRITICAL(DMX_SPINLOCK(p));
+          const bool notified =
+              xTaskNotifyWait(0, UINT32_MAX, NULL, remaining);
+          taskENTER_CRITICAL(DMX_SPINLOCK(p));
+
+          if (d->task_waiting == waiter) d->task_waiting = NULL;
+
+          if (a->status.completed != completed ||
+              a->status.phase == DMX_AUTO_FAULT ||
+              !notified ||
+              xTaskCheckForTimeOut(&timeout, &remaining)) {
+            break;
+          }
+        }
+
+        ok = a->status.completed != completed &&
+             a->status.phase == DMX_AUTO_INTERVAL &&
+             d->dmx.status == DMX_STATUS_IDLE &&
              auto_cancel_locked(d);
       }
     }
@@ -307,14 +350,24 @@ bool dmx_auto_stop(dmx_port_t port, TickType_t wait_ticks) {
   if (!xSemaphoreTakeRecursive(d->mux, 0)) return false;
   taskENTER_CRITICAL(DMX_SPINLOCK(port));
   dmx_auto_state_t *a = d->automatic;
-  bool ok = a && !a->reserved;
+  if (!a) {
+    taskEXIT_CRITICAL(DMX_SPINLOCK(port));
+    xSemaphoreGiveRecursive(d->mux);
+    return true;
+  }
+  bool ok = !a->reserved;
   if (ok) {
     a->status.stopping = true;
     if (a->status.phase == DMX_AUTO_INTERVAL || a->status.phase == DMX_AUTO_FAULT)
       ok = auto_cancel_locked(d);
   }
+  const bool needs_wait = ok && d->dmx.status != DMX_STATUS_IDLE;
   taskEXIT_CRITICAL(DMX_SPINLOCK(port));
-  if (ok) ok = dmx_wait_sent(port, wait_ticks);
+  if (needs_wait) {
+    // Transmission success and safe quiescence are distinct.
+    // The final locked checks determine whether teardown is safe.
+    (void)dmx_wait_sent(port, wait_ticks);
+  }
   taskENTER_CRITICAL(DMX_SPINLOCK(port));
   if (ok && !a->armed && !d->uart_isr_active && d->dmx.status == DMX_STATUS_IDLE) {
     ++d->alarm_epoch;

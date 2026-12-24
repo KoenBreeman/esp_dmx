@@ -14,3 +14,7 @@ int dmx_uart_get_rts(dmx_port_t dmx_num);
 void dmx_uart_write_txfifo(dmx_port_t dmx_num, const void *buf, int *size);
 void dmx_uart_enable_interrupt(dmx_port_t dmx_num, int mask);
 void dmx_uart_invert_tx(dmx_port_t dmx_num, int invert);
+void dmx_uart_disable_interrupt(dmx_port_t dmx_num, int mask);
+void dmx_uart_clear_interrupt(dmx_port_t dmx_num, int mask);
+void dmx_uart_txfifo_reset(dmx_port_t dmx_num);
+void dmx_uart_rxfifo_reset(dmx_port_t dmx_num);

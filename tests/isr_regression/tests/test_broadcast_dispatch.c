@@ -61,14 +61,20 @@ static const rdm_parameter_definition_t set_def = {
     .pid_cc = RDM_CC_GET_SET, .get = {.handler = handle}, .set = {.handler = handle}};
 static const rdm_parameter_definition_t disc_def = {
     .pid_cc = RDM_CC_DISC, .get = {.handler = handle}};
-const rdm_parameter_definition_t *rdm_definition_get(dmx_port_t p, rdm_sub_device_t n, rdm_pid_t pid) {
-  (void)p; (void)n;
-  if (pid == RDM_PID_DISC_MUTE || pid == RDM_PID_DISC_UN_MUTE || pid == RDM_PID_DISC_UNIQUE_BRANCH)
-    return &disc_def;
-  return pid == RDM_PID_DMX_START_ADDRESS ? &set_def : NULL;
-}
+static dmx_parameter_t entries[] = {
+  {.pid = RDM_PID_DISC_MUTE, .definition = &disc_def},
+  {.pid = RDM_PID_DISC_UN_MUTE, .definition = &disc_def},
+  {.pid = RDM_PID_DISC_UNIQUE_BRANCH, .definition = &disc_def},
+  {.pid = RDM_PID_DMX_START_ADDRESS, .definition = &set_def},
+};
+static dmx_parameter_t *parameters[] = {
+  &entries[0], &entries[1], &entries[2], &entries[3],
+};
 static void reset(void) {
   hm_reset(false);
+  hm_driver.device.root.parameters = parameters;
+  hm_driver.device.root.parameter_count = 4;
+  hm_driver.device.root.parameter_capacity = 4;
   hm_driver.uid = (rdm_uid_t){0x05e0, 0x01020304};
   calls = nack_calls = boot_calls = 0; address = 1; muted = false;
   memset(order, 0, sizeof order);
@@ -187,13 +193,14 @@ static void t_empty_dmx_poll_does_not_block_pending_broadcast(void) {
 
 #if CONFIG_DMX_RDM_TRACE_DEPTH > 0
 static bool suppress_done;
-BaseType_t hm_spacing_wait(void) {
+BaseType_t hm_spacing_wait(uint32_t *value) {
   if (suppress_done || hm_driver.dmx.status != DMX_STATUS_SENDING)
     return pdFALSE;
   hm_now_us += 1350;
   hm_hw_status |= DMX_INTR_TX_DONE;
   dmx_uart_isr(&hm_driver);
   hm_now_us += 70;
+  if (value) *value = DMX_OK;
   return pdTRUE;
 }
 static void trace_request(void) {

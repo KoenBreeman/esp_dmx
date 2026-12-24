@@ -948,11 +948,18 @@ static size_t send_num_guarded(dmx_port_t dmx_num, size_t size,
     return 0;
   }
 
-  // Block until the driver is done sending
+  // Block until the driver is done sending.
   if (!dmx_wait_sent(dmx_num, dmx_ms_to_ticks(23))) {
-    xSemaphoreGiveRecursive(driver->mux);
-    if (reason) *reason = "previous-tx-unconfirmed";
-    return 0;
+    taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+    const bool recoverable =
+        driver->tx_failed &&
+        driver->dmx.status != DMX_STATUS_SENDING;
+    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+    if (!recoverable) {
+      xSemaphoreGiveRecursive(driver->mux);
+      if (reason) *reason = "previous-tx-unconfirmed";
+      return 0;
+    }
   }
 
   // Normalize the public size before any parser accesses the TX buffer.
@@ -1016,23 +1023,46 @@ static size_t send_num_guarded(dmx_port_t dmx_num, size_t size,
       timer_alarm = remaining;
     }
   }
+  bool timer_ready = true;
   if (timer_elapsed < timer_alarm) {
-    dmx_timer_set_counter(dmx_num, timer_elapsed);
-    dmx_timer_set_alarm(dmx_num, timer_alarm, false);
-    driver->task_waiting = this_task_handle;
-    dmx_timer_start(dmx_num, DMX_TIMER_TURNAROUND);
+    timer_ready =
+        dmx_timer_stop(dmx_num) &&
+        dmx_timer_set_counter(dmx_num, timer_elapsed) &&
+        dmx_timer_set_alarm(dmx_num, timer_alarm, false);
+    if (timer_ready) {
+      driver->task_waiting = this_task_handle;
+      timer_ready = dmx_timer_start(dmx_num, DMX_TIMER_TURNAROUND);
+    }
+    if (!timer_ready) {
+      driver->task_waiting = NULL;
+    }
   }
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
+  if (!timer_ready) {
+    xSemaphoreGiveRecursive(driver->mux);
+    if (reason) *reason = "turnaround-timer-failure";
+    return 0;
+  }
+
   // Block if an alarm was set
   if (timer_elapsed < timer_alarm) {
+    uint32_t timer_result = DMX_ERR_TIMEOUT;
     const bool notified =
-        xTaskNotifyWait(0, UINT32_MAX, NULL, dmx_ms_to_ticks(20));
+        xTaskNotifyWait(0, UINT32_MAX, &timer_result,
+                        dmx_ms_to_ticks(20));
 
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     driver->task_waiting = NULL;
-    dmx_timer_cancel(dmx_num, DMX_TIMER_TURNAROUND);
+    const bool timer_cancelled =
+        dmx_timer_cancel(dmx_num, DMX_TIMER_TURNAROUND);
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+    if (!timer_cancelled || (notified && timer_result != DMX_OK)) {
+      xSemaphoreGiveRecursive(driver->mux);
+      if (reason) *reason = "turnaround-timer-failure";
+      return 0;
+    }
 
     if (!notified) {
       xSemaphoreGiveRecursive(driver->mux);
@@ -1090,12 +1120,16 @@ static size_t send_num_guarded(dmx_port_t dmx_num, size_t size,
              dmx_uart_get_rxfifo_len(dmx_num) != 0)
       failure = "rx-activity";
   }
+  if (!failure && !dmx_timer_stop(dmx_num)) {
+    failure = "tx-timer-recovery-failure";
+  }
   if (failure) {
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
     xSemaphoreGiveRecursive(driver->mux);
     if (reason) *reason = failure;
     return 0;
   }
+  driver->tx_failed = false;
 #ifdef DMX_HAS_AUTO_TX
   if (driver->automatic) driver->automatic->status.phase = DMX_AUTO_RDM_TX;
 #endif
@@ -1167,15 +1201,35 @@ static size_t send_num_guarded(dmx_port_t dmx_num, size_t size,
       if (driver->tx_mab_len > RDM_MAB_LEN_MAX_US)
         driver->tx_mab_len = RDM_MAB_LEN_MAX_US;
     }
-    dmx_timer_set_counter(dmx_num, 0);
-    dmx_timer_set_alarm(dmx_num, tx_break_len, true);
-    dmx_uart_invert_tx(dmx_num, 1);
-    dmx_timer_start(dmx_num, DMX_TIMER_TX_BREAK);
-    if (is_controller) {
-      // Sample after asserting BREAK and starting its timer. RX activity,
-      // failed attempts and disable/enable must not shorten this interval.
-      driver->dmx.next_controller_break_us =
-          dmx_timer_get_micros_since_boot() + DMX_TX_BREAK_SPACING_US;
+    bool started = false;
+    if (dmx_timer_set_counter(dmx_num, 0) &&
+        dmx_timer_set_alarm(dmx_num, tx_break_len, true)) {
+      dmx_uart_invert_tx(dmx_num, 1);
+      started = dmx_timer_start(dmx_num, DMX_TIMER_TX_BREAK);
+      if (is_controller) {
+        // Preserve spacing even if timer start fails after BREAK assertion.
+        driver->dmx.next_controller_break_us =
+            dmx_timer_get_micros_since_boot() + DMX_TX_BREAK_SPACING_US;
+      }
+    }
+    if (!started) {
+      dmx_timer_stop(dmx_num);
+      dmx_uart_disable_interrupt(dmx_num, DMX_INTR_TX_ALL);
+      dmx_uart_clear_interrupt(dmx_num, DMX_INTR_TX_ALL);
+      dmx_uart_invert_tx(dmx_num, 0);
+      dmx_uart_rxfifo_reset(dmx_num);
+      dmx_uart_set_rts(dmx_num, 1);
+      driver->dmx.progress = DMX_PROGRESS_STALE;
+      driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
+      driver->dmx.status = DMX_STATUS_IDLE;
+      driver->tx_failed = true;
+#ifdef DMX_HAS_AUTO_TX
+      if (driver->automatic) dmx_auto_timer_fault_locked(driver);
+#endif
+      taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+      xSemaphoreGiveRecursive(driver->mux);
+      if (reason) *reason = "tx-timer-start-failure";
+      return 0;
     }
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
   }
@@ -1205,6 +1259,39 @@ size_t dmx_send(dmx_port_t dmx_num) {
   DMX_CHECK(dmx_driver_is_enabled(dmx_num), 0, "driver is not enabled");
 
   return dmx_send_num(dmx_num, DMX_PACKET_SIZE);
+}
+
+bool dmx_tx_is_idle(dmx_port_t dmx_num) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
+  DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
+  DMX_CHECK(dmx_driver_is_installed(dmx_num), false,
+            "driver is not installed");
+  DMX_CHECK(dmx_driver_is_enabled(dmx_num), false,
+            "driver is not enabled");
+
+  dmx_driver_t *const driver = dmx_driver[dmx_num];
+
+  if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
+    return false;
+  }
+
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  const TaskHandle_t owner_task = xTaskGetCurrentTaskHandle();
+  const bool idle =
+#ifdef DMX_HAS_AUTO_TX
+      !driver->automatic &&
+#endif
+      (driver->controller_owner == NULL ||
+       driver->controller_owner == owner_task) &&
+      (driver->discovery_owner == NULL ||
+       driver->discovery_owner == owner_task) &&
+      driver->dmx.status == DMX_STATUS_IDLE;
+
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  xSemaphoreGiveRecursive(driver->mux);
+
+  return idle;
 }
 
 bool dmx_wait_sent(dmx_port_t dmx_num, TickType_t wait_ticks) {
@@ -1243,6 +1330,7 @@ bool dmx_wait_sent(dmx_port_t dmx_num, TickType_t wait_ticks) {
   const bool waiting_auto = automatic && ticket != automatic->status.completed;
 #endif
   const bool already_sent =
+      !driver->tx_failed &&
       driver->dmx.status != DMX_STATUS_SENDING;
 
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
@@ -1265,7 +1353,7 @@ bool dmx_wait_sent(dmx_port_t dmx_num, TickType_t wait_ticks) {
         || (waiting_auto && automatic->status.completed >= ticket)
 #endif
     ) {
-      result = true;
+      result = !driver->tx_failed;
       taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
       break;
     }
@@ -1291,10 +1379,12 @@ bool dmx_wait_sent(dmx_port_t dmx_num, TickType_t wait_ticks) {
 #ifdef DMX_HAS_AUTO_TX
     if (waiting_auto && automatic->status.completed >= ticket) result = true;
 #endif
+    const bool failed = driver->tx_failed;
+    result = result && !failed;
 
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
-    if (result || !notified) {
+    if (result || failed || !notified) {
       break;
     }
 

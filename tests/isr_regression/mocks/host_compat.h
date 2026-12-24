@@ -3,8 +3,8 @@
 #pragma once
 #ifdef DMX_TEST_TX_SPACING
 #include "freertos/FreeRTOS.h"
-BaseType_t hm_spacing_wait(void);
-#define xTaskNotifyWait(entry, exit_mask, value, ticks) hm_spacing_wait()
+BaseType_t hm_spacing_wait(uint32_t *value);
+#define xTaskNotifyWait(entry, exit_mask, value, ticks) hm_spacing_wait(value)
 #endif
 #ifndef ESP_LOGD
 #define ESP_LOGD(tag, ...) ((void)(tag))

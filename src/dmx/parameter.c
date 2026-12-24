@@ -16,7 +16,7 @@ int dmx_sub_device_get_count(dmx_port_t dmx_num) {
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY);
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return 0;
 
   int count = 0;
   for (dmx_device_t *device = driver->device.root.next;
@@ -36,8 +36,8 @@ bool dmx_sub_device_exists(dmx_port_t dmx_num, dmx_device_num_t device_num) {
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY);
-  bool exists = dmx_device_get(dmx_num, device_num) != NULL;
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  bool exists = dmx_device_find(driver, device_num) != NULL;
   xSemaphoreGiveRecursive(driver->mux);
 
   return exists;
@@ -63,9 +63,9 @@ rdm_pid_t dmx_parameter_at(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY);
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return 0;
 
-  dmx_device_t *device = dmx_device_get(dmx_num, sub_device);
+  dmx_device_t *device = dmx_device_find(driver, sub_device);
   if (device == NULL || index >= device->parameter_count) {
     xSemaphoreGiveRecursive(driver->mux);
     return 0;
@@ -87,9 +87,9 @@ size_t dmx_parameter_size(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY);
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return 0;
 
-  dmx_parameter_t *entry = dmx_parameter_get_entry(dmx_num, sub_device, pid);
+  dmx_parameter_t *entry = dmx_entry_locked(dmx_device_find(driver, sub_device), pid);
   size_t size = entry != NULL ? entry->size : 0;
 
   xSemaphoreGiveRecursive(driver->mux);
@@ -106,9 +106,9 @@ void *dmx_parameter_get_data(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY);
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return NULL;
 
-  dmx_parameter_t *entry = dmx_parameter_get_entry(dmx_num, sub_device, pid);
+  dmx_parameter_t *entry = dmx_entry_locked(dmx_device_find(driver, sub_device), pid);
   void *data = entry != NULL ? entry->data : NULL;
 
   xSemaphoreGiveRecursive(driver->mux);
@@ -129,9 +129,9 @@ size_t dmx_parameter_copy(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
   dmx_driver_t *const driver = dmx_driver[dmx_num];
 
-  xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY);
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return 0;
 
-  dmx_parameter_t *entry = dmx_parameter_get_entry(dmx_num, sub_device, pid);
+  dmx_parameter_t *entry = dmx_entry_locked(dmx_device_find(driver, sub_device), pid);
   if (entry == NULL || entry->data == NULL) {
     xSemaphoreGiveRecursive(driver->mux);
     return 0;
@@ -221,7 +221,7 @@ size_t dmx_parameter_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
     return 0;
   }
 
-  dmx_parameter_t *entry = dmx_parameter_get_entry(dmx_num, sub_device, pid);
+  dmx_parameter_t *entry = dmx_entry_locked(dmx_device_find(driver, sub_device), pid);
   if (entry == NULL || entry->data == NULL) {
     xSemaphoreGiveRecursive(driver->mux);
     return 0;

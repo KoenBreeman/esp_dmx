@@ -74,9 +74,8 @@ static size_t rdm_format_encode(void *restrict dest,
         token_size = sizeof(uint16_t);
         if (src_size < token_size) return SIZE_MAX;
         if (dest_size < token_size) return encoded;
-        memcpy(dest, src, token_size);
         uint16_t word;
-        memcpy(&word, dest, sizeof(word));
+        memcpy(&word, src, sizeof(word));
         word = bswap16(word);
         memcpy(dest, &word, sizeof(word));
         encoded += token_size;
@@ -84,9 +83,8 @@ static size_t rdm_format_encode(void *restrict dest,
         token_size = sizeof(uint32_t);
         if (src_size < token_size) return SIZE_MAX;
         if (dest_size < token_size) return encoded;
-        memcpy(dest, src, token_size);
         uint32_t word;
-        memcpy(&word, dest, sizeof(word));
+        memcpy(&word, src, sizeof(word));
         word = bswap32(word);
         memcpy(dest, &word, sizeof(word));
         encoded += token_size;

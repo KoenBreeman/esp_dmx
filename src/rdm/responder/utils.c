@@ -163,7 +163,7 @@ size_t rdm_simple_response_handler(dmx_port_t dmx_num,
     dmx_driver_t *driver = dmx_driver[dmx_num];
     if (!xSemaphoreTakeRecursive(driver->mux, 0)) return 0;
     const dmx_parameter_t *entry =
-        dmx_parameter_get_entry(dmx_num, header->sub_device, header->pid);
+        dmx_entry_locked(dmx_device_find(driver, header->sub_device), header->pid);
     const size_t written = entry
         ? rdm_write_ack(dmx_num, header, definition->get.response.format,
                         entry->data, entry->size)
@@ -371,6 +371,26 @@ size_t rdm_set_all_locked(dmx_port_t port, dmx_driver_t *driver,
 }
 
 
+// Caller holds the driver mutex.
+static bool rdm_sub_pid_reserve_locked(dmx_driver_t *driver,
+                                       rdm_pid_t pid) {
+  const size_t count = driver->rdm.supported.sub_count;
+  const size_t i = rdm_sub_pid_lower_bound(driver, pid);
+  if (i < count && driver->rdm.supported.sub_pids[i].pid == pid)
+    return true;
+  if (count < driver->rdm.supported.sub_capacity)
+    return true;
+
+  const size_t capacity = count ? count * 2 : 8;
+  rdm_sub_pid_t *pids = realloc(driver->rdm.supported.sub_pids,
+                                capacity * sizeof(*pids));
+  if (!pids) return false;
+
+  driver->rdm.supported.sub_pids = pids;
+  driver->rdm.supported.sub_capacity = capacity;
+  return true;
+}
+
 bool rdm_definition_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                         rdm_pid_t pid,
                         const rdm_parameter_definition_t *definition) {
@@ -416,16 +436,9 @@ bool rdm_definition_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
     const size_t i = rdm_sub_pid_lower_bound(driver, pid);
     const size_t count = driver->rdm.supported.sub_count;
     if (i == count || driver->rdm.supported.sub_pids[i].pid != pid) {
-      if (count == driver->rdm.supported.sub_capacity) {
-        const size_t capacity = count ? count * 2 : 8;
-        rdm_sub_pid_t *pids = realloc(driver->rdm.supported.sub_pids,
-                                      capacity * sizeof(*pids));
-        if (!pids) {
-          xSemaphoreGiveRecursive(driver->mux);
-          return false;
-        }
-        driver->rdm.supported.sub_pids = pids;
-        driver->rdm.supported.sub_capacity = capacity;
+      if (!rdm_sub_pid_reserve_locked(driver, pid)) {
+        xSemaphoreGiveRecursive(driver->mux);
+        return false;
       }
       rdm_sub_pid_t *pids = driver->rdm.supported.sub_pids;
       memmove(&pids[i + 1], &pids[i], (count - i) * sizeof(*pids));
@@ -449,20 +462,30 @@ bool rdm_definition_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 
 const rdm_parameter_definition_t *rdm_definition_get(
     dmx_port_t dmx_num, rdm_sub_device_t sub_device, rdm_pid_t pid) {
+  DMX_DRIVER_GUARD_OR_RETURN(dmx_num, NULL);
+  assert(dmx_num < DMX_NUM_MAX);
+  assert(sub_device < RDM_SUB_DEVICE_MAX);
   assert(pid > 0);
+  assert(dmx_driver_is_accessible(dmx_num));
 
-  dmx_parameter_t *entry = dmx_parameter_get_entry(dmx_num, sub_device, pid);
-  if (entry == NULL) {
-    return NULL;
-  }
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return NULL;
 
-  return entry->definition;
+  dmx_parameter_t *entry = dmx_entry_locked(dmx_device_find(driver, sub_device), pid);
+  const rdm_parameter_definition_t *definition =
+      entry != NULL ? entry->definition : NULL;
+
+  xSemaphoreGiveRecursive(driver->mux);
+  return definition;
 }
 
 bool rdm_callback_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                       rdm_pid_t pid, rdm_callback_t callback, void *context) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
+  assert(dmx_num < DMX_NUM_MAX);
+  assert(sub_device < RDM_SUB_DEVICE_MAX);
   assert(pid > 0);
+  assert(dmx_driver_is_accessible(dmx_num));
 
   dmx_driver_t *driver = dmx_driver[dmx_num];
   if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
@@ -470,7 +493,7 @@ bool rdm_callback_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
     xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
-  dmx_parameter_t *entry = dmx_parameter_get_entry(dmx_num, sub_device, pid);
+  dmx_parameter_t *entry = dmx_entry_locked(dmx_device_find(driver, sub_device), pid);
   if (entry == NULL) {
     xSemaphoreGiveRecursive(driver->mux);
     return false;
@@ -491,14 +514,19 @@ bool rdm_subdevice_parameter_clone(dmx_port_t dmx_num, rdm_sub_device_t sub_devi
   assert(pid > 0);
   assert(dmx_driver_is_installed(dmx_num));
 
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  bool success = false;
+
   // An explicitly implemented subdevice PID does not require a root prototype.
-  dmx_parameter_t *sub_entry = dmx_parameter_get_entry(dmx_num, sub_device, pid);
+  dmx_parameter_t *sub_entry = dmx_entry_locked(dmx_device_find(driver, sub_device), pid);
   if (sub_entry != NULL) {
-    return true;
+    success = true;
+    goto done;
   }
-  dmx_parameter_t *root_entry = dmx_parameter_get_entry(dmx_num, RDM_SUB_DEVICE_ROOT, pid);
+  dmx_parameter_t *root_entry = dmx_entry_locked(&driver->device.root, pid);
   if (root_entry == NULL) {
-    return false;
+    goto done;
   }
 
   // dmx_parameter_add owns copies for dynamic and non-volatile values, while
@@ -513,19 +541,27 @@ bool rdm_subdevice_parameter_clone(dmx_port_t dmx_num, rdm_sub_device_t sub_devi
   } else if (clone_type != DMX_PARAMETER_TYPE_NULL &&
              clone_type != DMX_PARAMETER_TYPE_DYNAMIC &&
              clone_type != DMX_PARAMETER_TYPE_NON_VOLATILE) {
-    return false;
+    goto done;
+  }
+
+  // Reserve index storage before publishing the cloned parameter.
+  if (driver->device.preparing_set_all ||
+      (root_entry->definition != NULL &&
+       (root_entry->definition->pdl_size > RDM_PD_SIZE_MAX ||
+        !rdm_sub_pid_reserve_locked(driver, pid)))) {
+    goto done;
   }
 
   if (!dmx_parameter_add(dmx_num, sub_device, pid, clone_type,
                          root_entry->data, root_entry->size)) {
-    return false;  // Failed to add parameter to subdevice
+    goto done;  // Failed to add parameter to subdevice
   }
 
   // Preserve staged NV state after creating the independent NV copy.
   dmx_parameter_t *created_entry =
-      dmx_parameter_get_entry(dmx_num, sub_device, pid);
+      dmx_entry_locked(dmx_device_find(driver, sub_device), pid);
   if (created_entry == NULL) {
-    return false;
+    goto done;
   }
   if (root_entry->type == DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED) {
     created_entry->type = DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED;
@@ -535,16 +571,15 @@ bool rdm_subdevice_parameter_clone(dmx_port_t dmx_num, rdm_sub_device_t sub_devi
   // Clone the definition and callback
   if (root_entry->definition != NULL) {
     if (!rdm_definition_set(dmx_num, sub_device, pid, root_entry->definition)) {
-      return false;
+      goto done;
     }
   }
-  if (root_entry->callback != NULL) {
-    if (!rdm_callback_set(dmx_num, sub_device, pid, root_entry->callback,
-                          root_entry->context)) {
-      return false;
-    }
-  }
+  created_entry->callback = root_entry->callback;
+  created_entry->context = root_entry->context;
 
-  return true;
+  success = true;
+done:
+  xSemaphoreGiveRecursive(driver->mux);
+  return success;
 }
 

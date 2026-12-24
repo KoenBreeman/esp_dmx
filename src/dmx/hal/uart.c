@@ -709,6 +709,11 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
       // Complete bus turnaround before publishing TX completion.
       taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+      if (driver->tx_failed &&
+          driver->dmx.status != DMX_STATUS_SENDING) {
+        taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
+        continue;
+      }
       driver->rx_dmx_at_capacity = false;
       if (driver->is_controller) {
         driver->dmx.controller_eop_timestamp = now;

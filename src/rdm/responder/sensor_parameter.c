@@ -150,9 +150,12 @@ bool rdm_register_sensor_definition(dmx_port_t dmx_num, rdm_callback_t cb,
   DMX_CHECK(dmx_num < DMX_NUM_MAX, false, "dmx_num error");
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
 
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  bool success = false;
+
   const rdm_sensors_t *sensors = rdm_get_sensors(dmx_num, RDM_SUB_DEVICE_ROOT);
-  DMX_CHECK(sensors != NULL, false,
-            "RDM_PID_SENSOR_VALUE must be registered first");
+  if (sensors == NULL) goto done;
 
   const rdm_pid_t pid = RDM_PID_SENSOR_DEFINITION;
 
@@ -164,7 +167,7 @@ bool rdm_register_sensor_definition(dmx_port_t dmx_num, rdm_callback_t cb,
   if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
                          DMX_PARAMETER_TYPE_DYNAMIC, NULL,
                          sizeof(rdm_sensor_definition_t) * sensor_count)) {
-    return false;
+    goto done;
   }
 
   if (!first_time_func_called) {
@@ -172,7 +175,7 @@ bool rdm_register_sensor_definition(dmx_port_t dmx_num, rdm_callback_t cb,
         dmx_parameter_get_data(dmx_num, RDM_SUB_DEVICE_ROOT, pid);
 
     if (sensor_defs == NULL) {
-      return false;
+      goto done;
     }
 
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
@@ -196,9 +199,13 @@ bool rdm_register_sensor_definition(dmx_port_t dmx_num, rdm_callback_t cb,
       .prefix = RDM_PREFIX_NONE,
       .description = NULL};
 
-  rdm_definition_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition);
+  success = rdm_definition_set(
+      dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition) &&
+      rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
 
-  return rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
+done:
+  xSemaphoreGiveRecursive(driver->mux);
+  return success;
 }
 
 bool rdm_register_sensor_value(dmx_port_t dmx_num, uint8_t sensor_count,
@@ -208,6 +215,10 @@ bool rdm_register_sensor_value(dmx_port_t dmx_num, uint8_t sensor_count,
   DMX_CHECK(dmx_driver_is_installed(dmx_num), false, "driver is not installed");
   DMX_CHECK(sensor_count > 0, false, "sensor_count error");
 
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  bool success = false;
+
   const rdm_pid_t pid = RDM_PID_SENSOR_VALUE;
 
   const size_t size =
@@ -215,7 +226,7 @@ bool rdm_register_sensor_value(dmx_port_t dmx_num, uint8_t sensor_count,
 
   if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
                          DMX_PARAMETER_TYPE_DYNAMIC, NULL, size)) {
-    return false;
+    goto done;
   }
 
   // An existing PID keeps its original storage. The definition array also
@@ -223,14 +234,16 @@ bool rdm_register_sensor_value(dmx_port_t dmx_num, uint8_t sensor_count,
   dmx_parameter_t *entry = dmx_parameter_get_entry(dmx_num, RDM_SUB_DEVICE_ROOT, pid);
   if (entry == NULL || entry->type != DMX_PARAMETER_TYPE_DYNAMIC ||
       entry->size != size || entry->data == NULL) {
-    return false;
+    goto done;
   }
   rdm_sensors_t *sensors = entry->data;
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
   sensors->sensor_count = sensor_count;
 
   for (int i = 0; i < sensor_count; ++i) {
     sensors->sensor_value[i].sensor_num = i;
   }
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
   static const rdm_parameter_definition_t definition = {
       .pid_cc = RDM_CC_GET_SET,
@@ -250,9 +263,13 @@ bool rdm_register_sensor_value(dmx_port_t dmx_num, uint8_t sensor_count,
       .validate_all = sensor_validate_all,
       .apply_all = sensor_reset_all};
 
-  rdm_definition_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition);
+  success = rdm_definition_set(
+      dmx_num, RDM_SUB_DEVICE_ROOT, pid, &definition) &&
+      rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
 
-  return rdm_callback_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, cb, context);
+done:
+  xSemaphoreGiveRecursive(driver->mux);
+  return success;
 }
 
 bool rdm_register_record_sensors(dmx_port_t dmx_num, rdm_callback_t cb,

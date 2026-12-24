@@ -195,7 +195,7 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
       is_rdm = is_rdm && dmx_rdm_request_is_recent(current_lease);
     }
   }
-  const rdm_uid_t *this_uid = rdm_uid_get(dmx_num);
+  const rdm_uid_t *this_uid = &driver->uid;
   if (is_rdm) {
     // Packet is an RDM request packet
     if (rdm_uid_is_target(this_uid, &header.dest_uid)) {
@@ -284,26 +284,28 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
         rdm_write_nack_reason(dmx_num, &header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
   } else if (header.sub_device != RDM_SUB_DEVICE_ROOT &&
              header.sub_device != RDM_SUB_DEVICE_ALL &&
-             !dmx_sub_device_exists(dmx_num, header.sub_device)) {
+             dmx_device_find(driver, header.sub_device) == NULL) {
     // Validate that the subdevice exists for non-root, non-all requests
     packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
   } else if (header.sub_device == RDM_SUB_DEVICE_ALL) {
     packet_size = rdm_set_all_locked(dmx_num, driver, &header, current_lease,
                                      answerless);
   } else {
-    const rdm_parameter_definition_t *def =
-        rdm_definition_get(dmx_num, header.sub_device, header.pid);
+    const dmx_parameter_t *entry =
+        dmx_entry_locked(dmx_device_find(driver, header.sub_device), header.pid);
+    const rdm_parameter_definition_t *def = entry ? entry->definition : NULL;
     if (!def && header.sub_device != RDM_SUB_DEVICE_ROOT &&
         (header.pid == RDM_PID_SUPPORTED_PARAMETERS ||
          header.pid == RDM_PID_SUPPORTED_PARAMETERS_ENHANCED ||
          header.pid == RDM_PID_DEVICE_INFO ||
          header.pid == RDM_PID_LANGUAGE_CAPABILITIES)) {
-      def = rdm_definition_get(dmx_num, RDM_SUB_DEVICE_ROOT, header.pid);
+      entry = dmx_entry_locked(&driver->device.root, header.pid);
+      def = entry ? entry->definition : NULL;
     }
     uint8_t personality = 0;
     if (def && def->personalities) {
       const dmx_parameter_t *mode =
-          dmx_parameter_get_entry(dmx_num, header.sub_device, RDM_PID_DMX_PERSONALITY);
+          dmx_entry_locked(dmx_device_find(driver, header.sub_device), RDM_PID_DMX_PERSONALITY);
       if (mode && mode->data && mode->size) personality = *(const uint8_t *)mode->data;
     }
     if (!rdm_parameter_applies(def, personality)) {
@@ -430,7 +432,7 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
   if (header.sub_device < RDM_SUB_DEVICE_MAX &&
       header.pdl <= RDM_PD_SIZE_MAX) {
     const dmx_parameter_t *parameter =
-        dmx_parameter_get_entry(dmx_num, header.sub_device, header.pid);
+        dmx_entry_locked(dmx_device_find(driver, header.sub_device), header.pid);
     if (parameter != NULL && parameter->callback != NULL) {
       rdm_header_t response_header;
       if (!rdm_read_header_from_data(driver->dmx.data, packet_size, &response_header)) {
