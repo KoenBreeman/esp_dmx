@@ -377,20 +377,14 @@ size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
        driver->controller_owner == owner_task) &&
       (driver->discovery_owner == NULL ||
        driver->discovery_owner == owner_task);
+  const bool tx_allowed =
+      owner_allowed && driver->dmx.status != DMX_STATUS_SENDING;
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
-  if (!owner_allowed) {
+  if (!tx_allowed) {
     xSemaphoreGiveRecursive(driver->mux);
     return 0;
   }
-
-  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  if (driver->dmx.status == DMX_STATUS_SENDING) {
-    taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
-    xSemaphoreGiveRecursive(driver->mux);
-    return 0;
-  }
-  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
   /* Encode privately, then publish the complete packet atomically. */
   _Static_assert(sizeof(rdm_header_t) == 24 && sizeof(rdm_uid_t) == 6,
@@ -430,13 +424,35 @@ size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
     // Update written size
     written = preamble_len + 1 + 16;
   } else {
-    // Serialize the header and pd into the driver buffer
-    const char *header_format = "xCCx01buubbbwbwb";
-    if (rdm_format_encode(encoded, header_format, header, sizeof(*header),
-                          24, encode_nulls) != 24) {
-      xSemaphoreGiveRecursive(driver->mux);
-      return 0;
-    }
+    // Serialize the fixed RDM wire header directly.
+    // Parameter data continues to use the generic encoder.
+    encoded[0] = RDM_SC;
+    encoded[1] = RDM_SUB_SC;
+    encoded[2] = header->message_len;
+
+    encoded[3] = (uint8_t)(header->dest_uid.man_id >> 8);
+    encoded[4] = (uint8_t)header->dest_uid.man_id;
+    encoded[5] = (uint8_t)(header->dest_uid.dev_id >> 24);
+    encoded[6] = (uint8_t)(header->dest_uid.dev_id >> 16);
+    encoded[7] = (uint8_t)(header->dest_uid.dev_id >> 8);
+    encoded[8] = (uint8_t)header->dest_uid.dev_id;
+
+    encoded[9] = (uint8_t)(header->src_uid.man_id >> 8);
+    encoded[10] = (uint8_t)header->src_uid.man_id;
+    encoded[11] = (uint8_t)(header->src_uid.dev_id >> 24);
+    encoded[12] = (uint8_t)(header->src_uid.dev_id >> 16);
+    encoded[13] = (uint8_t)(header->src_uid.dev_id >> 8);
+    encoded[14] = (uint8_t)header->src_uid.dev_id;
+
+    encoded[15] = header->tn;
+    encoded[16] = header->port_id;
+    encoded[17] = header->message_count;
+    encoded[18] = (uint8_t)(header->sub_device >> 8);
+    encoded[19] = (uint8_t)header->sub_device;
+    encoded[20] = header->cc;
+    encoded[21] = (uint8_t)(header->pid >> 8);
+    encoded[22] = (uint8_t)header->pid;
+    encoded[23] = header->pdl;
     size_t message_len;
     void *data = &encoded[24];
     if (pd != NULL && header->pdl > 0) {
