@@ -112,7 +112,13 @@ static bool dmx_uart_set_baud_rate_hw(struct dmx_uart_t *uart,
   }
 #endif
 
+#if CONFIG_IDF_TARGET_ESP32P4
+  PERIPH_RCC_ATOMIC() {
+    uart_ll_set_baudrate(uart->dev, baud_rate, *sclk_freq);
+  }
+#else
   uart_ll_set_baudrate(uart->dev, baud_rate, *sclk_freq);
+#endif
   return true;
 }
 
@@ -832,8 +838,15 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
       uart_ll_enable_bus_clock((uart_port_t)uart->num, true);
       uart_ll_reset_register((uart_port_t)uart->num);
     }
+#if CONFIG_IDF_TARGET_ESP32P4
+    PERIPH_RCC_ATOMIC() {
+      uart_ll_set_sclk(uart->dev, UART_SCLK_DEFAULT);
+      uart_ll_sclk_enable(uart->dev);
+    }
+#else
     uart_ll_set_sclk(uart->dev, UART_SCLK_DEFAULT);
     uart_ll_sclk_enable(uart->dev);
+#endif
 #else
     periph_module_enable((periph_module_t)(dmx_num + 1));
     if (dmx_num != 0) {
@@ -950,7 +963,13 @@ bool dmx_uart_deinit(dmx_port_t dmx_num) {
 #endif
     {
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+#if CONFIG_IDF_TARGET_ESP32P4
+      PERIPH_RCC_ATOMIC() {
+        uart_ll_sclk_disable(uart->dev);
+      }
+#else
       uart_ll_sclk_disable(uart->dev);
+#endif
       PERIPH_RCC_ATOMIC() {
         uart_ll_enable_bus_clock((uart_port_t)uart->num, false);
       }
@@ -998,7 +1017,9 @@ void dmx_uart_set_baud_rate(dmx_port_t dmx_num, uint32_t baud_rate) {
 
 void DMX_ISR_ATTR dmx_uart_invert_tx(dmx_port_t dmx_num, int invert) {
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
-#if CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32H2
+#if CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32H2 || \
+    CONFIG_IDF_TARGET_ESP32P4 || CONFIG_IDF_TARGET_ESP32C5 || \
+    CONFIG_IDF_TARGET_ESP32C61
   uart->dev->conf0_sync.txd_inv = invert;
   uart_ll_update(uart->dev);
 #else
@@ -1008,7 +1029,9 @@ void DMX_ISR_ATTR dmx_uart_invert_tx(dmx_port_t dmx_num, int invert) {
 
 int dmx_uart_get_rts(dmx_port_t dmx_num) {
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
-#if CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32H2
+#if CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32H2 || \
+    CONFIG_IDF_TARGET_ESP32P4 || CONFIG_IDF_TARGET_ESP32C5 || \
+    CONFIG_IDF_TARGET_ESP32C61
   return uart->dev->conf0_sync.sw_rts;
 #else
   return uart->dev->conf0.sw_rts;
