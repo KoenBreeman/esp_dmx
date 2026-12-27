@@ -9,8 +9,9 @@ from pathlib import Path
 import k14
 import f21
 import k18
+import lat41
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 HEX = r"0x[0-9a-f]+"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 PATTERNS = {
@@ -94,13 +95,53 @@ def parse(line):
         return dict(kind="CTL_BOUNDARY", payload=line.split("RDMCTL",1)[1].strip())
 
 
-def read(path):
+def read(path, meter_rows=(), association_checks=()):
+    # LAT41 segment-aware legacy parsing
+    boundaries = {
+        row["line"]: row
+        for row in meter_rows
+        if row["kind"] == "F21"
+    }
+    suspended = {
+        number for number, message in association_checks
+        if "association suspended" in message.lower()
+    }
+    context = None
+    epoch = 0
     events, notes, pending, seen = [], [], {}, set()
     last = {}
     requests = set()
     ignored = 0
     with path.open(encoding="utf-8-sig", errors="replace") as f:
         for i, raw in enumerate(f, 1):
+            if i in suspended:
+                context = None
+                epoch += 1
+                seen.clear()
+                last.clear()
+                requests.clear()
+                # LAT41 preserve incomplete pairs
+                notes.extend(
+                    f"L{x['line']} missing LATE2 at segment boundary"
+                    for x in pending.values()
+                )
+                pending.clear()
+            if i in boundaries:
+                meter = boundaries[i]
+                if context is None or (
+                    context["segment"] != meter["segment"]
+                ):
+                    epoch += 1
+                    seen.clear()
+                    last.clear()
+                    requests.clear()
+                    # LAT41 preserve incomplete pairs
+                    notes.extend(
+                        f"L{x['line']} missing LATE2 at segment boundary"
+                        for x in pending.values()
+                    )
+                    pending.clear()
+                context = meter
             line = ANSI.sub("", raw.strip())
             if not line:
                 continue
@@ -111,6 +152,11 @@ def read(path):
                     notes.append(f"L{i} unknown format")
                 continue
             d.update(source=path.name, line=i, raw=line)
+            d["legacy_epoch"] = epoch
+            if context is not None:
+                for key in ("segment", "build", "cfg", "phase"):
+                    d[key] = context[key]
+                d["meter_run"] = context["run"]
             kind = d["kind"]
             if d.get("seq") not in (None, ""):
                 n = int(d["seq"])
@@ -206,19 +252,19 @@ def table(headers, rows, bars=False):
     return s+"</table></div>"
 
 
-def analyze(paths, out, official_window=None):
+def analyze(paths, out, official_window=None, metadata=None):
     if len({p.name.casefold() for p in paths}) != len(paths):
         raise ValueError("Use unique filenames per capture")
     events, overview, alerts = [], [], []
     for path in paths:
         own, own_checks, digest = f21.read(path)
-        rows, notes, ignored = read(path)
+        rows, notes, ignored = read(path, own, own_checks)
         if own:
-            # Keep historical records out of the F21 run analysis.
-            rows = own
-            notes = [f"L{n} {msg}" for n, msg in own_checks]
-            notes.append("F21 capture: legacy records excluded; use separate legacy captures")
-            ignored = "not counted"
+            # Preserve both parser families in mixed captures.
+            # Segment attribution is handled separately.
+            rows = sorted(rows + own, key=lambda row: row["line"])
+            notes.extend(f"L{n} {msg}" for n, msg in own_checks)
+            ignored = "not counted (mixed capture)"
             for row in rows:
                 row.update(source=path.name, sha256=digest)
         events.extend(rows)
@@ -231,12 +277,58 @@ def analyze(paths, out, official_window=None):
         if not rows:
             alerts.append([path.name,"No recognized records"])
     official = f21.official_windows(events, *official_window) if official_window else []
+    lat41.apply_metadata(events, metadata)
     out.mkdir(parents=True,exist_ok=True)
     keys = ["source","line","kind"]+sorted(set().union(*(d.keys() for d in events))-{"source","line","kind"})
     save(out/"events.csv",[keys]+[[d.get(k,"") for k in keys] for d in events])
     summary = summarize(events)
     cols = "source kind pid cc target result reason scope metric n P50 P95 P99 max".split()
     save(out/"stats.csv",[cols]+summary)
+
+    # LAT41: preserve original statistics and add segmented output.
+    segmented = defaultdict(list)
+    for row in events:
+        key = (
+            row["source"],
+            row.get("segment", ""),
+            row.get("legacy_epoch", ""),
+            row.get("build", ""),
+            row.get("cfg", ""),
+        )
+        segmented[key].append(row)
+
+    segment_stats = []
+    coverage = []
+
+    for key, group in segmented.items():
+        segment_stats.extend(
+            [*key, *row[1:]]
+            for row in summarize(group)
+        )
+        coverage.extend(
+            [*key, kind, count]
+            for kind, count in sorted(
+                Counter(row["kind"] for row in group).items()
+            )
+        )
+
+    segment_cols = [
+        "source", "segment", "legacy_epoch", "build", "cfg"
+    ]
+
+    save(
+        out/"stats_segments.csv",
+        [segment_cols + cols[1:]] + segment_stats,
+    )
+    save(
+        out/"coverage.csv",
+        [segment_cols + ["kind", "count"]] + coverage,
+    )
+
+    save(
+        out/"latency_totals.csv",
+        [lat41.HEADER] + lat41.totals(events),
+    )
     trace, trace_checks = k18.trace_rows(events)
     if trace:
         save(out/"trace.csv", [["source","snapshot","request","core","index","cycle32","delta_cycles","event","payload28","word","relative_to_core_snapshot_us_at_240mhz","estimated_device_time_us","calibration_sample_width_us"]]+trace)
@@ -262,6 +354,11 @@ Tel kolommen niet bij elkaar op. Een waarschuwing en een ontbrekend controlleran
 <strong>Geen automatisch verliespercentage of causaliteitsbewijs.</strong> Geselecteerde missers zijn geen representatieve steekproef.
 Ontbrekende records of onvolledige vensters kunnen aantallen vertekenen.</p>"""
     report += table(["Bestand","LATE","SETALL","Waarsch.","CTL","CTL NONE","CTL NACK","Vensters","Loopwarn.","K14 (+ex)","K15-lijst","K15Z","Genegeerd"],overview)
+    report += (
+        "<p>CTL and RDMCTL can represent the same event. "
+        "Do not add their counts. Use stats_segments.csv "
+        "and latency_totals.csv for segment comparisons.</p>"
+    )
     report += k14.report(events, table, stats)
     report += k18.report(events, table)
     if trace:
@@ -339,14 +436,18 @@ if __name__ == "__main__":
     cli.add_argument("--out",type=Path,default=Path("lat-report"))
     cli.add_argument("--version",action="version",version=VERSION)
     cli.add_argument("--official-window", nargs=2, metavar=("START", "END"), help="Local HH:MM:SS or YYYY-MM-DDTHH:MM:SS, end exclusive")
+    cli.add_argument(
+        "--metadata", type=Path,
+        help="JSON capture:segment to variant mapping"
+    )
     args = cli.parse_args()
     if args.demo == bool(args.files):
         cli.error("Supply either --demo or input files")
     paths = sorted(Path(__file__).resolve().with_name("demo").glob("*.txt")) if args.demo else args.files
     try:
-        if any(p.resolve() in {(args.out/q).resolve() for q in ["events.csv","stats.csv","checks.csv","report.html","trace.csv","task_intervals.csv","interrupt_intervals.csv","combined_intervals.csv"]} for p in paths):
+        if any(p.resolve() in {(args.out/q).resolve() for q in ["events.csv","stats.csv","checks.csv","report.html","trace.csv","task_intervals.csv","interrupt_intervals.csv","combined_intervals.csv","stats_segments.csv","coverage.csv","latency_totals.csv"]} for p in paths):
             cli.error("Output would overwrite input")
-        if not analyze(paths,args.out,args.official_window):
+        if not analyze(paths,args.out,args.official_window,args.metadata):
             raise SystemExit(2)
     except (OSError,ValueError) as exc:
         cli.error(str(exc))
