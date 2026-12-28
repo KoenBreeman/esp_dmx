@@ -10,8 +10,9 @@ import k14
 import f21
 import k18
 import lat41
+import lat42
 
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 HEX = r"0x[0-9a-f]+"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 PATTERNS = {
@@ -30,7 +31,7 @@ PATTERNS = {
     "20A": (rf"RDM PID ({HEX}) cc=({HEX}) size=(\d+) reason=(\S+) request_age_us=(-?\d+)",
             "pid cc size reason age_us"),
     "LOOP_WARN": (r"dmx took a long time for an operation \((\d+) ms\)", "duration_ms"),
-    "CTL": (r"RDMCTL (.+?): ret=(-?\d+) (NONE|NACK|ACK_TIMER|ACK_OVERFLOW|ACK)\b", "command ret result"),
+    "CTL": (r"RDMCTL (.+?): ret=(-?\d+) (NONE|INVALID|NACK|ACK_TIMER|ACK_OVERFLOW|ACK)\b", "command ret result"),
     "RDM": (r"MESS RDM: requests (\d+), answered (\d+), not answered (\d+).*?max (\d+) us.*?wait max (\d+) us.*?sent max (\d+) us",
             "requests answered unanswered max_task max_mutex max_back"),
     "RDM2": (r"MESS RDM2 #(\d+): to A (\d+), to A not answered (\d+) \(no handler (\d+)\)",
@@ -44,6 +45,9 @@ RULES = [(k, re.compile(p, re.I), names.split()) for k,(p,names) in PATTERNS.ite
 
 
 def parse(line):
+    extra = lat42.functional(line)
+    if extra:
+        return extra
     extra = k18.parse(line)
     if extra:
         return extra
@@ -152,6 +156,8 @@ def read(path, meter_rows=(), association_checks=()):
                     notes.append(f"L{i} unknown format")
                 continue
             d.update(source=path.name, line=i, raw=line)
+            stamp = re.match(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+)", line)
+            if stamp: d["log_time"] = stamp[1]
             d["legacy_epoch"] = epoch
             if context is not None:
                 for key in ("segment", "build", "cfg", "phase"):
@@ -329,6 +335,8 @@ def analyze(paths, out, official_window=None, metadata=None):
         out/"latency_totals.csv",
         [lat41.HEADER] + lat41.totals(events),
     )
+    for name, rows in lat42.tables(events).items():
+        save(out/name, rows)
     trace, trace_checks = k18.trace_rows(events)
     if trace:
         save(out/"trace.csv", [["source","snapshot","request","core","index","cycle32","delta_cycles","event","payload28","word","relative_to_core_snapshot_us_at_240mhz","estimated_device_time_us","calibration_sample_width_us"]]+trace)
@@ -359,6 +367,7 @@ Ontbrekende records of onvolledige vensters kunnen aantallen vertekenen.</p>"""
         "Do not add their counts. Use stats_segments.csv "
         "and latency_totals.csv for segment comparisons.</p>"
     )
+    report += "<h2>LAT 0.4.2 outcome tables</h2><p>See response_outcomes.csv, response_failures.csv, deadline_events.csv and controller_outcomes.csv. Observed NO and NONE are not inferred wire losses. Deadline observations from different parser families may overlap. Interrupted captures are excluded from these new tables only.</p>"
     report += k14.report(events, table, stats)
     report += k18.report(events, table)
     if trace:
@@ -445,7 +454,7 @@ if __name__ == "__main__":
         cli.error("Supply either --demo or input files")
     paths = sorted(Path(__file__).resolve().with_name("demo").glob("*.txt")) if args.demo else args.files
     try:
-        if any(p.resolve() in {(args.out/q).resolve() for q in ["events.csv","stats.csv","checks.csv","report.html","trace.csv","task_intervals.csv","interrupt_intervals.csv","combined_intervals.csv","stats_segments.csv","coverage.csv","latency_totals.csv"]} for p in paths):
+        if any(p.resolve() in {(args.out/q).resolve() for q in ["events.csv","stats.csv","checks.csv","report.html","trace.csv","task_intervals.csv","interrupt_intervals.csv","combined_intervals.csv","stats_segments.csv","coverage.csv","latency_totals.csv"] + lat42.OUTPUTS} for p in paths):
             cli.error("Output would overwrite input")
         if not analyze(paths,args.out,args.official_window,args.metadata):
             raise SystemExit(2)
