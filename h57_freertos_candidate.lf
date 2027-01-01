@@ -1,0 +1,18 @@
+[mapping:h57_freertos_candidate]
+archive: libfreertos.a
+entries:
+    queue:xQueueSemaphoreTake (noflash_text)
+    queue:xQueueTakeMutexRecursive (noflash_text)
+    queue:xQueueGiveMutexRecursive (noflash_text)
+    queue:xQueueGenericSend (noflash_text)
+    tasks:xTaskPriorityInherit (noflash_text)
+    tasks:xTaskPriorityDisinherit (noflash_text)
+    tasks:pvTaskIncrementMutexHeldCount (noflash_text)
+    tasks:xTaskGetCurrentTaskHandle (noflash_text)
+    tasks:vTaskPlaceOnEventList (noflash_text)
+    tasks:prvAddCurrentTaskToDelayedList (noflash_text)
+    tasks:vTaskInternalSetTimeOutState (noflash_text)
+    tasks:vTaskSetTimeOutState (noflash_text)
+    tasks:xTaskCheckForTimeOut (noflash_text)
+    tasks:xTaskGenericNotifyWait (noflash_text)
+    list:vListInsert (noflash_text)

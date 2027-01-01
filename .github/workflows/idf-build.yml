@@ -1,0 +1,239 @@
+
+name: H58 RC5 Historical Smoke Build
+
+on:
+  push:
+    branches:
+      - validation/h58-rc5-smoke-r8
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ESP-IDF 5.4.3 - ${{ matrix.target }} - trace ${{ matrix.depth }}
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        depth: [0, 1, 32, 64]
+        target:
+          - esp32
+          - esp32c3
+          - esp32s3
+          - esp32c6
+          - esp32h2
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Verify RC5 inputs and approved commit before the build
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sha256sum --strict --check .github/h58-inputs.sha256
+          test ! -e tests/idf_build/sdkconfig.defaults
+          test ! -e tests/idf_build/sdkconfig
+          test ! -e tests/idf_build/build
+
+      - name: Select trace depth (leave production defaults intact at zero)
+        if: matrix.depth != 0
+        working-directory: tests/idf_build
+        run: echo "CONFIG_DMX_RDM_TRACE_DEPTH=${{ matrix.depth }}" >> sdkconfig.defaults
+
+      - name: Build ESP-DMX component
+        uses: espressif/esp-idf-ci-action@9d38657f3d789ca759b2b37aaf5ceffbc42c4f0d
+        with:
+          esp_idf_docker_image: espressif/idf@sha256
+          esp_idf_version: 'e5097416b555d549cca067f39b8b6ad5a5fccb8e83b10a80def6fb847553df6a'
+          command: idf.py --version && git -C "$IDF_PATH" rev-parse HEAD && idf.py build
+          target: ${{ matrix.target }}
+          path: tests/idf_build
+
+      - name: Install ELF inspection dependency
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r .github/h58-elftools.txt
+
+      - name: Verify linked trace configuration, sizes and ISR placement
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          DEPTH: ${{ matrix.depth }}
+        run: |
+          python - <<'PY'
+          import os
+          import sys
+          import struct
+          from pathlib import Path
+          from elftools.elf.elffile import ELFFile
+          from elftools.elf.sections import SymbolTableSection
+
+          build_dir = Path("tests/idf_build/build")
+
+          # Require exactly one final linked ELF file
+          elf_candidates = list(build_dir.glob("*.elf"))
+          if len(elf_candidates) == 0:
+              print("ERROR: Final ELF file not found in build directory")
+              print(f"       Expected *.elf in {build_dir}")
+              sys.exit(1)
+          elif len(elf_candidates) > 1:
+              print("ERROR: Multiple ELF files found in build directory (expected exactly one)")
+              for elf_file in sorted(elf_candidates):
+                  print(f"       {elf_file}")
+              sys.exit(1)
+
+          elf_path = elf_candidates[0]
+
+          print(f"Target: {os.environ['TARGET']}")
+          print(f"Inspecting linked ELF: {elf_path.name}")
+          print()
+
+          with elf_path.open("rb") as f:
+              elf = ELFFile(f)
+
+              symbols = {}
+              layout = None
+              for section in elf.iter_sections():
+                  if not isinstance(section, SymbolTableSection):
+                      continue
+
+                  for symbol in section.iter_symbols():
+                      name = symbol.name
+                      if not name:
+                          continue
+
+                      index = symbol["st_shndx"]
+                      if isinstance(index, int):
+                          section_name = elf.get_section(index).name
+                      else:
+                          section_name = str(index)
+
+                      symbols[name] = section_name
+                      if name == "dmx_ci_layout" and isinstance(index, int):
+                          source = elf.get_section(index)
+                          offset = symbol["st_value"] - source["sh_addr"]
+                          layout = struct.unpack_from(
+                              "<4I" if elf.little_endian else ">4I", source.data(), offset
+                          )
+
+              expected = int(os.environ["DEPTH"])
+              if layout is None or layout[0] != expected:
+                  sys.exit(f"Trace configuration mismatch: expected {expected}, got {layout}")
+              depth, driver, record, storage = layout
+              if ("rdm_response_trace_pop" in symbols) != bool(depth):
+                  sys.exit("Trace API link mismatch")
+              if not all(name in symbols for name in ("dmx_driver_install", "rdm_send_response")):
+                  sys.exit("Driver or responder discarded by linker")
+              if depth == 0 and (record or storage):
+                  sys.exit("Unexpected trace storage in default build")
+              if depth and (not record or storage < depth * record or storage >= driver):
+                  sys.exit("Inconsistent trace storage")
+              report = (f"{os.environ['TARGET']} depth={depth}, driver={driver} B, "
+                        f"record={record} B, trace storage={storage} B per port")
+              print(report)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                  print(report, file=summary)
+
+              # Three mandatory public RX pool ISR entry points
+              mandatory_isr_functions = [
+                  "dmx_uart_isr",
+                  "dmx_rx_pool_reserve_isr",
+                  "dmx_rx_pool_publish_isr",
+                  "dmx_rx_pool_abort_active_isr",
+              ]
+
+              # Static helper functions - each remaining symbol must be in IRAM
+              helper_functions = [
+                  "pool_is_initialized",
+                  "kind_is_valid",
+                  "start_code_is_rdm",
+                  "free_buffer_isr",
+                  "count_drop",
+                  "ring_push",
+                  "reserve_index",
+              ]
+
+              print("=== Mandatory: Public RX pool ISR entry points ===")
+              mandatory_verified = True
+              for func in mandatory_isr_functions:
+                  if func in symbols:
+                      section = symbols[func]
+                      in_iram = section.startswith(".iram")
+                      if in_iram:
+                          print(f"{func:40} ✓ {section}")
+                      else:
+                          print(f"{func:40} ✗ {section}")
+                          mandatory_verified = False
+                  else:
+                      print(f"{func:40} ✗ MISSING (not in ELF)")
+                      mandatory_verified = False
+
+              print()
+              print("=== Helper functions (may be inlined, but each remaining")
+              print("    symbol must be in IRAM) ===")
+              helper_in_iram = True
+              for func in helper_functions:
+                  if func in symbols:
+                      section = symbols[func]
+                      in_iram = section.startswith(".iram")
+                      if in_iram:
+                          print(f"{func:40} {section}")
+                      else:
+                          print(f"{func:40} {section} (WARNING: not in IRAM)")
+                          helper_in_iram = False
+                  else:
+                      print(f"{func:40} (inlined)")
+
+              print()
+              if not mandatory_verified:
+                  print("FAIL: Some mandatory RX pool ISR entry points are missing")
+                  print("      or not in IRAM sections")
+                  sys.exit(1)
+
+              if not helper_in_iram:
+                  print("FAIL: Some helper functions are present but not in IRAM")
+                  sys.exit(1)
+
+              print("PASS: All mandatory RX pool ISR functions in IRAM")
+              print("      (helpers either inlined or in IRAM)")
+              sys.exit(0)
+          PY
+
+      - name: Record effective configuration and reverify RC5 input bytes
+        if: ${{ always() && !cancelled() }}
+        shell: bash
+        env:
+          DEPTH: ${{ matrix.depth }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          sha256sum --strict --check .github/h58-inputs.sha256
+          mkdir -p h58-evidence
+          git rev-parse HEAD > h58-evidence/commit.txt
+          sha256sum .github/workflows/idf-build.yml .github/h58-inputs.sha256 > h58-evidence/workflow.sha256
+          printf 'target=%s\ntrace=%s\n' "$TARGET" "$DEPTH" > h58-evidence/profile.txt
+          if [ "$DEPTH" -ne 0 ]; then
+            printf 'CONFIG_DMX_RDM_TRACE_DEPTH=%s\n' "$DEPTH" | cmp - tests/idf_build/sdkconfig.defaults
+            cp tests/idf_build/sdkconfig.defaults h58-evidence/
+          else
+            test ! -e tests/idf_build/sdkconfig.defaults
+          fi
+          if [ -f tests/idf_build/sdkconfig ]; then
+            cp tests/idf_build/sdkconfig h58-evidence/
+          fi
+
+      - name: Upload ESP-IDF build artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: esp-idf-elf-${{ matrix.target }}-trace-${{ matrix.depth }}
+          path: |
+            tests/idf_build/build/*.elf
+            tests/idf_build/build/*.map
+            tests/idf_build/build/config/sdkconfig.h
+            h58-evidence/
+          if-no-files-found: error
+          retention-days: 30
