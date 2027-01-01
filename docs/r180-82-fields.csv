@@ -1,0 +1,12 @@
+checkpoint,requirement,acceptance,validation
+r1.80,Read-only interface identity and snapshot freshness,Disconnect and unassigned IPv4 omit current address; reconnect publishes only selected owner,r138_adapters.py and native-network dispatch
+r1.80,Network startup and shutdown,Startup seed; late event and refresh rejected on close; borrowed data immutable,r138_adapters.py and configured selection
+r1.80,Durable deferred mutation,Retain existing completion and mutation fence,r1.74 and r1.77 evidence
+r1.80,Generic writable settings,No advertisement without exclusive persistent product owner,r138-on and r138-off generation
+r1.81,Reservation and lifecycle,Flash begin failure with confirmed abort releases lock; owner destruction with live reservation quarantines;r138 owner must reject new admission after shutdown,r138_adapters.py and ESPHome OTA host
+r1.81,Other platforms and ordinary OTA,No shared backend or factory surface changed,ESPHome OTA host and source inspection
+r1.81,Wire firmware activation,Unauthenticated or unsupported wire activation remains unavailable,r1.78 evidence and release selection
+r1.82,Native API per-request response,Distinct API call context and internal token; bounded delivery and explicit busy rejection,r182-api-response actual code generation and existing API host tests
+r1.82,Inventory lifetime,Rejection cannot replace active continuation; shutdown cancels once; quarantine requires proof,r138_adapters.py
+r1.82,Upstream RDM proxy,No implicit proxy or new transport,r1.79 boundary and feature selection
+all,Release and optimization preservation,OFF excludes later sources and symbols; no modifications to protected timing paths,Compiled GCC and Clang isolation and source diff

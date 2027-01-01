@@ -1,0 +1,9 @@
+checkpoint,scope,owner_or_public_api,verification,remaining
+r1.97,asynchronous admission,v51_owner_submit and v51_tx_take,r1.96 carry-forward and r1.97 native adapter fixture,physical legacy TX deadline
+r1.97,non-blocking wire execution,rdm_send_request_impl uses task-bound waits,source trace and prior H56 H57,design event delivery and lifetime transfer then target test
+r1.97,optional immediate GET retry,ESPHome immediate_get_retries,portable sanitizer adapter and YAML defaults positive negative,physical clean loss and timeout classification
+r1.97,diagnostics,transaction_status and set_transaction_stats,adapter exact exhausted state and counters,external timing correlation
+r1.97,standard subdevice address,standalone real personality and native registry,existing packed responder evidence and source syntax check,ESPHome alias authority and ALL_CALL approval
+r1.97,FTC INITIATE SET decoder,ftc_decode_initiate_set,GCC Clang portable fixtures,INITIATE ACK layout and authenticated ingress
+r1.97,network mutation and gateway routing,existing durable and route-ticket owners,r1.90-93 evidence unchanged,product interfaces and physical validation
+r1.98,six preliminary source candidates,profiles.cmake and existing IDF component manifests,member checksums host selection and code generation,target builds and approved baseline reconciliation excluded

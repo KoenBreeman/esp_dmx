@@ -1,0 +1,17 @@
+31791f272011f2306e7a14f3c4d11dfba17a4c7b993df30dfa8819e76383c15d  ..\esp_dmx\roadmap\00_project\ESP-DMX_ESPHome_overdracht_roadmap_v5-next_r1.90-93.md
+7c2e8002bfa7515f1b78bc7cd4ced5506f18d7d9da25fc572b4d1a7ee80995ba  ..\esp_dmx\roadmap\00_project\ESP-DMX_projectstatus_v5-next_r1.90-93.md
+219edee4598fbe8f00d111c3545bc27862e2960445321a123c2565561c45ed94  ..\esp_dmx\roadmap\00_project\ESP-DMX_roadmap_v5-next_r1.90-93.md
+c3a67467f04a8062cbdc83c742c5223b4e0c3eebafe14c709dfedfcf33f817c8  docs\r1.93.md
+fbc349b70cfebc8414136ec2d5e448dab35e3849851db16c7387cfdff6086cb8  docs\r190-93-api.md
+e5652850a34ac37bc75612561a52cf9a081c1d1be8ae5be45660d7eccafd0097  docs\r190-93-campaign02-snapshot.md
+2691efbd4424d89f00f76e2564774288c1473951d2e3404a89dcea7e1b5f5fce  docs\r190-93-closure.csv
+e027cf8ebf80d6dcdacced8a4dbd1c440e2436fb1868ec851db4061cb67bb787  docs\r190-93-evidence\.gitignore
+9c2943a3614b5a0a5b96727338db4356a2cd783cfa7c12bd638d64a5fdf1c120  docs\r190-93-evidence\isolation-clang.log
+8d3ce5ff8973f8942342785cdf7c6f2d1c903377910ebae96232e0442caf93b5  docs\r190-93-evidence\isolation-driver.log
+2d5a07621ca40027d4459a58e0e163894fcccdb198bd74fc8962b72b34e9ffc9  docs\r190-93-evidence\isolation-gcc.log
+e0ad0821892076dcae29971344047beb7f426538b451c96565c0497ef08a1a2f  docs\r190-93-evidence\r1.93-sources.tar.gz
+00907117a9c1044ce566b6a4fa2ea6f8005686517b8b6f072aa9bf984f3f9756  docs\r190-93-evidence\yaml.log
+e831d587f6f6bfdfc1e4359fc1840843f65a6e0d28c2501131b19f1c3a50a499  docs\r190-93-evidence\yaml-ethernet-final.log
+f0755691b2d73d333e71f43bdf70ceae2c7a18a432795bb07fb59d6f702a4822  docs\r190-93-protocol.csv
+d243d174c73217410eac30170a2c40e60daeb39a2f7ea9d7ccfd279cd73f3af4  docs\r190-93-validate.sh
+fd50ff747fb7a2952fa2a2be91733595240409446dee8010f5ca2e0359bea57d  docs\r190-93-validation.md

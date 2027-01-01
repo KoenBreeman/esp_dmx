@@ -1,0 +1,20 @@
+set(_r198_v51 SESSION OWNER STATUS PML DIAGNOSTICS METADATA CONTROLS)
+set(_r198_v52 NETWORK NETWORK_SET FIXTURE)
+set(_r198_v53 TRANSFER_CORE)
+set(_r198_v54 INVENTORY_CORE NATIVE_INVENTORY PROPERTIES NATIVE_PROPERTIES CONTROLLER_INVENTORY NATIVE_POLICY)
+
+if(NOT R198_PROFILE MATCHES "^(v51|controller|v52|v53|v54|combined)$")
+  message(FATAL_ERROR "Select R198_PROFILE: v51, controller, v52, v53, v54 or combined")
+endif()
+
+foreach(release IN ITEMS v51 v52 v53 v54)
+  string(TOUPPER "${release}" prefix)
+  foreach(feature IN LISTS _r198_${release})
+    set(enabled OFF)
+    if(R198_PROFILE STREQUAL "${release}" OR R198_PROFILE STREQUAL "combined" OR
+       (release STREQUAL "v51" AND R198_PROFILE MATCHES "^(controller|v52|v54)$"))
+      set(enabled ON)
+    endif()
+    set("ESP_DMX_ENABLE_${prefix}_${feature}" "${enabled}" CACHE BOOL "r1.98 source selection" FORCE)
+  endforeach()
+endforeach()

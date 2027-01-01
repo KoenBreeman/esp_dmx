@@ -1,0 +1,9 @@
+checkpoint,requirement,acceptance,validation
+r1.83,Registered network provider removal,Wrong owner and pending token rejected; completed reply and unrelated PID retained; replacement provider allowed,native-network GCC/Clang
+r1.83,Standalone durable completion and recovery,Uncertain finalization cannot ACK success or reopen without exact owner proof,standalone_contracts GCC/Clang
+r1.83,ESPHome compatibility,Existing commissioned boundary and read-only YAML unchanged,r174_mutation_boundary and r138-on/off generation
+r1.84,Standalone firmware lifecycle,Exact caller progress; terminal recovery classification; close prevents readmission,standalone_contracts GCC/Clang
+r1.84,ESPHome lifecycle reuse,Backend exclusion remains through uncertainty; no shared OTA changes,r138_adapters and ESPHome OTA host
+r1.85,Standalone gateway transport owner,Wrong endpoint and full slot retain no extra pin; cancellation requires collection; proof and backpressure preserve ownership,standalone_contracts GCC/Clang
+r1.85,ESPHome configured API,Configured per-call route uses same ticket and preserves bounded admission and terminal semantics,r138_adapters and r182-api-response code generation
+all,Selection and performance preservation,Optional sources and actual linkage verified; no change to protected timing paths,Compiled release-isolation profiles

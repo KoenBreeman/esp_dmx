@@ -1,0 +1,8 @@
+checkpoint,requirement,production path,evidence,remaining dependency
+r1.74,Live grant after durable admission and owner reservation,DMXNetworkMutation service and v52_apply_run_guarded,r174_mutation_boundary,Commissioned interface settings and authorization owner
+r1.74,Read registration and confirmed deferred dispatch,rdm_v52_register_network and rdm_send_response,native-network read_only and writable,Physical network mutation and power-loss validation
+r1.74,Exact recovery proof after retained journal outcome,DMXNetworkProduct recover,r174_mutation_boundary,Target NVS and real owner readback
+r1.75,Failed durable begin cannot reuse old principal,v53_product_begin and DMXUploadSession progress,r138_adapters,Real authenticated ingress and boot proof
+r1.75,No unsupported wire activation,Existing opt-in OTA provider and disabled FTC admission,r138_adapters and isolation,Commissioned image policy and target OTA
+r1.76,Publish a correlated read or reconcile quarantine without losing pin,DMXStaticController admit_read and publish_read,r138_adapters,Product upstream ingress and late-response proof
+r1.76,No later-release leakage or timing changes,CMake selection and native host objects,r1.67cd isolation stage,Final IDF layout and physical arbitration

@@ -1,0 +1,13 @@
+id,requirement,status,evidence,remaining
+I01,Bounded operation ownership,HOST_VALIDATED,Production SET guard and queue-exhaustion tests,Target memory and load
+I02,Identity and generation,HOST_VALIDATED,Disable and reopen rejects old generation; component rejects duplicate or stale confirmation,Physical lifecycle and reinstall race tests
+I03,Admission and reservation,HOST_VALIDATED,Registered SET reserves owner and queue; failed ACK_TIMER does not start work,Physical turnaround
+I04,Application confirmation,HOST_VALIDATED,Linked ESPHome asynchronous confirmation and confirmed OFF; reject and uncertain cases,Product output and recovery policies
+I05,Deferred unicast,HOST_VALIDATED,Committed registered GET and queued ACK/NACK; revoked response on subdevice removal,Target bus behavior
+I06,Broadcast and ALL,HOST_VALIDATED_WITH_LIMIT,Answerless root and ALL admission; no partial reservation; unicast ALL returns ALL_CALL_SET_FAIL,Atomic application batch contract for successful unicast ALL if required
+I07,Timeout,HOST_VALIDATED,Registered 0x1050 SET; zero boundary and clock regression; linked scheduler drives expiry,Hardware clock and turnaround
+I08,OFF notification,HOST_VALIDATED,Full queue retains event and blocks ON; recovery publishes OFF once,Target queue saturation and transport
+I09,Lifecycle,PARTIAL,Real extracted disable/enable; live removal; ESPHome scheduler shutdown,Target driver delete and platform lifecycle without pending H59 reimplementation
+I10,Legacy and disabled,HOST_VALIDATED,Legacy registered GET/SET works with controls on and off,Target cost not measured
+I11,ESPHome integration,HOST_VALIDATED_WITH_LIMIT,Real component action scheduler and native wire fixture linked; default host and YAML validation,C++ opt-in only; real product action integration
+I12,Target validation,PENDING,None,Firmware hardware and measured optimization preservation

@@ -1,0 +1,38 @@
+substitutions:
+  board: esp32-s3-devkitc-1
+  tx: GPIO17
+  rx: GPIO18
+  rts: GPIO16
+  esp_dmx_source: "../.."
+
+esphome:
+  name: r195-responder
+esp32:
+  board: ${board}
+  framework:
+    type: esp-idf
+    components:
+      - name: esp_dmx
+        path: ${esp_dmx_source}
+logger:
+dmx:
+  id: bench_responder
+  mode: rx
+  tx_pin: ${tx}
+  rx_pin: ${rx}
+  rts_pin: ${rts}
+  rdm: true
+sensor:
+  - platform: dmx
+    dmx_id: bench_responder
+    name: Bench byte
+    dynamic_channel:
+      name: Bench byte address
+      initial_value: 1
+  - platform: dmx
+    dmx_id: bench_responder
+    name: Bench word
+    resolution: 16
+    dynamic_channel:
+      name: Bench word address
+      initial_value: 3

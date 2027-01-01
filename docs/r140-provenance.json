@@ -1,0 +1,68 @@
+{
+  "atom-off": {
+    "config_hash": "bb45748fb91995c4b5a86ca021d50a134a89ee6092ea4b60d8526cd4f47d11ac",
+    "dmx_calls": [
+      "dmx_bus->set_rdm_enabled(true);"
+    ],
+    "project_link": [
+      "[877/883] Linking CXX executable dmx-r140-aeb069af8b-atom-off.elf"
+    ],
+    "same_elf_as_previous": false,
+    "same_memory": true,
+    "same_flags": true,
+    "same_selection": true,
+    "target": [
+      "#define CONFIG_IDF_TARGET \"esp32\""
+    ]
+  },
+  "atom-on": {
+    "config_hash": "ed3b6ed66f617e4f4f8e6124f75244f8b913c1b43feb035b9493803ef33080dd",
+    "dmx_calls": [
+      "dmx_bus->set_rdm_enabled(true);",
+      "dmx_bus->set_rdm_network(false, 1, 71, \"WiFi STA\", 1000);"
+    ],
+    "project_link": [
+      "[891/897] Linking CXX executable dmx-r140-aeb069af8b-atom-on.elf"
+    ],
+    "same_elf_as_previous": false,
+    "same_memory": true,
+    "same_flags": true,
+    "same_selection": true,
+    "target": [
+      "#define CONFIG_IDF_TARGET \"esp32\""
+    ]
+  },
+  "s3-off": {
+    "config_hash": "9fbb855aad7aaf582d8c0b6f801aa479cacf786d4c110ec3618b361619c61c92",
+    "dmx_calls": [
+      "dmx_bus->set_rdm_enabled(true);"
+    ],
+    "project_link": [
+      "[924/930] Linking CXX executable dmx-r140-aeb069af8b-s3-off.elf"
+    ],
+    "same_elf_as_previous": false,
+    "same_memory": true,
+    "same_flags": true,
+    "same_selection": true,
+    "target": [
+      "#define CONFIG_IDF_TARGET \"esp32s3\""
+    ]
+  },
+  "s3-on": {
+    "config_hash": "fc214f10e8067944adcc647f639288fff3338b6934b2308db3ca3ac8ef8a2028",
+    "dmx_calls": [
+      "dmx_bus->set_rdm_enabled(true);",
+      "dmx_bus->set_rdm_network(false, 1, 71, \"WiFi STA\", 1000);"
+    ],
+    "project_link": [
+      "[938/944] Linking CXX executable dmx-r140-aeb069af8b-s3-on.elf"
+    ],
+    "same_elf_as_previous": false,
+    "same_memory": true,
+    "same_flags": true,
+    "same_selection": true,
+    "target": [
+      "#define CONFIG_IDF_TARGET \"esp32s3\""
+    ]
+  }
+}

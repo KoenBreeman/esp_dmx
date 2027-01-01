@@ -1,0 +1,7 @@
+checkpoint,requirement,production owner path,targeted evidence,remaining dependency
+r1.77,Read at setup even if interface is already connected,DMXNetworkService install with STA or Ethernet owner,Existing later-feature YAML and snapshot adapter,Target startup and interfaces
+r1.77,Event driven durable mutation and close at shutdown,DMXComponent RDM completion service and DMXNetworkMutation close,Durable product fixture with READY cancellation and native ESPHome host,Commissioned live settings owner and power-loss readback
+r1.78,Single real OTA exclusion while reserving,UpdateLock acquire_with_reservation and IDFOTABackend begin_with_reservation,Real UpdateLock host test and OTA provider contention,Target IDF backend and authenticated product owner
+r1.78,No abort or activation retry after ambiguous durability,DMXUploadSession and DMXOTAProvider,Adapter tests for failed reservation abort and activation,Image policy and confirmed target boot
+r1.79,Use configured endpoint and correlate terminal read,DMXStaticController forward_read and native API YAML,Configured path generation and adapter ingress assertions,Native API end-to-end target and upstream wire owner
+r1.79,Cancel and retain unresolved slot without duplicate publication,DMXComponent shutdown and DMXStaticController close_gateway,Configured owner success timeout proof and cancellation tests,Physical late-response proof

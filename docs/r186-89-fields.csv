@@ -1,0 +1,9 @@
+checkpoint,reference,requirement,implementation,evidence,remaining
+r1.86,E1.37-2 sections 4.1-4.7,One bounded interface list and correct selector NACK,network_native.inc v52_network_get and rdm_v52_owner.c v52_snapshot_get,native-network read-only and writable GCC/Clang,Target wire verification
+r1.86,E1.37-2 section 4.12,DNS selector range and malformed PDL,rdm_v52_ipv4.c and rdm_v52_owner.c,native-network DNS selectors GCC/Clang,Target wire verification
+r1.86,E1.37-2 sections 4.7-4.14 and local owner contract,Preserve exact admission token and durable result through shutdown,rdm_v52_unregister_network and v52_apply_run_guarded,native-network and standalone_contracts plus r1.83 durable evidence,ESPHome exclusive durable settings owner for SET
+r1.87,E1.37-4 sections 5.6 and 13.3-13.4,Abort-only local recovery without transfer replay,rdm_v53_transfer.c v53_product_recover_abort,standalone_contracts GCC/Clang,Target durable proof and power-loss validation
+r1.87,E1.37-4 sections 8.7-8.8 and 13.3,FTC wire status and confirmed response before activation,Wire operations disabled,Prior ESPHome OTA proof and current host/configuration rerun,Authenticated FTC ingress and responder status/dispatch plus activation sequencing
+r1.88,E1.37-7 sections 6.1-6.2 and 6.12-6.13,Immutable published inventory and change numbers,rdm_v54_pinned.h v54_publish_inventory,standalone_contracts GCC/Clang plus prior paging evidence,Physical publication and downstream timing
+r1.88,Local transport owner contract,Route identity and terminal publication,v54_admit_route and v54_collect_route,standalone_contracts and ESPHome per-call code generation,Upstream wire endpoint and original-request response owner
+r1.89,Production source selection and optimization contract,Disabled and independent release selection with combined support,CMakeLists.txt and release-isolation probes,GCC/Clang compiled profiles with raw symbols,Approved baseline reconciliation and target timing/code size

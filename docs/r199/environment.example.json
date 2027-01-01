@@ -1,0 +1,22 @@
+{
+  "environments": {
+    "esphome": {
+      "synology_esphome": "2026.12.2",
+      "image_id": "",
+      "idf_path": "/absolute/existing/esp-idf-6.1.1",
+      "sdk_manifest": {"path": "pins/idf-6.1.1.sha256", "sha256": ""},
+      "python_packages_sha256": "",
+      "local_component_storage": "/absolute/existing/component-mirror",
+      "tools": {
+        "python": {"path": "/absolute/existing/bin/python", "sha256": ""},
+        "cmake": {"path": "/absolute/existing/bin/cmake", "sha256": ""},
+        "ninja": {"path": "/absolute/existing/bin/ninja", "sha256": ""},
+        "compiler": {
+          "esp32": {"path": "/absolute/existing/bin/xtensa-esp32-elf-gcc", "sha256": ""},
+          "esp32s3": {"path": "/absolute/existing/bin/xtensa-esp32s3-elf-gcc", "sha256": ""}
+        }
+      }
+    }
+  },
+  "locks": {}
+}

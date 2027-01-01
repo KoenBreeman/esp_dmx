@@ -1,0 +1,10 @@
+id,requirement,verification,scope
+C01,Reuse parser checksum result,Native production UART and registered COMMS_STATUS; source scan count,Software plus target cycles pending
+C02,Provider disabled and malformed PDL,Native diagnostics OFF and runtime-disabled fixture with exact-length malformed PDL,Software
+C03,Preserve reset filtering saturation and tail,Native r165 and r166 profiles using actual registered handlers,Host
+D01,Standalone v5.1 selection and later release independence,CMake source/definition inspection and linked portable archive symbols plus generated YAML profiles,Host and generated sources
+D02,Accept safely supported Identify ALL,Registered native Identify singleton ACK_TIMER and queued replies; multi-target fails closed,Atomic multi-target success requires product batch owner
+D03,Preserve cancellation and confirmation,Registered lifecycle fixture and linked ESPHome action and scheduler tests,Physical action rollback and teardown pending
+D04,Validate controller lock bounds with context,Real v51 transaction admission in release probe,Caller must provide scoped current context
+D05,Protect disabled paths and timing,Feature-off compiled symbols and native/ESPHome disabled tests; source review,Target sections resources and timing pending
+D06,Keep historical work and baseline contracts,Versioned records immutable source evidence and separate manifests,Baseline reconciliation and release validation pending

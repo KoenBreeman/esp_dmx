@@ -1,0 +1,38 @@
+substitutions:
+  board: esp32-s3-devkitc-1
+  tx: GPIO17
+  rx: GPIO18
+  rts: GPIO16
+  responder_uid: "0001:00000001"
+  responder_sd: "0"
+  esp_dmx_source: "../.."
+  # Bench placeholders: set from observed worst-case native action costs.
+  wire_cost: "40000"
+  discovery_cost: "30000"
+
+esphome:
+  name: r194-controller
+esp32:
+  board: ${board}
+  framework:
+    type: esp-idf
+    components:
+      - name: esp_dmx
+        path: ${esp_dmx_source}
+logger:
+dmx:
+  id: bench_controller
+  mode: tx
+  tx_interval: 60ms
+  tx_pin: ${tx}
+  rx_pin: ${rx}
+  rts_pin: ${rts}
+  rdm_controller:
+    inventory_capacity: 128
+    wire_cost_us: ${wire_cost}
+    discovery_cost_us: ${discovery_cost}
+    entities:
+      - type: address_number
+        name: Bench address
+        uid: ${responder_uid}
+        sub_device: ${responder_sd}

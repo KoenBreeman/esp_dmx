@@ -1,0 +1,561 @@
+{
+  "r141-26478d479a": {
+    "manifest": "c05e57ea230fe5deeba4e1e6c62a756fc4bf24952e6b526f6d6f052bd2d76141",
+    "entries": 249,
+    "differences": []
+  },
+  "20261229T161303Z": {
+    "manifest": "ebbb6307a0f8afcc4703cf808e8bd591c524a94165ed6da91000f8bfde45d009",
+    "entries": 11,
+    "differences": []
+  },
+  "dmx-r141-26478d479a-atom-off": {
+    "reuse": [],
+    "memory": [
+      "\u2502 Flash Code            \u2502       525092 \u2502          \u2502                \u2502               \u2502",
+      "\u2502 Flash Data            \u2502        85816 \u2502          \u2502                \u2502               \u2502",
+      "\u2502 IRAM                  \u2502        83523 \u2502    63.72 \u2502          47549 \u2502        131072 \u2502",
+      "\u2502 DRAM                  \u2502        47215 \u2502    26.12 \u2502         133521 \u2502        180736 \u2502",
+      "Total image size: 710894 bytes (.bin may be padded larger)"
+    ],
+    "CMakeLists.txt": "9d5a98f89e7843b6204cad6ef7c1ca4d1bea8066423feba09c1708034534a8e7",
+    "dependencies.lock": "8bb2a60129047c51162d97b4f23d553af3ada71df186f0be673f0a7886796661",
+    "main.cpp": "b60beb0060ac43340b4c478f80c82f4828a435941a99f343e6e2de9d949c0164",
+    "CMakeCache.txt": "5ce0a510a00b33672fd1dbc542667470fd8f970292a2f69761461bae93a51399",
+    "build.ninja": "41ab289d81b388a45cde121e12e6f872ce8a40c4954d61f37bbf4482da970cfc",
+    "compile_commands.json": "a095700a8e25e335a74a576d039c2a51240528b8705b7ec1cf995d69828d5c44",
+    "libesp_dmx.a": "afbb8e5dffea504afe19dc0a861b87f48b7e8318a707b4a52b4b7ec9876df4cb",
+    "dmx-r141-26478d479a-atom-off.map": "9b2dbb5358b1ba33747b4475f5459600d979bb0bdc155537ef6cb43da9a9c6f7",
+    "dmx-r141-26478d479a-atom-off.elf": "8a3a8cecac7475f0257b274467aa60e263fd1d1c09a227e699d51946fef855dc",
+    "firmware.elf": "8a3a8cecac7475f0257b274467aa60e263fd1d1c09a227e699d51946fef855dc",
+    ".ninja_log": "f23d33482e4e521e5ca730557ff74925e3fd075e82061cf8e83b92b8f93e325a",
+    "deps": [
+      "esp_dmx",
+      "espressif/mdns",
+      "idf"
+    ],
+    "links": [
+      "29602\t34415\t1798561065325786644\tdmx-r141-26478d479a-atom-off.elf\t8027ffd5976dd835"
+    ],
+    "sources": [],
+    "flags": [],
+    "cmake": [],
+    "local": 29,
+    "generated_diffs": [],
+    "elf_functions": [
+      "task_create_pinned_to_core_wrapper",
+      "xTaskCreatePinnedToCore",
+      "xTaskCreateStaticPinnedToCore"
+    ],
+    "archive_map_elf": {
+      "v51_owner_scan_finish": [
+        false,
+        false,
+        false
+      ],
+      "v52_snapshot_get": [
+        false,
+        false,
+        false
+      ],
+      "v53_begin": [
+        false,
+        false,
+        false
+      ],
+      "v54_endpoint_valid": [
+        false,
+        false,
+        false
+      ],
+      "ftc_owner_upload": [
+        false,
+        false,
+        false
+      ],
+      "v54_publish_inventory": [
+        false,
+        false,
+        false
+      ],
+      "v54_pin_inventory": [
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "dmx-r141-26478d479a-atom-on": {
+    "reuse": [],
+    "memory": [
+      "\u2502 Flash Code            \u2502       540096 \u2502          \u2502                \u2502               \u2502",
+      "\u2502 Flash Data            \u2502        90264 \u2502          \u2502                \u2502               \u2502",
+      "\u2502 IRAM                  \u2502        83523 \u2502    63.72 \u2502          47549 \u2502        131072 \u2502",
+      "\u2502 DRAM                  \u2502        47679 \u2502    26.38 \u2502         133057 \u2502        180736 \u2502",
+      "Total image size: 730346 bytes (.bin may be padded larger)"
+    ],
+    "CMakeLists.txt": "78cc17e24c00ed4a9837277b185d2b540c41390fb6e3264e486d9628f0680ce5",
+    "dependencies.lock": "8bb2a60129047c51162d97b4f23d553af3ada71df186f0be673f0a7886796661",
+    "main.cpp": "2f29b20655741a443e21c5f81320610b5b6d0f9a1e2fbe17f9d5bae272cf49b5",
+    "CMakeCache.txt": "592f1080718bd0d0e4b9de1ed973696afdf8d4dc7d58b6a8d61521d8c271eb1f",
+    "build.ninja": "beeca80a638b8c3532e471b407f1e2fa9b83eebb07b9461130ea00b2357c042e",
+    "compile_commands.json": "3fd6d054687fa9a47054b51a3efdd9c194b30732bac820c3246ada2fa587924c",
+    "libesp_dmx.a": "89c20fede95266dafceee7e5ec5b2e1fc409cfca09d6517aa8a45cc27b0e2e97",
+    "dmx-r141-26478d479a-atom-on.map": "eaa8f3a4f0e360b759fcc94ab2358212a0286b32fceccf6d0d6ae203f55a3fa4",
+    "dmx-r141-26478d479a-atom-on.elf": "98d2a0a1781ba71481f44978151952c66f0710c400d5721451f3e0759b02809a",
+    "firmware.elf": "98d2a0a1781ba71481f44978151952c66f0710c400d5721451f3e0759b02809a",
+    ".ninja_log": "10f9067f0d9561c29ce0ac4be0b893d699c2eec7082c5fb6c06da77050bae35d",
+    "deps": [
+      "esp_dmx",
+      "espressif/mdns",
+      "idf"
+    ],
+    "links": [
+      "32188\t37589\t1798560997987064263\tdmx-r141-26478d479a-atom-on.elf\tef2305bc5e6f0e78"
+    ],
+    "sources": [
+      "rdm_v51_discovery.c",
+      "rdm_v51_transaction.c",
+      "rdm_v51_cap_probe.c",
+      "rdm_v51_wire.c",
+      "rdm_v51_shapes.c",
+      "rdm_v51_responder.c",
+      "native_controller.c",
+      "rdm_v51_owner.c",
+      "rdm_v52_ipv4.c",
+      "rdm_v52_owner.c",
+      "rdm_v53_transfer.c",
+      "rdm_v54_inventory.c",
+      "rdm_v54_continuation.c",
+      "rdm_v51_continuation.c"
+    ],
+    "flags": [
+      "-DESP_DMX_V51_CONTROLLER_SESSION",
+      "-DESP_DMX_V51_OWNER",
+      "-DESP_DMX_V51_SESSION",
+      "-DESP_DMX_V52_NETWORK",
+      "-DESP_DMX_V53_OTA",
+      "-DESP_DMX_V54_ROUTE"
+    ],
+    "cmake": [
+      "set(ESP_DMX_ENABLE_V51_OWNER \"ON\")",
+      "set(ESP_DMX_ENABLE_V51_SESSION \"ON\")",
+      "set(ESP_DMX_ENABLE_V52_NETWORK \"ON\")",
+      "set(ESP_DMX_ENABLE_V53_TRANSFER_CORE \"ON\")",
+      "set(ESP_DMX_ENABLE_V54_INVENTORY_CORE \"ON\")"
+    ],
+    "local": 43,
+    "generated_diffs": [],
+    "elf_functions": [
+      "_ZN7esphome3dmx18DMXNetworkSnapshotILj1EE8acquire_EPvP14v52_snapshot_t",
+      "rdm_v51_discover_step",
+      "rdm_v51_label_layout$part$0",
+      "rdm_v51_shape_check",
+      "rdm_v51_tag_page_text_valid",
+      "rdm_v51_text_pid",
+      "rdm_v51_text_valid",
+      "rdm_v51_timer_decode",
+      "rdm_v52_register_network",
+      "task_create_pinned_to_core_wrapper",
+      "v51_disc_complete",
+      "v51_disc_take",
+      "v51_discovery_claim",
+      "v51_discovery_release",
+      "v51_native_disc_action",
+      "v51_native_execute",
+      "v51_owner_scan_finish",
+      "v51_tx_complete",
+      "v51_tx_take",
+      "v52_ipv4_check",
+      "v52_ipv4_shape",
+      "v52_network_get",
+      "v52_snapshot_get",
+      "xTaskCreatePinnedToCore",
+      "xTaskCreateStaticPinnedToCore"
+    ],
+    "archive_map_elf": {
+      "v51_owner_scan_finish": [
+        true,
+        true,
+        true
+      ],
+      "v52_snapshot_get": [
+        true,
+        true,
+        true
+      ],
+      "v53_begin": [
+        true,
+        false,
+        false
+      ],
+      "v54_endpoint_valid": [
+        true,
+        false,
+        false
+      ],
+      "ftc_owner_upload": [
+        false,
+        false,
+        false
+      ],
+      "v54_publish_inventory": [
+        false,
+        false,
+        false
+      ],
+      "v54_pin_inventory": [
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "dmx-r141-26478d479a-s3-gateway": {
+    "reuse": [],
+    "memory": [
+      "\u2502 Flash Code          \u2502       539960 \u2502          \u2502                \u2502               \u2502",
+      "\u2502 DIRAM               \u2502       106907 \u2502    31.28 \u2502         234853 \u2502        341760 \u2502",
+      "\u2502 Flash Data          \u2502        92904 \u2502          \u2502                \u2502               \u2502",
+      "\u2502 IRAM                \u2502        16384 \u2502    100.0 \u2502              0 \u2502         16384 \u2502",
+      "Total image size: 727231 bytes (.bin may be padded larger)"
+    ],
+    "CMakeLists.txt": "4f6db1323b1333af90c964e9b50397e5b77968995d38c56bf70bf679c036f967",
+    "dependencies.lock": "ab9902da7f20bb1acaf8230677345f19f4982043a0924f7472694336699df219",
+    "main.cpp": "7ec8784e93d044e23e41f9d4175456ff1e53e9beccfa346afe30196e49303b51",
+    "CMakeCache.txt": "602dd97a2bbf5dfc7a28e7cee244fe78c75a4ee01115026bdfffd8e44a600b70",
+    "build.ninja": "5e55721d09fcd41e4470395db1cf096f91a4e861eb10b7ac308c90e019ae7d25",
+    "compile_commands.json": "c7d5b154ed8561b955f2d829abe6fee1b3c9599c7e8b5a0dd74b084363a6cebc",
+    "libesp_dmx.a": "a731cdc683ce0577130bf83495dd6292d53809442111ea0a13d0b6bdc48a05b1",
+    "dmx-r141-26478d479a-s3-gateway.map": "2244ecb68dc26d389cd9bb1bef34e7a30e970b851e38d94f1cc8659ce2609f4f",
+    "dmx-r141-26478d479a-s3-gateway.elf": "d155016552fa95d6e193af506f31db2cb32fbede1fe9d06be182c82644935da7",
+    "firmware.elf": "d155016552fa95d6e193af506f31db2cb32fbede1fe9d06be182c82644935da7",
+    ".ninja_log": "963e04b6decd0f6a04cb5e9a9e9d4a3cdce9c7bb46b4d859bec70144c5a0524e",
+    "deps": [
+      "esp_dmx",
+      "espressif/mdns",
+      "idf"
+    ],
+    "links": [
+      "36709\t42531\t1798560859624579970\tdmx-r141-26478d479a-s3-gateway.elf\t7a57d59c13f79148"
+    ],
+    "sources": [
+      "rdm_v51_discovery.c",
+      "rdm_v51_transaction.c",
+      "rdm_v51_cap_probe.c",
+      "rdm_v51_wire.c",
+      "rdm_v51_shapes.c",
+      "rdm_v51_responder.c",
+      "native_controller.c",
+      "rdm_v51_owner.c",
+      "rdm_v52_ipv4.c",
+      "rdm_v52_owner.c",
+      "rdm_v53_transfer.c",
+      "rdm_v54_inventory.c",
+      "rdm_v54_continuation.c",
+      "rdm_v51_continuation.c"
+    ],
+    "flags": [
+      "-DESP_DMX_V51_CONTROLLER_SESSION",
+      "-DESP_DMX_V51_OWNER",
+      "-DESP_DMX_V51_SESSION",
+      "-DESP_DMX_V52_NETWORK",
+      "-DESP_DMX_V53_OTA",
+      "-DESP_DMX_V54_ROUTE"
+    ],
+    "cmake": [
+      "set(ESP_DMX_ENABLE_V51_OWNER \"ON\")",
+      "set(ESP_DMX_ENABLE_V51_SESSION \"ON\")",
+      "set(ESP_DMX_ENABLE_V52_NETWORK \"ON\")",
+      "set(ESP_DMX_ENABLE_V53_TRANSFER_CORE \"ON\")",
+      "set(ESP_DMX_ENABLE_V54_INVENTORY_CORE \"ON\")"
+    ],
+    "local": 43,
+    "generated_diffs": [],
+    "elf_functions": [
+      "_ZN7esphome3dmx13DMXRdmBinding4bindEP11v51_owner_tmmmmPFbPvyttES4_",
+      "_ZN7esphome3dmx13DMXRdmBinding7status_EPv14v51_tx_state_t",
+      "_ZN7esphome3dmx18DMXControllerOwner12publish_scanEjtR12v54_pinned_tPyj",
+      "_ZN7esphome3dmx19DMXStaticController10correlate_EPvPK15v51_tx_action_tPK14v51_tx_reply_t",
+      "_ZN7esphome3dmx19DMXStaticController6queue_EPvPK14v51_tx_reply_t",
+      "_ZN7esphome3dmx19DMXStaticController9validate_EPvPK15v51_tx_action_tPK14v51_tx_reply_t",
+      "rdm_v51_discover_step",
+      "rdm_v51_label_layout$part$0",
+      "rdm_v51_request_flags",
+      "rdm_v51_shape_can_continue",
+      "rdm_v51_shape_check",
+      "rdm_v51_tag_page_text_valid",
+      "rdm_v51_text_pid",
+      "rdm_v51_text_valid",
+      "rdm_v51_timer_decode",
+      "task_create_pinned_to_core_wrapper",
+      "v51_cap_authorize",
+      "v51_caps_request",
+      "v51_caps_reset",
+      "v51_disc_complete",
+      "v51_disc_init",
+      "v51_disc_take",
+      "v51_discovery_claim",
+      "v51_discovery_release",
+      "v51_native_disc_action",
+      "v51_native_execute",
+      "v51_owner_init",
+      "v51_owner_lookup",
+      "v51_owner_scan_begin",
+      "v51_owner_scan_finish",
+      "v51_owner_submit",
+      "v51_tx_complete",
+      "v51_tx_find",
+      "v51_tx_init",
+      "v51_tx_release",
+      "v51_tx_submit",
+      "v51_tx_take",
+      "v52_ipv4_check",
+      "v52_ipv4_shape",
+      "v54_endpoint_valid",
+      "v54_responders_valid",
+      "v54_view_responders",
+      "xTaskCreatePinnedToCore",
+      "xTaskCreateStaticPinnedToCore"
+    ],
+    "archive_map_elf": {
+      "v51_owner_scan_finish": [
+        true,
+        true,
+        true
+      ],
+      "v52_snapshot_get": [
+        true,
+        true,
+        false
+      ],
+      "v53_begin": [
+        true,
+        false,
+        false
+      ],
+      "v54_endpoint_valid": [
+        true,
+        true,
+        true
+      ],
+      "ftc_owner_upload": [
+        false,
+        false,
+        false
+      ],
+      "v54_publish_inventory": [
+        false,
+        false,
+        false
+      ],
+      "v54_pin_inventory": [
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "dmx-r141-26478d479a-s3-off": {
+    "reuse": [],
+    "memory": [
+      "\u2502 Flash Code          \u2502       526520 \u2502          \u2502                \u2502               \u2502",
+      "\u2502 DIRAM               \u2502       106219 \u2502    31.08 \u2502         235541 \u2502        341760 \u2502",
+      "\u2502 Flash Data          \u2502        89560 \u2502          \u2502                \u2502               \u2502",
+      "\u2502 IRAM                \u2502        16384 \u2502    100.0 \u2502              0 \u2502         16384 \u2502",
+      "Total image size: 710447 bytes (.bin may be padded larger)"
+    ],
+    "CMakeLists.txt": "257e6ff64ac0e7a8e52be04408833a6aec43aeef16d7467f0a91ba7d1d6fdb14",
+    "dependencies.lock": "ab9902da7f20bb1acaf8230677345f19f4982043a0924f7472694336699df219",
+    "main.cpp": "48d78827cbb945e4ca13908fc98913e8f5d79654d9456581376e1807842437ec",
+    "CMakeCache.txt": "12a4b24439d159db24c9ccc8d9868b44c0d254c1e888afd27813e93c366f340c",
+    "build.ninja": "1fcfb81462c536a38dbffb1a2f198fe83f27cf29a7fbebda02a75bbecbb8d55e",
+    "compile_commands.json": "d3f20696c18fadbfadae02019e0ffb02bfff7c47fc5b6fc22759fc3309807e5d",
+    "libesp_dmx.a": "7d2165cc9f3dfaf15e7735691911e610c338e9aecd39097bd3e5c7f59c2765e4",
+    "dmx-r141-26478d479a-s3-off.map": "0d3fe74cc8db042d4ed6f0ba3789d87b838a94051c17669e089dc7d372792c90",
+    "dmx-r141-26478d479a-s3-off.elf": "642233d9b59fdc88ee522545aeeb58a6e7f6dd0f99b842fee242c087164f4ca5",
+    "firmware.elf": "642233d9b59fdc88ee522545aeeb58a6e7f6dd0f99b842fee242c087164f4ca5",
+    ".ninja_log": "969bb7e72a689a35f4538e5436d7ca03a27973374d07ec354dbd38ec3259417f",
+    "deps": [
+      "esp_dmx",
+      "espressif/mdns",
+      "idf"
+    ],
+    "links": [
+      "31470\t39210\t1798561137322558995\tdmx-r141-26478d479a-s3-off.elf\t3b60da695c4d580e"
+    ],
+    "sources": [],
+    "flags": [],
+    "cmake": [],
+    "local": 29,
+    "generated_diffs": [],
+    "elf_functions": [
+      "task_create_pinned_to_core_wrapper",
+      "xTaskCreatePinnedToCore",
+      "xTaskCreateStaticPinnedToCore"
+    ],
+    "archive_map_elf": {
+      "v51_owner_scan_finish": [
+        false,
+        false,
+        false
+      ],
+      "v52_snapshot_get": [
+        false,
+        false,
+        false
+      ],
+      "v53_begin": [
+        false,
+        false,
+        false
+      ],
+      "v54_endpoint_valid": [
+        false,
+        false,
+        false
+      ],
+      "ftc_owner_upload": [
+        false,
+        false,
+        false
+      ],
+      "v54_publish_inventory": [
+        false,
+        false,
+        false
+      ],
+      "v54_pin_inventory": [
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "dmx-r141-26478d479a-s3-on": {
+    "reuse": [],
+    "memory": [
+      "\u2502 Flash Code          \u2502       540984 \u2502          \u2502                \u2502               \u2502",
+      "\u2502 DIRAM               \u2502       106683 \u2502    31.22 \u2502         235077 \u2502        341760 \u2502",
+      "\u2502 Flash Data          \u2502        94008 \u2502          \u2502                \u2502               \u2502",
+      "\u2502 IRAM                \u2502        16384 \u2502    100.0 \u2502              0 \u2502         16384 \u2502",
+      "Total image size: 729359 bytes (.bin may be padded larger)"
+    ],
+    "CMakeLists.txt": "07647fb07a104ef3b11d4641fb16ecae9b865d2bb1b84a22f3878ceca437c67f",
+    "dependencies.lock": "ab9902da7f20bb1acaf8230677345f19f4982043a0924f7472694336699df219",
+    "main.cpp": "8764ebc49dba8465903010d312a86b96d644772fa50e83c036c43332e9211726",
+    "CMakeCache.txt": "0c21c8723c7b749ea3af8ee5698d098fb88d2a9cb8b951b077d3b884641af922",
+    "build.ninja": "fce6d070dba5ec369de016221fa0f3571f2d60524f308238d71f9c39b064f041",
+    "compile_commands.json": "78a46a3aa61de9f259fa736cdd8c0d277086ddda7939b9a64d69eef979267d7c",
+    "libesp_dmx.a": "a731cdc683ce0577130bf83495dd6292d53809442111ea0a13d0b6bdc48a05b1",
+    "dmx-r141-26478d479a-s3-on.map": "ab81434decb638754bb376bcc4fd640a3247023bcd235bd7ca45c3ce00932dbd",
+    "dmx-r141-26478d479a-s3-on.elf": "2d73eba3d2b57c76ba71b48f7fec373f47f4a5c94b37e5a308e3557bd5c1291e",
+    "firmware.elf": "2d73eba3d2b57c76ba71b48f7fec373f47f4a5c94b37e5a308e3557bd5c1291e",
+    ".ninja_log": "5300c1d4f3f2ef6a7196db79333557b234e326b81a2fafddbb4fac7579955f4e",
+    "deps": [
+      "esp_dmx",
+      "espressif/mdns",
+      "idf"
+    ],
+    "links": [
+      "30087\t35135\t1798560927919312606\tdmx-r141-26478d479a-s3-on.elf\t95da5899c10fce2b"
+    ],
+    "sources": [
+      "rdm_v51_discovery.c",
+      "rdm_v51_transaction.c",
+      "rdm_v51_cap_probe.c",
+      "rdm_v51_wire.c",
+      "rdm_v51_shapes.c",
+      "rdm_v51_responder.c",
+      "native_controller.c",
+      "rdm_v51_owner.c",
+      "rdm_v52_ipv4.c",
+      "rdm_v52_owner.c",
+      "rdm_v53_transfer.c",
+      "rdm_v54_inventory.c",
+      "rdm_v54_continuation.c",
+      "rdm_v51_continuation.c"
+    ],
+    "flags": [
+      "-DESP_DMX_V51_CONTROLLER_SESSION",
+      "-DESP_DMX_V51_OWNER",
+      "-DESP_DMX_V51_SESSION",
+      "-DESP_DMX_V52_NETWORK",
+      "-DESP_DMX_V53_OTA",
+      "-DESP_DMX_V54_ROUTE"
+    ],
+    "cmake": [
+      "set(ESP_DMX_ENABLE_V51_OWNER \"ON\")",
+      "set(ESP_DMX_ENABLE_V51_SESSION \"ON\")",
+      "set(ESP_DMX_ENABLE_V52_NETWORK \"ON\")",
+      "set(ESP_DMX_ENABLE_V53_TRANSFER_CORE \"ON\")",
+      "set(ESP_DMX_ENABLE_V54_INVENTORY_CORE \"ON\")"
+    ],
+    "local": 43,
+    "generated_diffs": [],
+    "elf_functions": [
+      "_ZN7esphome3dmx18DMXNetworkSnapshotILj1EE8acquire_EPvP14v52_snapshot_t",
+      "rdm_v51_discover_step",
+      "rdm_v51_label_layout$part$0",
+      "rdm_v51_shape_check",
+      "rdm_v51_tag_page_text_valid",
+      "rdm_v51_text_pid",
+      "rdm_v51_text_valid",
+      "rdm_v51_timer_decode",
+      "rdm_v52_register_network",
+      "task_create_pinned_to_core_wrapper",
+      "v51_disc_complete",
+      "v51_disc_take",
+      "v51_discovery_claim",
+      "v51_discovery_release",
+      "v51_native_disc_action",
+      "v51_native_execute",
+      "v51_owner_scan_finish",
+      "v51_tx_complete",
+      "v51_tx_take",
+      "v52_ipv4_check",
+      "v52_ipv4_shape",
+      "v52_network_get",
+      "v52_snapshot_get",
+      "xTaskCreatePinnedToCore",
+      "xTaskCreateStaticPinnedToCore"
+    ],
+    "archive_map_elf": {
+      "v51_owner_scan_finish": [
+        true,
+        true,
+        true
+      ],
+      "v52_snapshot_get": [
+        true,
+        true,
+        true
+      ],
+      "v53_begin": [
+        true,
+        false,
+        false
+      ],
+      "v54_endpoint_valid": [
+        true,
+        false,
+        false
+      ],
+      "ftc_owner_upload": [
+        false,
+        false,
+        false
+      ],
+      "v54_publish_inventory": [
+        false,
+        false,
+        false
+      ],
+      "v54_pin_inventory": [
+        false,
+        false,
+        false
+      ]
+    }
+  }
+}

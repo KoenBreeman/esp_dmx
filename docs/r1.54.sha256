@@ -1,0 +1,6 @@
+cfa5b4a2dd79d447910a70099d62004e88fa24b9e9e965fb4ba119ffbca1fe57  docs/r1.53.sha256
+84adb9c1b0f8d97f014b36bd06fc4ad50fd0aaddc597f15533ed7271432109c2  docs/r1.54.md
+a743d777669652551d981b481c221ce9cfca8c015bee841fdc1d489899e08a2a  tests/r138_adapters.py
+12f05ab1e464baffc104830a985fd9b6ef76ebbb04bfda581e1407736b5063c7  ../ESPHome_fork_v5-next/esphome/components/dmx/dmx.cpp
+ece486f7f65ac7b84feefc0631e25c8a3d6bbce50913b663814c8fecf5e162f1  ../ESPHome_fork_v5-next/esphome/components/dmx/dmx_network_esp32.h
+097b32c7afd74e4efa60c2bca1c97b7df485b704a96095b737499cf00afa072a  ../ESPHome_fork_v5-next/esphome/components/dmx/dmx_network_service.h

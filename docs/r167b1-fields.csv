@@ -1,0 +1,13 @@
+id,requirement,status,evidence,remaining
+I01,Bounded operation ownership,PARTIAL,Three operation state-machine cases under GCC and Clang sanitizers,Bind storage lifetime to actual application and driver
+I02,Identity and generation,PARTIAL,Wrong target stale confirmation generation and counter exhaustion cases,Prove generation allocation across real lifecycle
+I03,Admission and reservation,PARTIAL,Per-target exclusivity bounded slots and token shape checks,Reserve actual response and application resources before action
+I04,Application confirmation,PARTIAL,Success rejection and uncertainty transitions,Connect actual ESPHome action and application-thread confirmation
+I05,Deferred unicast,PENDING,Existing generic queue only,Atomic state and response ownership with revoked-token handling
+I06,Broadcast and ALL,PENDING,Operation kind stores answerless broadcast only,Registered dispatch and standard-conformant all-subdevice behavior
+I07,Timeout,PENDING,Expiry kind rejects ON,Clock scheduler bank registration and confirmed OFF execution
+I08,OFF notification,PENDING,None,Exactly-once action and queue recovery
+I09,Lifecycle,PARTIAL,Close cancellation reconciliation and reopen state tests,Connect disable subdevice removal and shutdown without lock-held waits
+I10,Legacy and disabled,PARTIAL,CMake mock confirms owner source not selected with controls OFF,Real feature-off build and behavior validation
+I11,ESPHome integration,PENDING,None,Host action scheduler configuration and lifecycle tests
+I12,Target validation,PENDING,None,Physical output feedback wire timing and lifecycle recovery

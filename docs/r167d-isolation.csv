@@ -1,0 +1,7 @@
+profile,selected extensions,selection and linkage assertion,application evidence
+off,none,No v51-v54 sources definitions or archive symbols,ESPHome r138-off and default host
+51,session owner status PML diagnostics metadata controls,No v52-v54 sources definitions or symbols; later shapes unavailable,Standalone r167d YAML generation and linked Identify host
+52,v51 prerequisites plus fixture network and mutation,v52 archive symbols and network shape only; v53-v54 absent,Legacy r138-on generation covers read-only network
+53,transfer core,Standalone v53 archive; v51 v52 and v54 absent,Existing opt-in OTA generation retained; no FTC wire or firmware test
+54,v51 prerequisites plus inventory properties controller inventory and native providers,v54 archive and inventory shape; v52-v53 absent,Legacy r138-on route generation retained
+all,explicit combination,All expected archives coexist and the shape/transaction executable links,Historical optional implementation retained

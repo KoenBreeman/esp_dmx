@@ -1,0 +1,147 @@
+{
+  "compile-atom-off.log": "ff3513da1bb6590acda09bd3a77468dba303f40ae411520227fb4ad1dad7af77",
+  "compile-atom-on.log": "52d710c82a6f51b5ade0467a5583853fd850f1a1ffbe1261b7ea755e3a350caa",
+  "compile-s3-off.log": "84f68841eae854a2b9555ede9390491868695125d8b8e8085bb5c0bc44d6afa7",
+  "compile-s3-on.log": "0265315ff18127c91298e4c983b243ab9ae26ba164c64c0b2c8ff314c8c476cb",
+  "config-atom-off.log": "2f7798cfe6f32ef6a00a150760205dfd320ed2f73d1a0952d45bb574b74406ce",
+  "config-atom-on.log": "0bf1c8248ace8adebe37567a833912655c5f68566fd1fd4138946a17c3d6a8c6",
+  "config-s3-off.log": "93db0ec0b50f475a0a20f64711be5b8210bb0b1aabc6cf96e3d2c01fac939ebe",
+  "config-s3-on.log": "15f01356c9a6fcd19b59243a87ea02a9ee1b21ed9d052e4d4b149fc8e8e44b37",
+  "version.log": "5caea809a07b9c2c0a0eb917dfa42d9812912c6a83f9767e810a1e7452bcfd04",
+  "dmx-r138-91e1485753-atom-off": {
+    "CMakeLists.txt": "e9812d8e7e37cf60c33b609d8f184cf1e6795cfc674ede27baae25860b5ea3cf",
+    "main.cpp": "bb8531ee76c469dd0b51dbafe47c03f519aa1eb544c1a55553cb9b34b47f62e7",
+    "esphome.h": "25a22cafb62177cc98becdbee209268e1d64535606c504e032dbe500e71039a6",
+    "CMakeCache.txt": "4fea65e0b3f0e175daf2b08d7e8464bf8dc83151bb8026641779c694a1cb13a5",
+    "build.ninja": "5ea55884e596da0183b97cc14118f26c453de6c81f5111abacc4a14d9856660f",
+    "compile_commands.json": "10153e199e478b4c1833ff262637cf4c9ba811f598be560c8a5aeea629e68ff7",
+    "libesp_dmx.a": "afbb8e5dffea504afe19dc0a861b87f48b7e8318a707b4a52b4b7ec9876df4cb",
+    "dmx-r138-91e1485753-atom-off.map": "97bcbb900a987af23c73f8c19ee5c6ad670b4385f4f1f6d72f63264be6d423b6",
+    "symbols_archive_map": {
+      "v51_owner_scan_finish": [
+        false,
+        false
+      ],
+      "v52_snapshot_get": [
+        false,
+        false
+      ],
+      "v53_begin": [
+        false,
+        false
+      ],
+      "v54_endpoint_valid": [
+        false,
+        false
+      ]
+    }
+  },
+  "dmx-r138-91e1485753-atom-on": {
+    "CMakeLists.txt": "af58a6610ba26a8310fc114f29141cb2e3fa020d210559aac86aabc751f096b5",
+    "main.cpp": "73a3730844f3cf1161649702148d163505a11b566b1e38859e7a433eec1a88f0",
+    "esphome.h": "041bdbce1553e51c146ba38f294410ed5dca4ea6254617e61a57d817d7323cf3",
+    "CMakeCache.txt": "6517bfa3dc431be90362a9c3a65cbc9c9cca79ea5f63fd2fac4f1e2c71dc044d",
+    "build.ninja": "7d97846e263ac0dc3dcae4a0ae68bdfa1a3077c7cad5bcc338edba7c0dfbc1dd",
+    "compile_commands.json": "c19c7de8278318c2fcc4404bf0bc16f7ad21cc280228591051905c42424d3b6e",
+    "libesp_dmx.a": "89c20fede95266dafceee7e5ec5b2e1fc409cfca09d6517aa8a45cc27b0e2e97",
+    "dmx-r138-91e1485753-atom-on.map": "1c84b88cde3209a53770a615527314ab0cf384e12985741fbc5f2e47d81fe35d",
+    "symbols_archive_map": {
+      "v51_owner_scan_finish": [
+        true,
+        true
+      ],
+      "v52_snapshot_get": [
+        true,
+        true
+      ],
+      "v53_begin": [
+        true,
+        false
+      ],
+      "v54_endpoint_valid": [
+        true,
+        false
+      ]
+    },
+    "dmx_controller_owner.h": [
+      "2819b9981ecfea9f4dad60d02c32efa2e9c5a14dabf3ccc0a9026f5c6e102450",
+      "2819b9981ecfea9f4dad60d02c32efa2e9c5a14dabf3ccc0a9026f5c6e102450"
+    ],
+    "dmx_network_esp32.h": [
+      "07438881c07601589832d3e15e8f45df1c817357f4ff5f5e34418c5ca6b9a902",
+      "07438881c07601589832d3e15e8f45df1c817357f4ff5f5e34418c5ca6b9a902"
+    ],
+    "dmx_ota_provider.h": [
+      "0f73845ddf6abe55d2cfb6a4e07ea340f93a94cb94dc27d2618b0426eaf5a655",
+      "0f73845ddf6abe55d2cfb6a4e07ea340f93a94cb94dc27d2618b0426eaf5a655"
+    ]
+  },
+  "dmx-r138-91e1485753-s3-off": {
+    "CMakeLists.txt": "89fedbbbd8997997abae41cd210b7531aa1f1591dac1d37f6cc7c7963944a524",
+    "main.cpp": "33631da069ba057bbe88cf54dcf820123582f027a0027c39dd156a62d62e4543",
+    "esphome.h": "b685cc12ae00ecd3b4a51729150b240112ca0f72ea8128a348ceb7b52bbcccfb",
+    "CMakeCache.txt": "6f42c4d5f4e02b3c6fa7ce3e390039a250641a7a57054b2e00b4bfd67ec1bb91",
+    "build.ninja": "8fa9256c32fad2e4e2b04e503d3ad4cadf3b80dc95bcd9929c8758c6721d6b73",
+    "compile_commands.json": "b7691592bcd37a663766849dffa5ad4ad38cca62276941f1a5015d9b29f4defc",
+    "libesp_dmx.a": "7d2165cc9f3dfaf15e7735691911e610c338e9aecd39097bd3e5c7f59c2765e4",
+    "dmx-r138-91e1485753-s3-off.map": "b349d86bbe46f81578f17f22813f3254dcc79dfac69bc69bbd5b26c1b91e0368",
+    "symbols_archive_map": {
+      "v51_owner_scan_finish": [
+        false,
+        false
+      ],
+      "v52_snapshot_get": [
+        false,
+        false
+      ],
+      "v53_begin": [
+        false,
+        false
+      ],
+      "v54_endpoint_valid": [
+        false,
+        false
+      ]
+    }
+  },
+  "dmx-r138-91e1485753-s3-on": {
+    "CMakeLists.txt": "2782b813e399b84614d9877a86f3375b0268af04951d3d114a47af9b70dc4c8b",
+    "main.cpp": "17916c912d6e82ae51189b4a0722cc648ab7c02da9f60154f5af5668cd52e088",
+    "esphome.h": "041bdbce1553e51c146ba38f294410ed5dca4ea6254617e61a57d817d7323cf3",
+    "CMakeCache.txt": "c637e976251d485297af30ef641ab5c10a727ca682e250a5082629db65c53e04",
+    "build.ninja": "c4b89a92955fa867edc8409155e1b011c61166cdcbbc097e34e950c0a09b012c",
+    "compile_commands.json": "e575ddbc9f22672c2f4444261578e59aaff50a4adf9cf095466c3a907148f8ef",
+    "libesp_dmx.a": "a731cdc683ce0577130bf83495dd6292d53809442111ea0a13d0b6bdc48a05b1",
+    "symbols_archive_map": {
+      "v51_owner_scan_finish": [
+        true,
+        false
+      ],
+      "v52_snapshot_get": [
+        true,
+        false
+      ],
+      "v53_begin": [
+        true,
+        false
+      ],
+      "v54_endpoint_valid": [
+        true,
+        false
+      ]
+    },
+    "dmx_controller_owner.h": [
+      "2819b9981ecfea9f4dad60d02c32efa2e9c5a14dabf3ccc0a9026f5c6e102450",
+      "2819b9981ecfea9f4dad60d02c32efa2e9c5a14dabf3ccc0a9026f5c6e102450"
+    ],
+    "dmx_network_esp32.h": [
+      "07438881c07601589832d3e15e8f45df1c817357f4ff5f5e34418c5ca6b9a902",
+      "07438881c07601589832d3e15e8f45df1c817357f4ff5f5e34418c5ca6b9a902"
+    ],
+    "dmx_ota_provider.h": [
+      "0f73845ddf6abe55d2cfb6a4e07ea340f93a94cb94dc27d2618b0426eaf5a655",
+      "0f73845ddf6abe55d2cfb6a4e07ea340f93a94cb94dc27d2618b0426eaf5a655"
+    ]
+  },
+  "r138-c5ef7a76c6": "85ff12abc773feb25f84e7f7afc522c000bd9d39c1bf6439181ddcf2aea182b3"
+}

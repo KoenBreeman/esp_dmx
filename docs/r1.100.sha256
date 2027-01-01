@@ -1,0 +1,16 @@
+81b76148ca816fd44d905d112a59296ccfc9cd3c41011b2c7b638c30df804b54  ..\esp_dmx\roadmap\00_project\ESP-DMX_ESPHome_overdracht_roadmap_v5-next_r1.100.md
+8d22329f476b1d803fc0a71a93d19b211e2b50edfa291e5861756823801a448b  ..\esp_dmx\roadmap\00_project\ESP-DMX_projectstatus_v5-next_r1.100.md
+49373f44e776dba4aae7e0e18e5501d5a6fb2aa7ab30e6458bbd66a75c23e3fd  ..\esp_dmx\roadmap\00_project\ESP-DMX_roadmap_v5-next_r1.100.md
+fd4ec356d69872868718cc64e5b777f96294a642b07bbb1dfabc78749151625f  ..\esp_dmx\roadmap\v5.2.0\03_testing\ESP-DMX_v5-next_r1.100_Synology_deployment_receipt.md
+7ecafda5be6140942d688283d60dbc687912d8a6b9d2788385559e819af47f2e  ..\esp_dmx\validation\00_project\history\r1100-synology-verification\deployed-copy-runner-audit.log
+9bc68aea2348f4945a35c74582b92787044b2263bcb1e56bc9729b088b9dca0e  ..\esp_dmx\validation\00_project\history\r1100-synology-verification\deployment.log
+bf56363fb12cb3476ff6077276786f20a768af3a678cae5501eee5d7372b2b2e  ..\esp_dmx\validation\00_project\history\r1100-synology-verification\deployment-script-checks.log
+b95f4694ac6b1482330be135eb3f2e82eed7b173762ce22de6265f846f2748d1  ..\esp_dmx\validation\00_project\history\r1100-synology-verification\environment-observation.json
+a7f4570022a99096fac076316a9b80e660636363353dd43c52c55ef6ec9f8609  ..\esp_dmx\validation\00_project\history\r1100-synology-verification\SHA256SUMS.txt
+1a4d6ee01609cb1024a0514998dc79a6d846fe4550af0d127f86199078cf89a1  ..\esp_dmx\validation\00_project\history\r1100-synology-verification\supported-build-matrix.csv
+8d7080416a05726dda47ef05a7be7582144d27ca71786c3e682b6c03fcf504e3  ..\esp_dmx\validation\00_project\history\r199-synology-preparation\r199-ramsettv-source-r1.zip
+b64d98a7c42b709f76b4baf19f64bd812434e600c1c1d6a15808786631c2a0c7  ..\esp_dmx\validation\00_project\history\r199-synology-preparation\r199-synology-source-r1.zip
+e534c9bd321c31ddcd054a3f396edb77022cad491c8cc2d91012878e38a200e6  docs\r1.100.md
+a894009abc1ba84b3c8cc5c8e58a0de47d9c07816bbe18343ab41bc64131266e  docs\r1.99.sha256
+8a9d7651e566b7943448c5ce3e0cdbcb9af1429979fa99b535ddb3a7bd2eb5aa  docs\r1100\Deploy-R199Synology.ps1
+be3a2f8dc86a5949c93ba28241807ac5ae9816df6bb234546a00158d186682fd  docs\r1100\SynologyCommands.md

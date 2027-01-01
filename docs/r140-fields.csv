@@ -1,0 +1,151 @@
+pid,cc,source,table,document,pdf_page,sd_scope,sd_limit,request_min,request_max,request_step,ack_first_min,ack_first_max,ack_first_step,ack_next_min,ack_next_max,ack_next_step,review
+0001,10,DISC_UNIQUE_BRANCH,DISC_UNIQUE_BRANCH,ANSI E1.20 - 2025.pdf,144,1,65520,12,12,1,255,0,0,254,0,0,shape only; payload semantics pending
+0002,10,DISC_MUTE,DISC_MUTE,ANSI E1.20 - 2025.pdf,144,1,65520,0,0,1,2,8,0,254,0,0,shape only; payload semantics pending
+0003,10,DISC_UN_MUTE,DISC_UN_MUTE,ANSI E1.20 - 2025.pdf,144,1,65520,0,0,1,2,8,0,254,0,0,shape only; payload semantics pending
+0010,20,PROXIED_DEVICES,PROXIED_DEVICES,ANSI E1.20 - 2025.pdf,144,1,65520,0,0,1,0,228,6,0,228,6,shape only; payload semantics pending
+0011,20,PROXIED_DEVICE_COUNT,PROXIED_DEVICE_COUNT,ANSI E1.20 - 2025.pdf,144,1,65520,0,0,1,3,3,1,254,0,0,shape only; payload semantics pending
+0015,20,COMMS_STATUS,COMMS_STATUS,ANSI E1.20 - 2025.pdf,144,1,65520,0,0,1,6,6,1,254,0,0,shape only; payload semantics pending
+0015,30,COMMS_STATUS,COMMS_STATUS,ANSI E1.20 - 2025.pdf,144,1,65520,0,0,1,0,0,1,254,0,0,shape only; payload semantics pending
+0016,20,TEST_DATA,TEST_DATA,ANSI E1.37-5 - 2024.pdf,56,3,512,2,2,1,0,231,1,0,231,1,shape only; payload semantics pending
+0016,30,TEST_DATA,TEST_DATA,ANSI E1.37-5 - 2024.pdf,56,7,512,0,231,1,0,231,1,254,0,0,shape only; payload semantics pending
+0017,20,COMMS_STATUS_NSC,COMMS_STATUS_NSC,ANSI E1.37-5 - 2024.pdf,56,1,512,0,0,1,19,19,1,254,0,0,shape only; payload semantics pending
+0017,30,COMMS_STATUS_NSC,COMMS_STATUS_NSC,ANSI E1.37-5 - 2024.pdf,56,1,512,0,0,1,0,0,1,254,0,0,shape only; payload semantics pending
+0020,20,QUEUED_MESSAGE,QUEUED_MESSAGE,ANSI E1.20 - 2025.pdf,144,1,65520,1,1,1,255,0,0,254,0,0,shape only; payload semantics pending
+0030,20,STATUS_MESSAGES,STATUS_MESSAGES,ANSI E1.20 - 2025.pdf,144,1,65520,1,1,1,0,225,9,0,225,9,shape only; payload semantics pending
+0031,20,STATUS_ID_DESCRIPTION,STATUS_ID_DESCRIPTION,ANSI E1.20 - 2025.pdf,144,1,65520,2,2,1,0,32,1,254,0,0,shape only; payload semantics pending
+0032,30,CLEAR_STATUS_ID,CLEAR_STATUS_ID,ANSI E1.20 - 2025.pdf,144,7,65520,0,0,1,0,0,1,254,0,0,shape only; payload semantics pending
+0033,20,SUB_DEVICE_STATUS_REPORT_THRESHOLD,SUB_DEVICE_STATUS_REPORT_THRESHOLD,ANSI E1.20 - 2025.pdf,144,2,65520,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+0033,30,SUB_DEVICE_STATUS_REPORT_THRESHOLD,SUB_DEVICE_STATUS_REPORT_THRESHOLD,ANSI E1.20 - 2025.pdf,144,6,65520,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+0034,20,QUEUED_MESSAGE_SENSOR_SUBSCRIBE,QUEUED_MESSAGE_SENSOR_SUBSCRIBE,ANSI E1.20 - 2025.pdf,144,3,65520,0,0,1,0,228,1,0,228,1,shape only; payload semantics pending
+0034,30,QUEUED_MESSAGE_SENSOR_SUBSCRIBE,QUEUED_MESSAGE_SENSOR_SUBSCRIBE,ANSI E1.20 - 2025.pdf,144,7,65520,1,229,1,0,0,1,254,0,0,shape only; payload semantics pending
+0050,20,SUPPORTED_PARAMETERS,SUPPORTED_PARAMETERS,ANSI E1.20 - 2025.pdf,144,3,65520,0,0,1,0,230,2,0,230,2,shape only; payload semantics pending
+0051,20,PARAMETER_DESCRIPTION,PARAMETER_DESCRIPTION,ANSI E1.20 - 2025.pdf,144,1,65520,2,2,1,20,52,1,254,0,0,shape only; payload semantics pending
+0052,20,METADATA_PARAMETER_VERSION,METADATA_PARAMETER_VERSION,ANSI E1.37-5 - 2024.pdf,56,3,512,2,2,1,4,4,1,254,0,0,shape only; payload semantics pending
+0053,20,METADATA_JSON,METADATA_JSON,ANSI E1.37-5 - 2024.pdf,56,3,512,2,2,1,2,231,1,1,231,1,shape only; payload semantics pending
+0054,20,METADATA_JSON_URL,METADATA_JSON_URL,ANSI E1.37-5 - 2024.pdf,56,3,512,0,0,1,2,231,1,2,231,1,shape only; payload semantics pending
+0055,20,SUPPORTED_PARAMETERS_ENHANCED,SUPPORTED_PARAMETERS_ENHANCED,ANSI E1.20 - 2025.pdf,144,3,65520,0,0,1,4,228,4,4,228,4,shape only; payload semantics pending
+0056,20,CONTROLLER_FLAG_SUPPORT,CONTROLLER_FLAG_SUPPORT,ANSI E1.20 - 2025.pdf,144,1,65520,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+0057,20,NACK_DESCRIPTION,NACK_DESCRIPTION,ANSI E1.20 - 2025.pdf,144,1,65520,2,2,1,2,34,1,254,0,0,shape only; payload semantics pending
+0058,20,PACKED_PID_SUB,PACKED_PID_SUB,ANSI E1.20 - 2025.pdf,144,1,65520,8,8,1,4,231,1,0,231,1,shape only; payload semantics pending
+0058,30,PACKED_PID_SUB,PACKED_PID_SUB,ANSI E1.20 - 2025.pdf,144,1,65520,4,228,1,0,0,1,254,0,0,shape only; payload semantics pending
+0059,20,PACKED_PID_INDEX,PACKED_PID_INDEX,ANSI E1.20 - 2025.pdf,144,3,65520,6,6,1,2,231,1,7,231,1,shape only; payload semantics pending
+0059,30,PACKED_PID_INDEX,PACKED_PID_INDEX,ANSI E1.20 - 2025.pdf,144,3,65520,5,228,1,0,0,1,254,0,0,shape only; payload semantics pending
+005A,20,ENUM_LABEL,ENUM_LABEL,ANSI E1.20 - 2025.pdf,144,3,65520,6,6,1,10,42,1,254,0,0,shape only; payload semantics pending
+0060,20,DEVICE_INFO,DEVICE_INFO,ANSI E1.20 - 2025.pdf,144,3,65520,0,0,1,19,19,1,254,0,0,shape only; payload semantics pending
+0070,20,PRODUCT_DETAIL_ID_LIST,PRODUCT_DETAIL_ID_LIST,ANSI E1.20 - 2025.pdf,144,3,65520,0,0,1,2,230,2,2,230,2,shape only; payload semantics pending
+0080,20,DEVICE_MODEL_DESCRIPTION,DEVICE_MODEL_DESCRIPTION,ANSI E1.20 - 2025.pdf,144,3,65520,0,0,1,0,32,1,254,0,0,shape only; payload semantics pending
+0081,20,MANUFACTURER_LABEL,MANUFACTURER_LABEL,ANSI E1.20 - 2025.pdf,144,3,65520,0,0,1,0,32,1,254,0,0,shape only; payload semantics pending
+0082,20,DEVICE_LABEL,DEVICE_LABEL,ANSI E1.20 - 2025.pdf,144,3,65520,0,0,1,0,32,1,254,0,0,shape only; payload semantics pending
+0082,30,DEVICE_LABEL,DEVICE_LABEL,ANSI E1.20 - 2025.pdf,144,7,65520,0,32,1,0,0,1,254,0,0,shape only; payload semantics pending
+0090,20,FACTORY_DEFAULTS,FACTORY_DEFAULTS,ANSI E1.20 - 2025.pdf,144,3,65520,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+0090,30,FACTORY_DEFAULTS,FACTORY_DEFAULTS,ANSI E1.20 - 2025.pdf,144,7,65520,0,0,1,0,0,1,254,0,0,shape only; payload semantics pending
+00A0,20,LANGUAGE_CAPABILITIES,LANGUAGE_CAPABILITIES,ANSI E1.20 - 2025.pdf,144,3,65520,0,0,1,0,230,2,0,230,2,shape only; payload semantics pending
+00B0,20,LANGUAGE,LANGUAGE,ANSI E1.20 - 2025.pdf,144,3,65520,0,0,1,2,2,1,254,0,0,shape only; payload semantics pending
+00B0,30,LANGUAGE,LANGUAGE,ANSI E1.20 - 2025.pdf,144,7,65520,2,2,1,0,0,1,254,0,0,shape only; payload semantics pending
+00C0,20,SOFTWARE_VERSION_LABEL,SOFTWARE_VERSION_LABEL,ANSI E1.20 - 2025.pdf,144,3,65520,0,0,1,1,32,1,254,0,0,shape only; payload semantics pending
+00C1,20,BOOT_SOFTWARE_VERSION_ID,BOOT_SOFTWARE_VERSION_ID,ANSI E1.20 - 2025.pdf,144,3,65520,0,0,1,4,4,1,254,0,0,shape only; payload semantics pending
+00C2,20,BOOT_SOFTWARE_VERSION_LABEL,BOOT_SOFTWARE_VERSION_LABEL,ANSI E1.20 - 2025.pdf,144,3,65520,0,0,1,0,32,1,254,0,0,shape only; payload semantics pending
+00D0,20,MANUFACTURER_URL,MANUFACTURER_URL,ANSI E1.37-5 - 2024.pdf,56,3,512,0,0,1,2,231,1,2,231,1,shape only; payload semantics pending
+00D1,20,PRODUCT_URL,PRODUCT_URL,ANSI E1.37-5 - 2024.pdf,56,3,512,0,0,1,2,231,1,2,231,1,shape only; payload semantics pending
+00D2,20,FIRMWARE_URL,FIRMWARE_URL,ANSI E1.37-5 - 2024.pdf,56,3,512,0,0,1,2,231,1,2,231,1,shape only; payload semantics pending
+00D3,20,SERIAL_NUMBER,SERIAL_NUMBER,ANSI E1.37-5 - 2024.pdf,56,3,512,0,0,1,0,231,1,254,0,0,shape only; payload semantics pending
+00D4,20,DEVICE_INFO_OFFSTAGE,DEVICE_INFO_OFFSTAGE,ANSI E1.37-5 - 2024.pdf,56,1,512,4,4,1,23,23,1,254,0,0,shape only; payload semantics pending
+00E0,20,DMX_PERSONALITY,DMX_PERSONALITY,ANSI E1.20 - 2025.pdf,144,3,65520,0,0,1,2,2,1,254,0,0,shape only; payload semantics pending
+00E0,30,DMX_PERSONALITY,DMX_PERSONALITY,ANSI E1.20 - 2025.pdf,144,7,65520,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+00E1,20,DMX_PERSONALITY_DESCRIPTION,DMX_PERSONALITY_DESCRIPTION,ANSI E1.20 - 2025.pdf,144,3,65520,1,1,1,3,35,1,254,0,0,shape only; payload semantics pending
+00E2,20,DMX_PERSONALITY_ID,DMX_PERSONALITY_ID,ANSI E1.37-5 - 2024.pdf,56,3,512,1,1,1,5,5,1,254,0,0,shape only; payload semantics pending
+00F0,20,DMX_START_ADDRESS,DMX_START_ADDRESS,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,2,2,1,254,0,0,shape only; payload semantics pending
+00F0,30,DMX_START_ADDRESS,DMX_START_ADDRESS,ANSI E1.20 - 2025.pdf,145,7,65520,2,2,1,0,0,1,254,0,0,shape only; payload semantics pending
+0120,20,SLOT_INFO,SLOT_INFO,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,0,230,5,0,230,5,shape only; payload semantics pending
+0121,20,SLOT_DESCRIPTION,SLOT_DESCRIPTION,ANSI E1.20 - 2025.pdf,145,3,65520,2,2,1,2,34,1,254,0,0,shape only; payload semantics pending
+0122,20,DEFAULT_SLOT_VALUE,DEFAULT_SLOT_VALUE,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,0,231,3,0,231,3,shape only; payload semantics pending
+0140,20,DMX_BLOCK_ADDRESS,DMX_BLOCK_ADDRESS,E1-37-1_2012R2022.pdf,42,1,512,0,0,1,4,4,1,254,0,0,shape only; payload semantics pending
+0140,30,DMX_BLOCK_ADDRESS,DMX_BLOCK_ADDRESS,E1-37-1_2012R2022.pdf,42,1,512,2,2,1,0,0,1,254,0,0,shape only; payload semantics pending
+0141,20,DMX_FAIL_MODE,DMX_FAIL_MODE,E1-37-1_2012R2022.pdf,42,3,512,0,0,1,7,7,1,254,0,0,shape only; payload semantics pending
+0141,30,DMX_FAIL_MODE,DMX_FAIL_MODE,E1-37-1_2012R2022.pdf,42,7,512,7,7,1,0,0,1,254,0,0,shape only; payload semantics pending
+0142,20,DMX_STARTUP_MODE,DMX_STARTUP_MODE,E1-37-1_2012R2022.pdf,42,3,512,0,0,1,7,7,1,254,0,0,shape only; payload semantics pending
+0142,30,DMX_STARTUP_MODE,DMX_STARTUP_MODE,E1-37-1_2012R2022.pdf,42,7,512,7,7,1,0,0,1,254,0,0,shape only; payload semantics pending
+0200,20,SENSOR_DEFINITION,SENSOR_DEFINITION,ANSI E1.20 - 2025.pdf,145,3,65520,1,1,1,13,45,1,254,0,0,shape only; payload semantics pending
+0201,20,SENSOR_VALUE,SENSOR_VALUE,ANSI E1.20 - 2025.pdf,145,3,65520,1,1,1,9,9,1,254,0,0,shape only; payload semantics pending
+0201,30,SENSOR_VALUE,SENSOR_VALUE,ANSI E1.20 - 2025.pdf,145,7,65520,1,1,1,9,9,1,254,0,0,shape only; payload semantics pending
+0202,30,RECORD_SENSORS,RECORD_SENSORS,ANSI E1.20 - 2025.pdf,145,7,65520,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+0210,20,SENSOR_TYPE_CUSTOM,SENSOR_TYPE_CUSTOM,ANSI E1.37-5 - 2024.pdf,56,3,512,1,1,1,1,33,1,254,0,0,shape only; payload semantics pending
+0211,20,SENSOR_UNIT_CUSTOM,SENSOR_UNIT_CUSTOM,ANSI E1.37-5 - 2024.pdf,56,3,512,1,1,1,1,33,1,254,0,0,shape only; payload semantics pending
+0340,20,DIMMER_INFO,DIMMER_INFO,E1-37-1_2012R2022.pdf,42,3,512,0,0,1,11,11,1,254,0,0,shape only; payload semantics pending
+0341,20,MINIMUM_LEVEL,MINIMUM_LEVEL,E1-37-1_2012R2022.pdf,42,3,512,0,0,1,5,5,1,254,0,0,shape only; payload semantics pending
+0341,30,MINIMUM_LEVEL,MINIMUM_LEVEL,E1-37-1_2012R2022.pdf,42,7,512,5,5,1,0,0,1,254,0,0,shape only; payload semantics pending
+0342,20,MAXIMUM_LEVEL,MAXIMUM_LEVEL,E1-37-1_2012R2022.pdf,42,3,512,0,0,1,2,2,1,254,0,0,shape only; payload semantics pending
+0342,30,MAXIMUM_LEVEL,MAXIMUM_LEVEL,E1-37-1_2012R2022.pdf,42,7,512,2,2,1,0,0,1,254,0,0,shape only; payload semantics pending
+0343,20,CURVE,CURVE,E1-37-1_2012R2022.pdf,42,3,512,0,0,1,2,2,1,254,0,0,shape only; payload semantics pending
+0343,30,CURVE,CURVE,E1-37-1_2012R2022.pdf,42,7,512,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+0344,20,CURVE_DESCRIPTION,CURVE_DESCRIPTION,E1-37-1_2012R2022.pdf,42,3,512,1,1,1,1,33,1,254,0,0,shape only; payload semantics pending
+0345,20,OUTPUT_RESPONSE_TIME,OUTPUT_RESPONSE_TIME,E1-37-1_2012R2022.pdf,42,3,512,0,0,1,2,2,1,254,0,0,shape only; payload semantics pending
+0345,30,OUTPUT_RESPONSE_TIME,OUTPUT_RESPONSE_TIME,E1-37-1_2012R2022.pdf,42,7,512,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+0346,20,OUTPUT_RESPONSE_TIME_DESCRIPTION,OUTPUT_RESPONSE_TIME_DESCRIPTION,E1-37-1_2012R2022.pdf,42,3,512,1,1,1,1,33,1,254,0,0,shape only; payload semantics pending
+0347,20,MODULATION_FREQUENCY,MODULATION_FREQUENCY,E1-37-1_2012R2022.pdf,42,3,512,0,0,1,2,2,1,254,0,0,shape only; payload semantics pending
+0347,30,MODULATION_FREQUENCY,MODULATION_FREQUENCY,E1-37-1_2012R2022.pdf,42,7,512,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+0348,20,MODULATION_FREQUENCY_DESCRIPTION,MODULATION_FREQUENCY_DESCRIPTION,E1-37-1_2012R2022.pdf,42,3,512,1,1,1,5,37,1,254,0,0,shape only; payload semantics pending
+0400,20,DEVICE_HOURS,DEVICE_HOURS,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,4,4,1,254,0,0,shape only; payload semantics pending
+0400,30,DEVICE_HOURS,DEVICE_HOURS,ANSI E1.20 - 2025.pdf,145,7,65520,4,4,1,0,0,1,254,0,0,shape only; payload semantics pending
+0401,20,LAMP_HOURS,LAMP_HOURS,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,4,4,1,254,0,0,shape only; payload semantics pending
+0401,30,LAMP_HOURS,LAMP_HOURS,ANSI E1.20 - 2025.pdf,145,7,65520,4,4,1,0,0,1,254,0,0,shape only; payload semantics pending
+0402,20,LAMP_STRIKES,LAMP_STRIKES,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,4,4,1,254,0,0,shape only; payload semantics pending
+0402,30,LAMP_STRIKES,LAMP_STRIKES,ANSI E1.20 - 2025.pdf,145,7,65520,4,4,1,0,0,1,254,0,0,shape only; payload semantics pending
+0403,20,LAMP_STATE,LAMP_STATE,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+0403,30,LAMP_STATE,LAMP_STATE,ANSI E1.20 - 2025.pdf,145,7,65520,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+0404,20,LAMP_ON_MODE,LAMP_ON_MODE,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+0404,30,LAMP_ON_MODE,LAMP_ON_MODE,ANSI E1.20 - 2025.pdf,145,7,65520,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+0405,20,DEVICE_POWER_CYCLES,DEVICE_POWER_CYCLES,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,4,4,1,254,0,0,shape only; payload semantics pending
+0405,30,DEVICE_POWER_CYCLES,DEVICE_POWER_CYCLES,ANSI E1.20 - 2025.pdf,145,7,65520,4,4,1,0,0,1,254,0,0,shape only; payload semantics pending
+0440,20,BURN_IN,BURN_IN,E1-37-1_2012R2022.pdf,42,3,512,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+0440,30,BURN_IN,BURN_IN,E1-37-1_2012R2022.pdf,42,7,512,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+0500,20,DISPLAY_INVERT,DISPLAY_INVERT,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+0500,30,DISPLAY_INVERT,DISPLAY_INVERT,ANSI E1.20 - 2025.pdf,145,7,65520,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+0501,20,DISPLAY_LEVEL,DISPLAY_LEVEL,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+0501,30,DISPLAY_LEVEL,DISPLAY_LEVEL,ANSI E1.20 - 2025.pdf,145,7,65520,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+0600,20,PAN_INVERT,PAN_INVERT,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+0600,30,PAN_INVERT,PAN_INVERT,ANSI E1.20 - 2025.pdf,145,7,65520,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+0601,20,TILT_INVERT,TILT_INVERT,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+0601,30,TILT_INVERT,TILT_INVERT,ANSI E1.20 - 2025.pdf,145,7,65520,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+0602,20,PAN_TILT_SWAP,PAN_TILT_SWAP,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+0602,30,PAN_TILT_SWAP,PAN_TILT_SWAP,ANSI E1.20 - 2025.pdf,145,7,65520,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+0603,20,REAL_TIME_CLOCK,REAL_TIME_CLOCK,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,7,7,1,254,0,0,shape only; payload semantics pending
+0603,30,REAL_TIME_CLOCK,REAL_TIME_CLOCK,ANSI E1.20 - 2025.pdf,145,7,65520,7,7,1,0,0,1,254,0,0,shape only; payload semantics pending
+0640,20,LOCK_PIN,LOCK_PIN,E1-37-1_2012R2022.pdf,42,3,512,0,0,1,2,2,1,254,0,0,shape only; payload semantics pending
+0640,30,LOCK_PIN,LOCK_PIN,E1-37-1_2012R2022.pdf,42,7,512,4,4,1,0,0,1,254,0,0,shape only; payload semantics pending
+0641,20,LOCK_STATE,LOCK_STATE,E1-37-1_2012R2022.pdf,42,3,512,0,0,1,2,2,1,254,0,0,shape only; payload semantics pending
+0641,30,LOCK_STATE,LOCK_STATE,E1-37-1_2012R2022.pdf,42,7,512,3,3,1,0,0,1,254,0,0,shape only; payload semantics pending
+0642,20,LOCK_STATE_DESCRIPTION,LOCK_STATE_DESCRIPTION,E1-37-1_2012R2022.pdf,42,3,512,1,1,1,1,33,1,254,0,0,shape only; payload semantics pending
+0650,20,SHIPPING_LOCK,SHIPPING_LOCK,ANSI E1.37-5 - 2024.pdf,56,1,512,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+0650,30,SHIPPING_LOCK,SHIPPING_LOCK,ANSI E1.37-5 - 2024.pdf,56,1,512,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+0651,20,LIST_TAGS,LIST_TAGS,ANSI E1.37-5 - 2024.pdf,56,3,512,0,0,1,0,231,1,0,231,1,shape only; payload semantics pending
+0652,30,ADD_TAG,ADD_TAG,ANSI E1.37-5 - 2024.pdf,56,7,512,0,32,1,0,0,1,254,0,0,shape only; payload semantics pending
+0653,30,REMOVE_TAG,REMOVE_TAG,ANSI E1.37-5 - 2024.pdf,56,7,512,0,32,1,0,0,1,254,0,0,shape only; payload semantics pending
+0654,20,CHECK_TAG,CHECK_TAG,ANSI E1.37-5 - 2024.pdf,56,3,512,0,32,1,1,1,1,254,0,0,shape only; payload semantics pending
+0655,30,CLEAR_TAGS,CLEAR_TAGS,ANSI E1.37-5 - 2024.pdf,56,7,512,0,0,1,0,0,1,254,0,0,shape only; payload semantics pending
+0656,20,DEVICE_UNIT_NUMBER,DEVICE_UNIT_NUMBER,ANSI E1.37-5 - 2024.pdf,56,3,512,0,0,1,4,4,1,254,0,0,shape only; payload semantics pending
+0656,30,DEVICE_UNIT_NUMBER,DEVICE_UNIT_NUMBER,ANSI E1.37-5 - 2024.pdf,56,3,512,4,4,1,0,0,1,254,0,0,shape only; payload semantics pending
+1000,20,IDENTIFY_DEVICE,IDENTIFY_DEVICE,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+1000,30,IDENTIFY_DEVICE,IDENTIFY_DEVICE,ANSI E1.20 - 2025.pdf,145,7,65520,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+1001,30,RESET_DEVICE,RESET_DEVICE,ANSI E1.20 - 2025.pdf,145,7,65520,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+1010,20,POWER_STATE,POWER_STATE,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+1010,30,POWER_STATE,POWER_STATE,ANSI E1.20 - 2025.pdf,145,7,65520,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+1020,20,PERFORM_SELFTEST,PERFORM_SELFTEST,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+1020,30,PERFORM_SELFTEST,PERFORM_SELFTEST,ANSI E1.20 - 2025.pdf,145,7,65520,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+1021,20,SELF_TEST_DESCRIPTION,SELF_TEST_DESCRIPTION,ANSI E1.20 - 2025.pdf,145,3,65520,1,1,1,1,33,1,254,0,0,shape only; payload semantics pending
+1022,20,SELFTEST_ENHANCED,SELFTEST_ENHANCED,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,8,230,6,6,228,6,shape only; payload semantics pending
+1030,30,CAPTURE_PRESET,CAPTURE_PRESET,ANSI E1.20 - 2025.pdf,145,7,65520,2,8,0,0,0,1,254,0,0,shape only; payload semantics pending
+1031,20,PRESET_PLAYBACK,PRESET_PLAYBACK,ANSI E1.20 - 2025.pdf,145,3,65520,0,0,1,3,3,1,254,0,0,shape only; payload semantics pending
+1031,30,PRESET_PLAYBACK,PRESET_PLAYBACK,ANSI E1.20 - 2025.pdf,145,7,65520,3,3,1,0,0,1,254,0,0,shape only; payload semantics pending
+1040,20,IDENTIFY_MODE,IDENTIFY_MODE,E1-37-1_2012R2022.pdf,42,3,512,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+1040,30,IDENTIFY_MODE,IDENTIFY_MODE,E1-37-1_2012R2022.pdf,42,7,512,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+1041,20,PRESET_INFO,PRESET_INFO,E1-37-1_2012R2022.pdf,42,3,512,0,0,1,32,32,1,254,0,0,shape only; payload semantics pending
+1042,20,PRESET_STATUS,PRESET_STATUS,E1-37-1_2012R2022.pdf,42,3,512,2,2,1,9,9,1,254,0,0,shape only; payload semantics pending
+1042,30,PRESET_STATUS,PRESET_STATUS,E1-37-1_2012R2022.pdf,42,7,512,9,9,1,0,0,1,254,0,0,shape only; payload semantics pending
+1043,20,PRESET_MERGEMODE,PRESET_MERGEMODE,E1-37-1_2012R2022.pdf,42,3,512,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+1043,30,PRESET_MERGEMODE,PRESET_MERGEMODE,E1-37-1_2012R2022.pdf,42,7,512,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+1044,20,POWER_ON_SELF_TEST,POWER_ON_SELF_TEST,E1-37-1_2012R2022.pdf,42,3,512,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending
+1044,30,POWER_ON_SELF_TEST,POWER_ON_SELF_TEST,E1-37-1_2012R2022.pdf,42,7,512,1,1,1,0,0,1,254,0,0,shape only; payload semantics pending
+1050,20,IDENTIFY_TIMEOUT,IDENTIFY_TIMEOUT,ANSI E1.37-5 - 2024.pdf,56,3,512,0,0,1,2,2,1,254,0,0,shape only; payload semantics pending
+1050,30,IDENTIFY_TIMEOUT,IDENTIFY_TIMEOUT,ANSI E1.37-5 - 2024.pdf,56,7,512,2,2,1,0,0,1,254,0,0,shape only; payload semantics pending
+1051,20,POWER_OFF_READY,POWER_OFF_READY,ANSI E1.37-5 - 2024.pdf,56,3,512,0,0,1,1,1,1,254,0,0,shape only; payload semantics pending

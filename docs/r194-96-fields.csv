@@ -1,0 +1,10 @@
+checkpoint,requirement,implementation,evidence,remaining
+r1.94,nonblocking admission and bounded loss retry,rdm_v51_transaction.c and native_controller.c,tests/v51_retry.c and tests/isr_regression/tests/test_controller_pdl.c,native transport remains synchronous per action
+r1.94,terminal outcomes and counters,rdm_v51_transaction.h v51_tx_stats_t,tests/v51_retry.c,physical loss correlation and ESPHome opt-in policy
+r1.94,discovery deferred correlation and DMX arbitration,existing controller owner and session,carry forward r1.38 and r190-93 evidence,target and physical acceptance
+r1.95,standard child address and footprint,rdm/responder/dmx_setup.c start_address_footprint,tests/isr_regression/tests/test_responder_set.c,standard standalone profile physical validation
+r1.95,legacy ESPHome PID and Number ownership,unchanged ESPHome channel registry,legacy preview generation and existing r1.65 evidence,explicit alias ownership and ALL_CALL semantics before opt-in product binding
+r1.96,controller and responder previews,examples/r194-96,standalone compile and ESPHome generation,firmware build flash and hardware acceptance excluded
+r1.96,FTC INITIATE and COMMIT generic mapping,rdm/v53/ftc_negotiate.h,tests/v53_snapshot.c,ambiguous INITIATE ACK and 14-byte GET COMMIT UID layout
+r1.96,FTC wire integration and activation,unchanged authenticated owner and abort-only recovery,r1.87 and r1.93 carry-forward,authenticated product ingress and policy unavailable
+all,baseline reconciliation,unchanged,carry-forward H56 H57 and RC4,approved v5.0.0 baseline pending

@@ -1,0 +1,4 @@
+85e5d7c0a5d041070161d7637cf8b65deb36570e218744ffbed6f294f096ea77  docs/r1.49.sha256
+55752f5dd9d2e2ceaf921b3ffbfbdee1d9454a831b287498a2971812a75177dd  docs/r1.50.md
+0dbd2989c7f8fb82c8dfca5e5af405cca3f0d52ba464e6e36cdafb5d994f8fe5  tests/r138_adapters.py
+d915fdb442bedc5ab3498d1bbe6244213b2801a2693b9c0dd7a78faac62eaa38  ../ESPHome_fork_v5-next/esphome/components/dmx/dmx_static_controller.h

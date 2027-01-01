@@ -1,0 +1,37 @@
+release,pid,commands,normative_reference,implementation,public_api,classification,validation,remaining_scope
+5.2.0,0700,GET,E1.37-2 4.1,rdm_v52_owner.c and network_native.inc,v52_snapshot_get,1,r1.90 registered provider and historical IPv4 codec,One ACK; optional change event is owner policy
+5.2.0,0701,GET,E1.37-2 4.2,rdm_v52_owner.c,v52_snapshot_get,4,Historical IPv4 codec and snapshot tests,Product label and stable selector
+5.2.0,0702,GET,E1.37-2 4.3,rdm_v52_owner.c,v52_snapshot_get,4,Historical IPv4 codec and snapshot tests,Owner supplies actual EUI-48 or reports selector unsupported
+5.2.0,0703,GET SET,E1.37-2 4.4,network_native.inc and rdm_v52_apply.c,rdm_v52_register_network and v52_apply_run_guarded,4,r1.90 registered ACK_TIMER and r1.83 durability,Owner stages DHCP and verifies outcome
+5.2.0,0704,GET SET,E1.37-2 4.5,network_native.inc and rdm_v52_apply.c,v52_apply_run_guarded,4,Historical codec and r1.83 durable contract,Advertise only supported owner mode
+5.2.0,0705,GET,E1.37-2 4.6,rdm_v52_owner.c and ESPHome dmx_network_esp32.h,v52_snapshot_get,2,r1.80 snapshot lifecycle and r1.90 generated configuration,Real DHCP/static and link-down target check
+5.2.0,0706,GET SET,E1.37-2 4.7,rdm_v52_owner.c and rdm_v52_apply.c,v52_apply_run_guarded,4,Historical codec and r1.83 durability,Staged and active readback owned externally
+5.2.0,0707,SET,E1.37-2 4.9,network_native.inc and rdm_v52_apply.c,v52_apply_run_guarded,4,Historical codec and durable reservation contract,Existing DHCP renew and lifecycle proof
+5.2.0,0708,SET,E1.37-2 4.10,network_native.inc and rdm_v52_apply.c,v52_apply_run_guarded,4,Historical codec and durable reservation contract,Existing DHCP release and recovery
+5.2.0,0709,SET,E1.37-2 4.8,network_native.inc and rdm_v52_apply.c,v52_apply_init_durable,4,r1.74 authorization and r1.83 recovery,Exclusive atomic apply/readback/restore
+5.2.0,070A,GET SET,E1.37-2 4.11,rdm_v52_ipv4.c and rdm_v52_owner.c,v52_ipv4_check and v52_snapshot_get,4,Historical codec and owner fixtures,Owner provides active route and authorized durable changes
+5.2.0,070B,GET SET,E1.37-2 4.12,rdm_v52_ipv4.c and network_native.inc,v52_ipv4_check,4,r1.86 DNS selector and r1.90 native dispatch,Owner supplies supported resolver slots and persistent outcome
+5.2.0,070C,GET SET,E1.37-2 4.13 and RFC 1123 2.1,rdm_v52_ipv4.c and controller transaction/native responder,v52_ipv4_check,4,r1.90 controller and native hostname tests,Owner supplies/commits real unqualified hostname
+5.2.0,070D,GET SET,E1.37-2 4.14,rdm_v52_ipv4.c and rdm_v52_apply.c,v52_ipv4_check and v52_apply_run_guarded,4,Historical codec and r1.90 empty domain check,Owner supplies actual domain and durable clear
+5.3.0,1200,GET SET,E1.37-4 13.1,ftc_messages.h,ftc_message_length and ftc_decode_status,7,r1.91 length and shared status tests,INITIATE field mapping and negotiation incomplete; resolve printed PDL versus field widths
+5.3.0,1201,GET SET,E1.37-4 13.2,ftc_upload_owner.h and ftc_messages.h,ftc_owner_upload and ftc_decode_upload_status,4,r1.39 upload boundary and r1.91 final sanitizer fixture,Owner must authenticate and correlate transfer/context
+5.3.0,1202,GET SET,E1.37-4 13.3,ftc_messages.h and rdm_v53_transfer.c,ftc_decode_status and v53_product_activate,7,r1.91 shape/status and r1.87 local activation gates,No complete wire COMMIT codec/dispatch or confirmed-response activation binding
+5.3.0,1203,SET,E1.37-4 13.4,ftc_messages.h and rdm_v53_transfer.c,ftc_decode_status and v53_product_cancel,4,r1.87 exact local cancellation and r1.91 status parsing,Wire session/all scope must be mapped by authenticated owner
+5.3.0,1204,GET,E1.37-4 13.5,ftc_download.h,ftc_filelist_page and ftc_filelist_entry,4,r1.91 reserved IDs and duplicates within/across pages,Owner provides catalog and transport pagination
+5.3.0,1205,GET,E1.37-4 13.6,ftc_download.h,ftc_encode_download_request and ftc_decode_download_reply,4,r1.91 request/response field and packet integrity cases,Owner provides safe read-only file source and bounded sequence/retries
+5.4.0,0900,GET,E1.37-7 6.1,inventory_native.inc and rdm_v54_controller.c,rdm_v54_register_inventory and v54_inventory_ack,4,r1.92 first/page bounds and duplicates,Actual immutable product endpoint inventory
+5.4.0,0901,GET,E1.37-7 6.2,inventory_native.inc and rdm_v54_inventory.c,v54_view_endpoints_next and rdm_v54_publish_inventory_change,4,r1.92 startup/type change/rollover and historical queue fixture,Owner publishes events and retries refused notification
+5.4.0,0902,GET SET,E1.37-7 6.3,properties_native.inc,rdm_v54_register_properties,4,r1.35/r1.37 property tests,Existing identify endpoint action
+5.4.0,0903,GET SET,E1.37-7 6.4,properties_native.inc,rdm_v54_register_properties,4,r1.35/r1.37 property tests,Actual universe or splitter mapping
+5.4.0,0904,GET SET,E1.37-7 6.5,properties_native.inc,rdm_v54_register_properties,4,r1.35/r1.37 property tests,Real endpoint mode effect
+5.4.0,0905,GET SET,E1.37-7 6.6,properties_native.inc,rdm_v54_register_properties,4,r1.35/r1.37 property tests,Real endpoint label
+5.4.0,0906,GET SET,E1.37-7 6.7,properties_native.inc,rdm_v54_register_properties,4,r1.35/r1.37 property tests,Owner enforces RDM traffic gate
+5.4.0,0907,GET SET,E1.37-7 6.8,properties_native.inc,rdm_v54_register_properties,4,r1.35/r1.37 property tests,Existing downstream discovery state and device count
+5.4.0,0908,GET SET,E1.37-7 6.9,properties_native.inc,rdm_v54_register_properties,4,r1.35/r1.37 property tests,Product background discovery owner
+5.4.0,0909,GET SET,E1.37-7 6.10,properties_native.inc,rdm_v54_register_properties,4,r1.35/r1.37 property tests and required description,Actual endpoint timing capability
+5.4.0,090A,GET,E1.37-7 6.11,properties_native.inc,rdm_v54_register_properties,4,r1.35/r1.37 property tests,Existing timing description
+5.4.0,090B,GET,E1.37-7 6.12,inventory_native.inc and rdm_v54_controller.c,v54_view_page and v54_inventory_ack,4,r1.92 inventory paging plus r1.88 pin ownership,Authoritative downstream UID list
+5.4.0,090C,GET,E1.37-7 6.13,inventory_native.inc and rdm_v54_pinned.h,v54_publish_inventory and rdm_v54_publish_inventory_change,4,r1.88 pinned change and r1.92 inventory checks,Owner queues real membership change
+5.4.0,090D,GET,E1.37-7 6.14,properties_native.inc,rdm_v54_register_properties,4,r1.35/r1.37 property tests,Real per-endpoint binding/control fields from discovery
+5.4.0,090E,GET SET,E1.37-7 7.1,policy_native.inc,rdm_v54_register_policy,4,r1.37 native policy and exact owner/ALL validation,Actual downstream collection policy owner
+5.4.0,090F,GET,E1.37-7 7.2,policy_native.inc and rdm_v54_properties.c,rdm_v54_register_policy,4,r1.37 standard and custom descriptions,Owner provides custom descriptions when advertising them

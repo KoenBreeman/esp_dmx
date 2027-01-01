@@ -1,0 +1,13 @@
+id,requirement,status,evidence,remaining
+I01,Bounded operation ownership,PARTIAL,Prior validated owner reused without modification,Bind storage lifetime to actual application and driver
+I02,Identity and generation,PARTIAL,Stale identity rejected by deferred completion fixture,Prove allocation across actual lifecycle
+I03,Admission and reservation,PARTIAL,Fixture-only handler reserves slot and queue before start,Implement actual registered handler and application admission
+I04,Application confirmation,PARTIAL,Explicit success rejection and uncertain results tested in fixture,Bind real ESPHome action and reconciliation
+I05,Deferred unicast,PARTIAL,Guarded token start and response plus bank commit tested with real queue,Integrate production dispatch and serialize all owners and direct writes
+I06,Broadcast and ALL,PENDING,None,Implement and validate answerless standard-conformant dispatch
+I07,Timeout,PENDING,None,Clock scheduler bank registration and confirmed OFF action
+I08,OFF notification,PENDING,None,Exactly-once action and queue recovery
+I09,Lifecycle,PENDING,None,Connect disable deletion subdevice removal and in-flight cancellation safely
+I10,Legacy and disabled,PARTIAL,GCC and Clang sanitizer legacy registered SET and GET with controls enabled and disabled,Validate after production binding integration
+I11,ESPHome integration,PENDING,None,Implement and test actual action scheduler and configuration
+I12,Target validation,PENDING,None,Validate physical output wire timing lifecycle and performance

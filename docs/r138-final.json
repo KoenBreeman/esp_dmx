@@ -1,0 +1,372 @@
+{
+  "Y:\\ESPHome\\config\\r138-c5ef7a76c6": [
+    "85ff12abc773feb25f84e7f7afc522c000bd9d39c1bf6439181ddcf2aea182b3",
+    246,
+    []
+  ],
+  "Y:\\ESPHome\\config\\r138-c5ef7a76c6\\evidence\\synology": [
+    "46aa650c625818a0c165958cde3bed84d65c163f5cd0566359d96a30f4d4ee64",
+    9,
+    []
+  ],
+  "dmx-r138-c5ef7a76c6-atom-off": {
+    "CMakeLists.txt": [
+      "bb99f9ae0ab91afe2ab94a772d0f2dddfddc00f706405f3bbc4a9304d3acbe36",
+      1798539627766373900
+    ],
+    "main.cpp": [
+      "dd06262e3e61075a4c0b2b0dbf437383ed34c01614b9641bdf11aa0882d443fd",
+      1798539627540371600
+    ],
+    "esphome.h": [
+      "25a22cafb62177cc98becdbee209268e1d64535606c504e032dbe500e71039a6",
+      1798539627415370300
+    ],
+    "CMakeCache.txt": [
+      "7f7d2b2e75ccd12158ee1d91b566cd20da2feb310e4ec2aaf1b00f2020c15516",
+      1798539640866508400
+    ],
+    "build.ninja": [
+      "325fdcf357963f096b44e47610fe61f10c831ec1541cbef55e1fd076377b996e",
+      1798539651096613400
+    ],
+    "compile_commands.json": [
+      "1bdf107ed55b0edd2113d77a0bca5ac886c8a4e1279e963a6392d7cb7c0a8cb1",
+      1798539651088613300
+    ],
+    "libesp_dmx.a": [
+      "afbb8e5dffea504afe19dc0a861b87f48b7e8318a707b4a52b4b7ec9876df4cb",
+      1798539659426698900
+    ],
+    "dmx-r138-c5ef7a76c6-atom-off.map": [
+      "e854a9cfde50042a68502884c5a3fb0fb5524d0d4bc6838dadebb84a19c1dd3d",
+      1798539678899898700
+    ],
+    "dmx-r138-c5ef7a76c6-atom-off.elf": [
+      "489403be4a0d709837e5a1647ae52e7d36883aef9c0c2efcd8dc5d7509d1006a",
+      1798539678894898700
+    ],
+    "firmware.elf": [
+      "489403be4a0d709837e5a1647ae52e7d36883aef9c0c2efcd8dc5d7509d1006a",
+      1798553056486948900
+    ],
+    ".ninja_log": [
+      "4573fb94d7f1b39c9eb9eea3bea4239f4bed487ed3867da8032a53318b8b4149",
+      1798553056234946400
+    ],
+    "flags": [],
+    "options": [],
+    "sources": [],
+    "local": 29,
+    "elf_link_records": [
+      "24329\t28357\t1798539678899898770\tdmx-r138-c5ef7a76c6-atom-off.elf\t9648a4029aad522c"
+    ],
+    "component_diffs": [],
+    "archive_map_elf": {
+      "v51_owner_scan_finish": [
+        false,
+        false,
+        false
+      ],
+      "v52_snapshot_get": [
+        false,
+        false,
+        false
+      ],
+      "v53_begin": [
+        false,
+        false,
+        false
+      ],
+      "v54_endpoint_valid": [
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "dmx-r138-c5ef7a76c6-atom-on": {
+    "CMakeLists.txt": [
+      "ddc83fbe434347aae6983efd267fb93e6c83232f375a1314c64792de0d6d7de0",
+      1798539556343640900
+    ],
+    "main.cpp": [
+      "27ced175e8ca1ae028e5b8dc8c0afcdd58548086691ae52f224ca691a840b89b",
+      1798539556129638700
+    ],
+    "esphome.h": [
+      "041bdbce1553e51c146ba38f294410ed5dca4ea6254617e61a57d817d7323cf3",
+      1798539555999637400
+    ],
+    "CMakeCache.txt": [
+      "cd1ae425d15890580e771fecb184162390fc63c7a6f9c868c8f67c012ef18016",
+      1798539574119823300
+    ],
+    "build.ninja": [
+      "491eccea52fb5e814b3ce989972d7be0c0e1d9eeb123914e945657c0a3ad1934",
+      1798539586239947700
+    ],
+    "compile_commands.json": [
+      "e87080166c09646b19ec61de8d62d290bf450b2e606d39a3f9ee699789e25dbe",
+      1798539586228947600
+    ],
+    "libesp_dmx.a": [
+      "89c20fede95266dafceee7e5ec5b2e1fc409cfca09d6517aa8a45cc27b0e2e97",
+      1798539596613054200
+    ],
+    "dmx-r138-c5ef7a76c6-atom-on.map": [
+      "ca6c9b9e78a4d850ec07be6c9c686427bfb17c46e763560e24753926b1ec2c8d",
+      1798539623219327300
+    ],
+    "dmx-r138-c5ef7a76c6-atom-on.elf": [
+      "ac01ed8bbecf2f9de95d3f6af96356927904d042b909211730ff40dd03fd9e1b",
+      1798539623211327200
+    ],
+    "firmware.elf": [
+      "ac01ed8bbecf2f9de95d3f6af96356927904d042b909211730ff40dd03fd9e1b",
+      1798553054584929500
+    ],
+    ".ninja_log": [
+      "dbb76063fa5e076c409e6b30c143c272be979e3696d004703134f8f2cba102a1",
+      1798553054324926800
+    ],
+    "flags": [
+      "-DESP_DMX_V51_CONTROLLER_SESSION",
+      "-DESP_DMX_V51_OWNER",
+      "-DESP_DMX_V51_SESSION",
+      "-DESP_DMX_V52_NETWORK",
+      "-DESP_DMX_V53_OTA",
+      "-DESP_DMX_V54_ROUTE"
+    ],
+    "options": [
+      "set(ESP_DMX_ENABLE_V51_OWNER \"ON\")",
+      "set(ESP_DMX_ENABLE_V51_SESSION \"ON\")",
+      "set(ESP_DMX_ENABLE_V52_NETWORK \"ON\")",
+      "set(ESP_DMX_ENABLE_V53_TRANSFER_CORE \"ON\")",
+      "set(ESP_DMX_ENABLE_V54_INVENTORY_CORE \"ON\")"
+    ],
+    "sources": [
+      "rdm_v51_discovery.c",
+      "rdm_v51_transaction.c",
+      "rdm_v51_cap_probe.c",
+      "rdm_v51_wire.c",
+      "rdm_v51_shapes.c",
+      "rdm_v51_responder.c",
+      "native_controller.c",
+      "rdm_v51_owner.c",
+      "rdm_v52_ipv4.c",
+      "rdm_v52_owner.c",
+      "rdm_v53_transfer.c",
+      "rdm_v54_inventory.c",
+      "rdm_v54_continuation.c",
+      "rdm_v51_continuation.c"
+    ],
+    "local": 43,
+    "elf_link_records": [
+      "32261\t37318\t1798539623219327310\tdmx-r138-c5ef7a76c6-atom-on.elf\t40790c1b1d891153"
+    ],
+    "component_diffs": [],
+    "archive_map_elf": {
+      "v51_owner_scan_finish": [
+        true,
+        true,
+        true
+      ],
+      "v52_snapshot_get": [
+        true,
+        true,
+        true
+      ],
+      "v53_begin": [
+        true,
+        false,
+        false
+      ],
+      "v54_endpoint_valid": [
+        true,
+        false,
+        false
+      ]
+    }
+  },
+  "dmx-r138-c5ef7a76c6-s3-off": {
+    "CMakeLists.txt": [
+      "29ce2d90dc888e8fd6b6618ce8057d6dbe4e3f6c042b5f09a59f8cdafd979548",
+      1798539683353944400
+    ],
+    "main.cpp": [
+      "1d0b474a2ee9aa35a308adc034a4a349382dd8cd1d70baa06b55b0678002f667",
+      1798539683170942600
+    ],
+    "esphome.h": [
+      "b685cc12ae00ecd3b4a51729150b240112ca0f72ea8128a348ceb7b52bbcccfb",
+      1798539683050941300
+    ],
+    "CMakeCache.txt": [
+      "26a4f73603b68ab43cef5ce62bb0a4c2598d5e551b8b872ee577a96508ff58fc",
+      1798539699820113400
+    ],
+    "build.ninja": [
+      "8da33405d76988ba19a6075d09fc722d81ad53c42f9cca540b5b9a05b8ff2e9f",
+      1798539710559223600
+    ],
+    "compile_commands.json": [
+      "99800e9dc3b796af1b1d2c9c7a6b8d623b00a142bcbf40fb38d96c7f013e8ef1",
+      1798539710551223600
+    ],
+    "libesp_dmx.a": [
+      "7d2165cc9f3dfaf15e7735691911e610c338e9aecd39097bd3e5c7f59c2765e4",
+      1798539718360303700
+    ],
+    "dmx-r138-c5ef7a76c6-s3-off.map": [
+      "3e14444abfff8228834a12f8229d8846e27f9ed286d1008fce4ddd86f2598083",
+      1798539742084581300
+    ],
+    "dmx-r138-c5ef7a76c6-s3-off.elf": [
+      "28a4d53e5b35472fe57cdcdec52398e315e4b4d0b2378eb5dec1275cc005facc",
+      1798539742076581200
+    ],
+    "firmware.elf": [
+      "28a4d53e5b35472fe57cdcdec52398e315e4b4d0b2378eb5dec1275cc005facc",
+      1798553059710981900
+    ],
+    ".ninja_log": [
+      "824ab29e7d1b042bdd41a19d285c12d5c5b21a3101c1ce94ea01d77bc43c499e",
+      1798553059400978700
+    ],
+    "flags": [],
+    "options": [],
+    "sources": [],
+    "local": 29,
+    "elf_link_records": [
+      "27889\t31931\t1798539742084581317\tdmx-r138-c5ef7a76c6-s3-off.elf\t937979f708ffcf30"
+    ],
+    "component_diffs": [],
+    "archive_map_elf": {
+      "v51_owner_scan_finish": [
+        false,
+        false,
+        false
+      ],
+      "v52_snapshot_get": [
+        false,
+        false,
+        false
+      ],
+      "v53_begin": [
+        false,
+        false,
+        false
+      ],
+      "v54_endpoint_valid": [
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "dmx-r138-c5ef7a76c6-s3-on": {
+    "CMakeLists.txt": [
+      "39cd03232b8a1002638fce9d3a6d89c3a1c14688d4c292009227cb8b8190a4e4",
+      1798539483205890300
+    ],
+    "main.cpp": [
+      "1a229f0446f7dd35b354b0d2cd3189128d51c22f388120d89ce32d077b2b41d5",
+      1798539482868886800
+    ],
+    "esphome.h": [
+      "041bdbce1553e51c146ba38f294410ed5dca4ea6254617e61a57d817d7323cf3",
+      1798539482729885400
+    ],
+    "CMakeCache.txt": [
+      "d9d90b322200f5120d2b22b8b321d6e5fb06c313078e6433206a24924a46f489",
+      1798539500425067000
+    ],
+    "build.ninja": [
+      "3003751f54f39cfa949f5b8b04d0cf0dc733d9d83b9e22f3cef5be9430689860",
+      1798539513232198400
+    ],
+    "compile_commands.json": [
+      "8fde86fcc151f75cecd5705a53e6cf1db3272e3d8a106879709e2f88520248d1",
+      1798539513217198300
+    ],
+    "libesp_dmx.a": [
+      "a731cdc683ce0577130bf83495dd6292d53809442111ea0a13d0b6bdc48a05b1",
+      1798539522430292800
+    ],
+    "dmx-r138-c5ef7a76c6-s3-on.map": [
+      "ab950873e7acefdfd5192d4b6376f99f4352cd49d979f9b5e9f35389d808c003",
+      1798539551677593000
+    ],
+    "dmx-r138-c5ef7a76c6-s3-on.elf": [
+      "a8b92ad1526b2d206a148bca709a56204f7d3149c915aaf5f92ecb28340aa203",
+      1798539551667592900
+    ],
+    "firmware.elf": [
+      "a8b92ad1526b2d206a148bca709a56204f7d3149c915aaf5f92ecb28340aa203",
+      1798553051788900900
+    ],
+    ".ninja_log": [
+      "a9c9972f73fce3dc5a4665b375aa33656417929286f2962c2a7ae7e560109aa9",
+      1798553051356896500
+    ],
+    "flags": [
+      "-DESP_DMX_V51_CONTROLLER_SESSION",
+      "-DESP_DMX_V51_OWNER",
+      "-DESP_DMX_V51_SESSION",
+      "-DESP_DMX_V52_NETWORK",
+      "-DESP_DMX_V53_OTA",
+      "-DESP_DMX_V54_ROUTE"
+    ],
+    "options": [
+      "set(ESP_DMX_ENABLE_V51_OWNER \"ON\")",
+      "set(ESP_DMX_ENABLE_V51_SESSION \"ON\")",
+      "set(ESP_DMX_ENABLE_V52_NETWORK \"ON\")",
+      "set(ESP_DMX_ENABLE_V53_TRANSFER_CORE \"ON\")",
+      "set(ESP_DMX_ENABLE_V54_INVENTORY_CORE \"ON\")"
+    ],
+    "sources": [
+      "rdm_v51_discovery.c",
+      "rdm_v51_transaction.c",
+      "rdm_v51_cap_probe.c",
+      "rdm_v51_wire.c",
+      "rdm_v51_shapes.c",
+      "rdm_v51_responder.c",
+      "native_controller.c",
+      "rdm_v51_owner.c",
+      "rdm_v52_ipv4.c",
+      "rdm_v52_owner.c",
+      "rdm_v53_transfer.c",
+      "rdm_v54_inventory.c",
+      "rdm_v54_continuation.c",
+      "rdm_v51_continuation.c"
+    ],
+    "local": 43,
+    "elf_link_records": [
+      "32713\t39065\t1798539551677593065\tdmx-r138-c5ef7a76c6-s3-on.elf\tbf057413daf4ebad"
+    ],
+    "component_diffs": [],
+    "archive_map_elf": {
+      "v51_owner_scan_finish": [
+        true,
+        true,
+        true
+      ],
+      "v52_snapshot_get": [
+        true,
+        true,
+        true
+      ],
+      "v53_begin": [
+        true,
+        false,
+        false
+      ],
+      "v54_endpoint_valid": [
+        true,
+        false,
+        false
+      ]
+    }
+  }
+}

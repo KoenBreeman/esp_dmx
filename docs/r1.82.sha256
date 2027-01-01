@@ -1,0 +1,17 @@
+a8663adbf8f052388d3251e32c377b9a9e0b41aa24896dc9873258a56ec9a986  ..\esp_dmx\roadmap\00_project\ESP-DMX_ESPHome_overdracht_roadmap_v5-next_r1.80-82.md
+4e7248b0dc19ec533394cb2302522f356bb1b31687966774510b71f170c9998d  ..\esp_dmx\roadmap\00_project\ESP-DMX_projectstatus_v5-next_r1.80-82.md
+80fc1034dcadd24b34190635be11c4361011eff0a66f8fdcda0736a57dc5d633  ..\esp_dmx\roadmap\00_project\ESP-DMX_roadmap_v5-next_r1.80-82.md
+b512e8bdf8195df1ef96934bcf1003b86b82bbea068e6b68a6f6ebc76c861c81  docs\r1.82.md
+8b455a9d6bd299b6555a97893f6da8a13aece2a4ebda320f6de4e2211a10e9cc  docs\r180-82-campaign02-snapshot.md
+e027cf8ebf80d6dcdacced8a4dbd1c440e2436fb1868ec851db4061cb67bb787  docs\r180-82-evidence\.gitignore
+1b4063dbd21768b7982e9ee1be7f39c990c22f25cb1d8f5af5c52fad023adc46  docs\r180-82-evidence\adapters.log
+1b4063dbd21768b7982e9ee1be7f39c990c22f25cb1d8f5af5c52fad023adc46  docs\r180-82-evidence\adapters-initial.log
+134cb3029cd705349d54b6aa7c899ba89b4326f479c63edf41182861d2856c75  docs\r180-82-evidence\esphome-host.log
+dc8d6dc4006a5271081337ea2c01bf594ca27e629caa41d98369558ddb673425  docs\r180-82-evidence\isolation-clang.log
+ed0df9a26286c3bd4568f715c96b5d86de08f507ad5859a15fead0112969ce4e  docs\r180-82-evidence\isolation-gcc.log
+a7f0eee4ef7ebb76255adac4299c58f9b1c90c9bffd88e2f593aeb037a24b65f  docs\r180-82-evidence\r1.82-sources.tar.gz
+8d3012ae5c23407e5aba560fa8b4317ec4e2acc2c4ae175beeab15b93ea3cf3a  docs\r180-82-evidence\yaml.log
+f9d286f2fabd7838b5d09ceda4caf78eaf1232ffb771aa0b52174b757b254130  docs\r180-82-evidence\yaml-before-ethernet.log
+6aacacff7f0a330c0db595230b1d14c078d5749bcc76728231b02db552857ac2  docs\r180-82-fields.csv
+c77ad693554cc240104939985cc9f56e6e8aaa529900b64ffbd1a13086b4011c  docs\r180-82-validate.sh
+8f3ed35f035d2c803622253095c1e10dcc396cb0c6d3f1e019cf819f1b3dce34  docs\r180-82-validation.md

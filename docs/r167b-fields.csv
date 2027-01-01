@@ -1,0 +1,13 @@
+id,requirement,acceptance,existing_evidence,r167b_status
+I01,Registered IDENTIFY_DEVICE dispatch,Admission precedes mutation and GET returns confirmed state,r1.66 N29 does not exercise registered SET,PENDING
+I02,Application ownership,Independent configured root and subdevice actions run in ESPHome application context,None,PENDING
+I03,Explicit confirmation,Reject without effects or commit confirmed operation with matching identity and generation,None,PENDING
+I04,Uncertain execution,No automatic retry or success claim until explicit reconciliation or confirmed rollback,None,PENDING
+I05,Deferred unicast,Reserve before admission and publish coherently without revoked tokens,Existing generic queue tests only,PENDING
+I06,Broadcast and ALL,Validate answerless and all-subdevice behavior against applicable standard,None,PENDING
+I07,Timeout,Zero and expiry boundary use confirmed transition origin and existing clock,r1.66 N30 is synchronous bank only,PENDING
+I08,OFF notification,One action and one queued notification through exhaustion and recovery,r1.66 N31-N32 cover serialized live owner only,PENDING
+I09,Lifecycle,Cancel unstarted operations and retain in-flight ownership without stale confirmation or lock-held waits,None,PENDING
+I10,Legacy and disabled,Legacy Identify behavior and feature-disabled overhead remain protected,None,PENDING
+I11,Focused validation,GCC and Clang ASan UBSan ON and OFF plus linked ESPHome action scheduler and configuration,None,PENDING
+I12,Target validation,Physical output feedback wire timing and lifecycle recovery,None,PENDING

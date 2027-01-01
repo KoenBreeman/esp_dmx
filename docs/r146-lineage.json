@@ -1,0 +1,1487 @@
+{
+  "15/tests/run.sh": {
+    "sha256": "cbbccd93690278cdd133fe930d8afdf103f183d489aaee073513b8cb0606cf79",
+    "production": {
+      "src/rdm/v51/descriptions_native.inc": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "be8116d45f4b8e5b36fd9ddf91f1405e767354ea5e2da626127f476f1139f753"
+      },
+      "src/rdm/v51/metadata_native.inc": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "dea0cb0d98a218084e5c03f2609e1569588bb2f2169393add28e802ba102231c"
+      },
+      "src/rdm/v51/native_descriptions.h": {
+        "symbols": [
+          "rdm_v51_optional"
+        ],
+        "sha256": "85914b2559038534f52704770aca8b736ce978e9b1ac611d852d4e9422d50c65"
+      },
+      "src/rdm/v51/native_nsc.h": {
+        "symbols": [
+          "rdm_v51_providers"
+        ],
+        "sha256": "a247678ff7a823cfc6dc3214ec43bad5fa30aa9b9732b6efcc52017a77a02556"
+      },
+      "src/rdm/v51/native_packed.h": {
+        "symbols": [
+          "rdm_v51_responder"
+        ],
+        "sha256": "df7281465c740132600e609951a39c229ab3c546e0dd7e89d8bef8bab8488eb2"
+      },
+      "src/rdm/v51/native_pml.h": {
+        "symbols": [
+          "rdm_v51_pml"
+        ],
+        "sha256": "7bba12ca89080d8854a9b2befa16c34bb139533698e00a9d529f2d2ec4f29118"
+      },
+      "src/rdm/v51/native_sensor.h": {
+        "symbols": [
+          "rdm_v51_providers"
+        ],
+        "sha256": "850a83da1bd5d5293c9216f6d77c19a9ec933bf378968443c81f32e08f931608"
+      },
+      "src/rdm/v51/native_session.h": {
+        "symbols": [
+          "rdm_v51_responder"
+        ],
+        "sha256": "0fc544eaef336fb19167b92c92f63c4b0c7cb26f53fddaa1f3fd1b08f025a8ab"
+      },
+      "src/rdm/v51/native_status.h": {
+        "symbols": [
+          "rdm_v51_optional"
+        ],
+        "sha256": "6f4632702a9e69e6f0104e1fb54dcf7fce7f79e0da042961264de6f0573073c5"
+      },
+      "src/rdm/v51/rdm_v51_cap_probe.h": {
+        "symbols": [
+          "rdm_v51_responder"
+        ],
+        "sha256": "40148138ba924c5302daa1a2f5b47f0a7dbb8631e88a289801f7b9cc29443f4b"
+      },
+      "src/rdm/v51/rdm_v51_controls.h": {
+        "symbols": [
+          "rdm_v51_optional"
+        ],
+        "sha256": "b0e4a68a6f00d3b55a116e3e9f1116b4f67fdb5be8ab3659a1bf5dc85689b7fc"
+      },
+      "src/rdm/v51/rdm_v51_dimmer.h": {
+        "symbols": [
+          "rdm_v51_responder"
+        ],
+        "sha256": "e9d4d25257321ca070b64daf25504d319f8698e726938713e23847c4604906c6"
+      },
+      "src/rdm/v51/rdm_v51_optional.c": {
+        "symbols": [
+          "rdm_v51_optional",
+          "rdm_v51_wire"
+        ],
+        "sha256": "c6614fa321ab90bea254bb68de75fec835e5cd8ab2e04189f7a6a5c0b45de6be"
+      },
+      "src/rdm/v51/rdm_v51_optional.h": {
+        "symbols": [
+          "rdm_v51_responder"
+        ],
+        "sha256": "56309dd2a77fbf8d2c5be8433f41de8f44b03cc1716b9e2cd62a1efb4f73688a"
+      },
+      "src/rdm/v51/rdm_v51_pml.c": {
+        "symbols": [
+          "rdm_v51_pml"
+        ],
+        "sha256": "7d7e163f8304c84cd4c700d072c13fc95aca248cc30d01c75d807da44de2faac"
+      },
+      "src/rdm/v51/rdm_v51_providers.c": {
+        "symbols": [
+          "rdm_v51_providers",
+          "rdm_v51_wire"
+        ],
+        "sha256": "6cbfc694ff050d8918ebd4c1921c76be125341f8528190fb48745935c6744b45"
+      },
+      "src/rdm/v51/rdm_v51_providers.h": {
+        "symbols": [
+          "rdm_v51_responder"
+        ],
+        "sha256": "3ed99a751e9e1749c8485f60efbc672c7a7982b9044a85c3fe43d01c678b2f52"
+      },
+      "src/rdm/v51/rdm_v51_responder.c": {
+        "symbols": [
+          "rdm_v51_responder",
+          "rdm_v51_shapes",
+          "rdm_v51_wire"
+        ],
+        "sha256": "bbdcaf03808966b43d1f92082e947bfbda393c3f2f98aed2a9137059ba975b54"
+      },
+      "src/rdm/v51/rdm_v51_shapes.c": {
+        "symbols": [
+          "rdm_v51_shapes"
+        ],
+        "sha256": "ed36e6ed8246d465b128a51ffd00c264f86b35b8f18332124bd66eb33b3c964b"
+      },
+      "src/rdm/v51/rdm_v51_status.h": {
+        "symbols": [
+          "rdm_v51_responder"
+        ],
+        "sha256": "5b4a6ca71702f356cb171415cd58ac9b4ca3bff4d7f035366ae1002e7fa42dbd"
+      },
+      "src/rdm/v51/rdm_v51_transaction.c": {
+        "symbols": [
+          "rdm_v51_shapes",
+          "rdm_v51_wire"
+        ],
+        "sha256": "0483c09887cec60df7f9450219d8609d080e01ce3c29b1865661729df877f2d9"
+      },
+      "src/rdm/v51/rdm_v51_wire.c": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "8db30d9a92b195da8f8fe3628429f2987f2d6203d88d8552c4e2b8ef324ce46e"
+      },
+      "src/rdm/v51/sensor_queue_native.inc": {
+        "symbols": [
+          "rdm_v51_providers"
+        ],
+        "sha256": "4b8e68358c81ef14c9a2fc2f1f046ee8ea16c70dd5e449cf739537e8e756efe0"
+      },
+      "src/rdm/v51/sensor_subscribe_native.inc": {
+        "symbols": [
+          "rdm_v51_responder"
+        ],
+        "sha256": "4e95f1fea673b008cf843865a1b33a5bcfffabcd84628424d40d13142cb5699d"
+      },
+      "src/rdm/v51/tags_native.inc": {
+        "symbols": [
+          "rdm_v51_providers",
+          "rdm_v51_wire"
+        ],
+        "sha256": "2b28d97277b91cfffcd2d1e28a75b341970a7c6337c7af4e1cfda27393c6cdfc"
+      },
+      "src/rdm/v51/v51_packed.cmake": {
+        "symbols": [
+          "rdm_v51_responder",
+          "rdm_v51_shapes",
+          "rdm_v51_wire"
+        ],
+        "sha256": "812bda97a78cf55e7008b39463459efecc4d5b34dec192f3fd7ad388ca40af5b"
+      },
+      "src/rdm/v51/v51_pml.cmake": {
+        "symbols": [
+          "rdm_v51_pml"
+        ],
+        "sha256": "372b29f93ca2459163fbce6198ac09e93f10d04681602946eefb8d268e90a23f"
+      },
+      "src/rdm/v51/v51_sensor.cmake": {
+        "symbols": [
+          "rdm_v51_providers",
+          "rdm_v51_responder",
+          "rdm_v51_shapes",
+          "rdm_v51_wire"
+        ],
+        "sha256": "7db06ee71bc7f390701bd0cf4e550b7a6754ab2e679325436b64ca7864411f82"
+      },
+      "src/rdm/v51/v51_session.cmake": {
+        "symbols": [
+          "rdm_v51_optional",
+          "rdm_v51_responder",
+          "rdm_v51_shapes",
+          "rdm_v51_wire"
+        ],
+        "sha256": "e40a5786ca0139fa5a3f65af2a4bcdff665717a2445da1db3aca1206fb152352"
+      },
+      "src/rdm/v51/v51_tags.cmake": {
+        "symbols": [
+          "rdm_v51_providers"
+        ],
+        "sha256": "f3a1ced893b62c704a43797eb8bc95712a1156da2a92c502d6a6f61c01258759"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx.cpp": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "3cbc812b9b5a2d543b1db7ec9d5112bf812dd0a319b6f5e2e5ffea4681369b85"
+      }
+    },
+    "historical_calls": []
+  },
+  "15/tests/test_ledger.py": {
+    "sha256": "2a5251007cf678976ee9b673d14de5d45993d7332605cfa18745dc3033cc05df",
+    "production": {
+      "src/rdm/v51/pml_native.inc": {
+        "symbols": [
+          "v51_pml_emit"
+        ],
+        "sha256": "b6f57b8111d701699afca67fc360a5785d8846932d5d801bc11c8ca74bdf9bda"
+      },
+      "src/rdm/v51/rdm_v51_pml.c": {
+        "symbols": [
+          "v51_pml_emit"
+        ],
+        "sha256": "7d7e163f8304c84cd4c700d072c13fc95aca248cc30d01c75d807da44de2faac"
+      },
+      "src/rdm/v51/rdm_v51_pml.h": {
+        "symbols": [
+          "v51_pml_emit"
+        ],
+        "sha256": "210fda9a544d34a03e5d37e42838db0bb63bd1643f2a15a8d34547d09a70630b"
+      }
+    },
+    "historical_calls": []
+  },
+  "15/tests/test_native_tags.c": {
+    "sha256": "9f43ad7ca89e1ccf630a858cb69dfe050106b35f26fffc67bde9c64e740475f8",
+    "production": {
+      "src/rdm/v51/capability_native.inc": {
+        "symbols": [
+          "DMX_DRIVER_GUARD_OR_RETURN",
+          "DMX_PARAMETER_TYPE_NULL"
+        ],
+        "sha256": "0a417a380f59c0345954e66c4a86a36870c85b758b023c0fd17095a6550281fa"
+      },
+      "src/rdm/v51/channel_native.inc": {
+        "symbols": [
+          "DMX_PARAMETER_TYPE_DYNAMIC",
+          "DMX_SPINLOCK"
+        ],
+        "sha256": "5ac6b94baecec0a813d6a064f32d59313ea4837e4b6c9064900f4dacd008d4cf"
+      },
+      "src/rdm/v51/controls_native.inc": {
+        "symbols": [
+          "DMX_DRIVER_GUARD_OR_RETURN",
+          "DMX_PARAMETER_TYPE_DYNAMIC",
+          "DMX_SPINLOCK"
+        ],
+        "sha256": "2298ae156e8fbd221e60eb626f2264ed618152c385d5bd5d1ee209948d6c1281"
+      },
+      "src/rdm/v51/descriptions_native.inc": {
+        "symbols": [
+          "DMX_DRIVER_GUARD_OR_RETURN",
+          "DMX_PARAMETER_TYPE_DYNAMIC",
+          "rdm_v51_register_description",
+          "rdm_v51_wire"
+        ],
+        "sha256": "be8116d45f4b8e5b36fd9ddf91f1405e767354ea5e2da626127f476f1139f753"
+      },
+      "src/rdm/v51/diagnostics_native.inc": {
+        "symbols": [
+          "DMX_DRIVER_GUARD_OR_RETURN",
+          "DMX_PARAMETER_TYPE_DYNAMIC",
+          "DMX_PARAMETER_TYPE_NULL",
+          "DMX_SPINLOCK"
+        ],
+        "sha256": "40283c387ff267864b5ba5233944c116663fe180bf352444720f1903f7d1f70b"
+      },
+      "src/rdm/v51/dimmer_native.inc": {
+        "symbols": [
+          "DMX_DRIVER_GUARD_OR_RETURN",
+          "DMX_PARAMETER_TYPE_DYNAMIC",
+          "DMX_SPINLOCK"
+        ],
+        "sha256": "b48f22e6771002b66d69bc3113e9e0943b8ee7325713ffd9b715cfab2d3a400c"
+      },
+      "src/rdm/v51/discovery_native.inc": {
+        "symbols": [
+          "DMX_DRIVER_GUARD_OR_RETURN"
+        ],
+        "sha256": "3b6b859f7ce9b4808d2553fa6d5b4d50ff2827fdc7f493d761aaccfd06cf66c3"
+      },
+      "src/rdm/v51/metadata_native.inc": {
+        "symbols": [
+          "DMX_DRIVER_GUARD_OR_RETURN",
+          "DMX_PARAMETER_TYPE_DYNAMIC",
+          "rdm_v51_wire"
+        ],
+        "sha256": "dea0cb0d98a218084e5c03f2609e1569588bb2f2169393add28e802ba102231c"
+      },
+      "src/rdm/v51/native_descriptions.h": {
+        "symbols": [
+          "rdm_v51_optional",
+          "rdm_v51_register_description"
+        ],
+        "sha256": "85914b2559038534f52704770aca8b736ce978e9b1ac611d852d4e9422d50c65"
+      },
+      "src/rdm/v51/native_nsc.h": {
+        "symbols": [
+          "rdm_v51_providers",
+          "rdm_v51_register_nsc",
+          "v51_native_nsc_ops_t",
+          "v51_nsc_t"
+        ],
+        "sha256": "a247678ff7a823cfc6dc3214ec43bad5fa30aa9b9732b6efcc52017a77a02556"
+      },
+      "src/rdm/v51/native_sensor.h": {
+        "symbols": [
+          "rdm_v51_providers"
+        ],
+        "sha256": "850a83da1bd5d5293c9216f6d77c19a9ec933bf378968443c81f32e08f931608"
+      },
+      "src/rdm/v51/native_status.h": {
+        "symbols": [
+          "rdm_v51_optional"
+        ],
+        "sha256": "6f4632702a9e69e6f0104e1fb54dcf7fce7f79e0da042961264de6f0573073c5"
+      },
+      "src/rdm/v51/native_tags.h": {
+        "symbols": [
+          "rdm_v51_register_tags"
+        ],
+        "sha256": "2b3df4115c8f37903807f72e5946a21baafb5ab3e0ecc7d13bbcde6d6815c4c1"
+      },
+      "src/rdm/v51/native_tags_internal.h": {
+        "symbols": [
+          "rdm_v51_tags_set_locked"
+        ],
+        "sha256": "262f17b2a1b016496f1e670405374518b7e0cbb4ba0886d6f419d06cdf72a24b"
+      },
+      "src/rdm/v51/nsc_native.inc": {
+        "symbols": [
+          "DMX_DRIVER_GUARD_OR_RETURN",
+          "DMX_PARAMETER_TYPE_DYNAMIC",
+          "DMX_SPINLOCK",
+          "rdm_v51_register_nsc",
+          "v51_native_nsc_ops_t",
+          "v51_nsc_t"
+        ],
+        "sha256": "f8dade7dd45c1d08808a8ca98d0eb4e00c87bae986bf1a183d7071dead486e43"
+      },
+      "src/rdm/v51/packed_address_provider.inc": {
+        "symbols": [
+          "DMX_PARAMETER_TYPE_DYNAMIC",
+          "DMX_SPINLOCK"
+        ],
+        "sha256": "ee5fa62b7f5a88aab27b23eedba399ecc032a39f9596c6c1e15bfe7fb92eda82"
+      },
+      "src/rdm/v51/packed_native.inc": {
+        "symbols": [
+          "DMX_DRIVER_GUARD_OR_RETURN",
+          "DMX_PARAMETER_TYPE_DYNAMIC",
+          "DMX_PARAMETER_TYPE_NULL",
+          "DMX_SPINLOCK"
+        ],
+        "sha256": "203b278d74ced2b619d6167e937b8a8855a5bba9fe00ee292847b51335cd5b66"
+      },
+      "src/rdm/v51/packed_sensor_provider.inc": {
+        "symbols": [
+          "DMX_SPINLOCK"
+        ],
+        "sha256": "889898a23376ee36caa7cdfe4ca11e02682c4d4a2a446469cb7cf92060b60b44"
+      },
+      "src/rdm/v51/pml_native.inc": {
+        "symbols": [
+          "DMX_DRIVER_GUARD_OR_RETURN",
+          "DMX_PARAMETER_TYPE_DYNAMIC",
+          "DMX_PARAMETER_TYPE_NULL"
+        ],
+        "sha256": "b6f57b8111d701699afca67fc360a5785d8846932d5d801bc11c8ca74bdf9bda"
+      },
+      "src/rdm/v51/rdm_v51_controls.h": {
+        "symbols": [
+          "rdm_v51_optional"
+        ],
+        "sha256": "b0e4a68a6f00d3b55a116e3e9f1116b4f67fdb5be8ab3659a1bf5dc85689b7fc"
+      },
+      "src/rdm/v51/rdm_v51_optional.c": {
+        "symbols": [
+          "rdm_v51_optional",
+          "rdm_v51_wire"
+        ],
+        "sha256": "c6614fa321ab90bea254bb68de75fec835e5cd8ab2e04189f7a6a5c0b45de6be"
+      },
+      "src/rdm/v51/rdm_v51_providers.c": {
+        "symbols": [
+          "rdm_v51_providers",
+          "rdm_v51_wire",
+          "v51_nsc_init",
+          "v51_nsc_observe",
+          "v51_nsc_reset",
+          "v51_nsc_t",
+          "v51_tags_t"
+        ],
+        "sha256": "6cbfc694ff050d8918ebd4c1921c76be125341f8528190fb48745935c6744b45"
+      },
+      "src/rdm/v51/rdm_v51_providers.h": {
+        "symbols": [
+          "v51_nsc_init",
+          "v51_nsc_observe",
+          "v51_nsc_reset",
+          "v51_nsc_t",
+          "v51_tags_t"
+        ],
+        "sha256": "3ed99a751e9e1749c8485f60efbc672c7a7982b9044a85c3fe43d01c678b2f52"
+      },
+      "src/rdm/v51/rdm_v51_responder.c": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "bbdcaf03808966b43d1f92082e947bfbda393c3f2f98aed2a9137059ba975b54"
+      },
+      "src/rdm/v51/rdm_v51_transaction.c": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "0483c09887cec60df7f9450219d8609d080e01ce3c29b1865661729df877f2d9"
+      },
+      "src/rdm/v51/rdm_v51_wire.c": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "8db30d9a92b195da8f8fe3628429f2987f2d6203d88d8552c4e2b8ef324ce46e"
+      },
+      "src/rdm/v51/sensor_queue_native.inc": {
+        "symbols": [
+          "rdm_v51_providers"
+        ],
+        "sha256": "4b8e68358c81ef14c9a2fc2f1f046ee8ea16c70dd5e449cf739537e8e756efe0"
+      },
+      "src/rdm/v51/sensor_subscribe_native.inc": {
+        "symbols": [
+          "DMX_DRIVER_GUARD_OR_RETURN",
+          "DMX_PARAMETER_TYPE_DYNAMIC",
+          "DMX_SPINLOCK"
+        ],
+        "sha256": "4e95f1fea673b008cf843865a1b33a5bcfffabcd84628424d40d13142cb5699d"
+      },
+      "src/rdm/v51/status_native.inc": {
+        "symbols": [
+          "DMX_DRIVER_GUARD_OR_RETURN",
+          "DMX_PARAMETER_TYPE_DYNAMIC",
+          "DMX_SPINLOCK"
+        ],
+        "sha256": "ae4fe92a1246521f64b531967467e69e9de26f6b394777e334d7a633eabcdabe"
+      },
+      "src/rdm/v51/status_providers.inc": {
+        "symbols": [
+          "DMX_DRIVER_GUARD_OR_RETURN",
+          "DMX_PARAMETER_TYPE_DYNAMIC",
+          "DMX_PARAMETER_TYPE_NULL"
+        ],
+        "sha256": "76fb6d0c6a4b728078fb510fc358693cdc69bbd35ee75e9a86e93b8bdf0aa98c"
+      },
+      "src/rdm/v51/tags_native.inc": {
+        "symbols": [
+          "DMX_DRIVER_GUARD_OR_RETURN",
+          "DMX_PARAMETER_TYPE_DYNAMIC",
+          "DMX_PARAMETER_TYPE_NULL",
+          "DMX_SPINLOCK",
+          "rdm_v51_providers",
+          "rdm_v51_register_tags",
+          "rdm_v51_tags_set_locked",
+          "rdm_v51_wire",
+          "v51_tags_owner",
+          "v51_tags_t"
+        ],
+        "sha256": "2b28d97277b91cfffcd2d1e28a75b341970a7c6337c7af4e1cfda27393c6cdfc"
+      },
+      "src/rdm/v51/v51_packed.cmake": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "812bda97a78cf55e7008b39463459efecc4d5b34dec192f3fd7ad388ca40af5b"
+      },
+      "src/rdm/v51/v51_sensor.cmake": {
+        "symbols": [
+          "rdm_v51_providers",
+          "rdm_v51_wire"
+        ],
+        "sha256": "7db06ee71bc7f390701bd0cf4e550b7a6754ab2e679325436b64ca7864411f82"
+      },
+      "src/rdm/v51/v51_session.cmake": {
+        "symbols": [
+          "rdm_v51_optional",
+          "rdm_v51_wire"
+        ],
+        "sha256": "e40a5786ca0139fa5a3f65af2a4bcdff665717a2445da1db3aca1206fb152352"
+      },
+      "src/rdm/v51/v51_tags.cmake": {
+        "symbols": [
+          "rdm_v51_providers"
+        ],
+        "sha256": "f3a1ced893b62c704a43797eb8bc95712a1156da2a92c502d6a6f61c01258759"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx.cpp": {
+        "symbols": [
+          "DMX_PARAMETER_TYPE_DYNAMIC",
+          "DMX_PARAMETER_TYPE_NULL",
+          "rdm_v51_wire"
+        ],
+        "sha256": "3cbc812b9b5a2d543b1db7ec9d5112bf812dd0a319b6f5e2e5ffea4681369b85"
+      }
+    },
+    "historical_calls": []
+  },
+  "15/tests/test_provider_text.c": {
+    "sha256": "a472c6461fd9dacc1d0f4ea0b1dd9d3ec523cd8d13261248f6abfc7179b29d2d",
+    "production": {
+      "src/rdm/v51/descriptions_native.inc": {
+        "symbols": [
+          "rdm_v51_text_valid",
+          "rdm_v51_wire",
+          "v51_description_get"
+        ],
+        "sha256": "be8116d45f4b8e5b36fd9ddf91f1405e767354ea5e2da626127f476f1139f753"
+      },
+      "src/rdm/v51/metadata_native.inc": {
+        "symbols": [
+          "rdm_v51_text_valid",
+          "rdm_v51_wire"
+        ],
+        "sha256": "dea0cb0d98a218084e5c03f2609e1569588bb2f2169393add28e802ba102231c"
+      },
+      "src/rdm/v51/native_descriptions.h": {
+        "symbols": [
+          "rdm_v51_optional"
+        ],
+        "sha256": "85914b2559038534f52704770aca8b736ce978e9b1ac611d852d4e9422d50c65"
+      },
+      "src/rdm/v51/native_nsc.h": {
+        "symbols": [
+          "rdm_v51_providers"
+        ],
+        "sha256": "a247678ff7a823cfc6dc3214ec43bad5fa30aa9b9732b6efcc52017a77a02556"
+      },
+      "src/rdm/v51/native_sensor.h": {
+        "symbols": [
+          "rdm_v51_providers"
+        ],
+        "sha256": "850a83da1bd5d5293c9216f6d77c19a9ec933bf378968443c81f32e08f931608"
+      },
+      "src/rdm/v51/native_status.h": {
+        "symbols": [
+          "rdm_v51_optional"
+        ],
+        "sha256": "6f4632702a9e69e6f0104e1fb54dcf7fce7f79e0da042961264de6f0573073c5"
+      },
+      "src/rdm/v51/rdm_v51_controls.h": {
+        "symbols": [
+          "rdm_v51_optional"
+        ],
+        "sha256": "b0e4a68a6f00d3b55a116e3e9f1116b4f67fdb5be8ab3659a1bf5dc85689b7fc"
+      },
+      "src/rdm/v51/rdm_v51_optional.c": {
+        "symbols": [
+          "rdm_v51_optional",
+          "rdm_v51_text_valid",
+          "rdm_v51_wire",
+          "v51_description_get"
+        ],
+        "sha256": "c6614fa321ab90bea254bb68de75fec835e5cd8ab2e04189f7a6a5c0b45de6be"
+      },
+      "src/rdm/v51/rdm_v51_optional.h": {
+        "symbols": [
+          "v51_description_get"
+        ],
+        "sha256": "56309dd2a77fbf8d2c5be8433f41de8f44b03cc1716b9e2cd62a1efb4f73688a"
+      },
+      "src/rdm/v51/rdm_v51_providers.c": {
+        "symbols": [
+          "rdm_v51_providers",
+          "rdm_v51_text_valid",
+          "rdm_v51_wire",
+          "v51_tag_delta_t",
+          "v51_tag_page",
+          "v51_tag_prepare",
+          "v51_tag_t",
+          "v51_tags_t"
+        ],
+        "sha256": "6cbfc694ff050d8918ebd4c1921c76be125341f8528190fb48745935c6744b45"
+      },
+      "src/rdm/v51/rdm_v51_providers.h": {
+        "symbols": [
+          "v51_tag_delta_t",
+          "v51_tag_page",
+          "v51_tag_prepare",
+          "v51_tag_t",
+          "v51_tags_t"
+        ],
+        "sha256": "3ed99a751e9e1749c8485f60efbc672c7a7982b9044a85c3fe43d01c678b2f52"
+      },
+      "src/rdm/v51/rdm_v51_responder.c": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "bbdcaf03808966b43d1f92082e947bfbda393c3f2f98aed2a9137059ba975b54"
+      },
+      "src/rdm/v51/rdm_v51_transaction.c": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "0483c09887cec60df7f9450219d8609d080e01ce3c29b1865661729df877f2d9"
+      },
+      "src/rdm/v51/rdm_v51_wire.c": {
+        "symbols": [
+          "rdm_v51_text_valid",
+          "rdm_v51_wire"
+        ],
+        "sha256": "8db30d9a92b195da8f8fe3628429f2987f2d6203d88d8552c4e2b8ef324ce46e"
+      },
+      "src/rdm/v51/rdm_v51_wire.h": {
+        "symbols": [
+          "rdm_v51_text_valid"
+        ],
+        "sha256": "0355cbb3679026b8299de05627c9bb3adffa71faece2034498f829f2ad3c3c62"
+      },
+      "src/rdm/v51/sensor_queue_native.inc": {
+        "symbols": [
+          "rdm_v51_providers"
+        ],
+        "sha256": "4b8e68358c81ef14c9a2fc2f1f046ee8ea16c70dd5e449cf739537e8e756efe0"
+      },
+      "src/rdm/v51/tags_native.inc": {
+        "symbols": [
+          "rdm_v51_providers",
+          "rdm_v51_text_valid",
+          "rdm_v51_wire",
+          "v51_tag_delta_t",
+          "v51_tag_page",
+          "v51_tag_prepare",
+          "v51_tag_t",
+          "v51_tags_t"
+        ],
+        "sha256": "2b28d97277b91cfffcd2d1e28a75b341970a7c6337c7af4e1cfda27393c6cdfc"
+      },
+      "src/rdm/v51/v51_packed.cmake": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "812bda97a78cf55e7008b39463459efecc4d5b34dec192f3fd7ad388ca40af5b"
+      },
+      "src/rdm/v51/v51_sensor.cmake": {
+        "symbols": [
+          "rdm_v51_providers",
+          "rdm_v51_wire"
+        ],
+        "sha256": "7db06ee71bc7f390701bd0cf4e550b7a6754ab2e679325436b64ca7864411f82"
+      },
+      "src/rdm/v51/v51_session.cmake": {
+        "symbols": [
+          "rdm_v51_optional",
+          "rdm_v51_wire"
+        ],
+        "sha256": "e40a5786ca0139fa5a3f65af2a4bcdff665717a2445da1db3aca1206fb152352"
+      },
+      "src/rdm/v51/v51_tags.cmake": {
+        "symbols": [
+          "rdm_v51_providers"
+        ],
+        "sha256": "f3a1ced893b62c704a43797eb8bc95712a1156da2a92c502d6a6f61c01258759"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx.cpp": {
+        "symbols": [
+          "rdm_v51_text_valid",
+          "rdm_v51_wire"
+        ],
+        "sha256": "3cbc812b9b5a2d543b1db7ec9d5112bf812dd0a319b6f5e2e5ffea4681369b85"
+      }
+    },
+    "historical_calls": []
+  },
+  "15/tools/pml_version_ledger.py": {
+    "sha256": "81d6666ac160e2d2875d1766753ff6843c9501796caba65636a797f6f719d12a",
+    "production": {},
+    "historical_calls": [],
+    "scope": "Offline version ledger"
+  },
+  "16/tests/run.sh": {
+    "sha256": "dd338ac06463bb007b4b6cd06a1c12c5ab994092b1ececd404be23bf3810f2fb",
+    "production": {
+      "src/rdm/v51/native_dimmer.h": {
+        "symbols": [
+          "rdm_v51_dimmer"
+        ],
+        "sha256": "292f1bb02c457d876dd3e6c6040c889f5d291d5aa4d065c40e3cf557b66a4bfe"
+      },
+      "src/rdm/v51/rdm_v51_dimmer.c": {
+        "symbols": [
+          "rdm_v51_dimmer"
+        ],
+        "sha256": "fb39aca2d6657d557a7021a0f4f563b48cf39b4e88a66efdd112e5bde7d03d48"
+      },
+      "src/rdm/v51/v51_session.cmake": {
+        "symbols": [
+          "rdm_v51_dimmer"
+        ],
+        "sha256": "e40a5786ca0139fa5a3f65af2a4bcdff665717a2445da1db3aca1206fb152352"
+      }
+    },
+    "historical_calls": []
+  },
+  "16/tests/test_backend.c": {
+    "sha256": "7fcb1907f48abf63242118f7c79833a351da800ecded3beea32b7815573d0739",
+    "production": {
+      "src/rdm/v51/dimmer_native.inc": {
+        "symbols": [
+          "v51_dimmer_backend_get",
+          "v51_dimmer_backend_set",
+          "v51_dimmer_backend_t",
+          "v51_dimmer_profile_t"
+        ],
+        "sha256": "b48f22e6771002b66d69bc3113e9e0943b8ee7325713ffd9b715cfab2d3a400c"
+      },
+      "src/rdm/v51/native_dimmer.h": {
+        "symbols": [
+          "rdm_v51_dimmer",
+          "v51_dimmer_backend_t",
+          "v51_dimmer_profile_t"
+        ],
+        "sha256": "292f1bb02c457d876dd3e6c6040c889f5d291d5aa4d065c40e3cf557b66a4bfe"
+      },
+      "src/rdm/v51/rdm_v51_dimmer.c": {
+        "symbols": [
+          "rdm_v51_dimmer",
+          "v51_dimmer_apply_t",
+          "v51_dimmer_backend_get",
+          "v51_dimmer_backend_set",
+          "v51_dimmer_backend_t",
+          "v51_dimmer_profile_t",
+          "v51_dimmer_state_t"
+        ],
+        "sha256": "fb39aca2d6657d557a7021a0f4f563b48cf39b4e88a66efdd112e5bde7d03d48"
+      },
+      "src/rdm/v51/rdm_v51_dimmer.h": {
+        "symbols": [
+          "v51_dimmer_apply_t",
+          "v51_dimmer_backend_get",
+          "v51_dimmer_backend_set",
+          "v51_dimmer_backend_t",
+          "v51_dimmer_profile_t",
+          "v51_dimmer_state_t"
+        ],
+        "sha256": "e9d4d25257321ca070b64daf25504d319f8698e726938713e23847c4604906c6"
+      },
+      "src/rdm/v51/v51_session.cmake": {
+        "symbols": [
+          "rdm_v51_dimmer"
+        ],
+        "sha256": "e40a5786ca0139fa5a3f65af2a4bcdff665717a2445da1db3aca1206fb152352"
+      }
+    },
+    "historical_calls": []
+  },
+  "17/tests/run.sh": {
+    "sha256": "8926934067c06f8e1ec08492f3c6b02fff5c1a910bc8d76c40a1b44cdc132a5a",
+    "production": {
+      "src/rdm/v51/descriptions_native.inc": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "be8116d45f4b8e5b36fd9ddf91f1405e767354ea5e2da626127f476f1139f753"
+      },
+      "src/rdm/v51/metadata_native.inc": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "dea0cb0d98a218084e5c03f2609e1569588bb2f2169393add28e802ba102231c"
+      },
+      "src/rdm/v51/native_controller.c": {
+        "symbols": [
+          "rdm_v51_transaction"
+        ],
+        "sha256": "2f761a7541bad8572f9170586009b256c2cb87361bf8263ea066f160accb839f"
+      },
+      "src/rdm/v51/native_controller.h": {
+        "symbols": [
+          "rdm_v51_transaction"
+        ],
+        "sha256": "139f8f033a8687ddd6627b7b909cb9d719e4ff5935003dbd3bd31dbab148c413"
+      },
+      "src/rdm/v51/native_packed.h": {
+        "symbols": [
+          "rdm_v51_responder"
+        ],
+        "sha256": "df7281465c740132600e609951a39c229ab3c546e0dd7e89d8bef8bab8488eb2"
+      },
+      "src/rdm/v51/native_session.h": {
+        "symbols": [
+          "rdm_v51_cap_probe",
+          "rdm_v51_discovery",
+          "rdm_v51_responder",
+          "rdm_v51_transaction"
+        ],
+        "sha256": "0fc544eaef336fb19167b92c92f63c4b0c7cb26f53fddaa1f3fd1b08f025a8ab"
+      },
+      "src/rdm/v51/rdm_v51_cap_probe.c": {
+        "symbols": [
+          "rdm_v51_cap_probe"
+        ],
+        "sha256": "b360c647169773519aeb72fedd1a31c55439295c268bac07767477be9cb983f6"
+      },
+      "src/rdm/v51/rdm_v51_cap_probe.h": {
+        "symbols": [
+          "rdm_v51_responder",
+          "rdm_v51_transaction"
+        ],
+        "sha256": "40148138ba924c5302daa1a2f5b47f0a7dbb8631e88a289801f7b9cc29443f4b"
+      },
+      "src/rdm/v51/rdm_v51_dimmer.h": {
+        "symbols": [
+          "rdm_v51_responder"
+        ],
+        "sha256": "e9d4d25257321ca070b64daf25504d319f8698e726938713e23847c4604906c6"
+      },
+      "src/rdm/v51/rdm_v51_discovery.c": {
+        "symbols": [
+          "rdm_v51_discovery"
+        ],
+        "sha256": "3ec52c3eb19b7b382fd23d0fc77cf58d4dc5f82650bdab8064e085e018e92eb6"
+      },
+      "src/rdm/v51/rdm_v51_optional.c": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "c6614fa321ab90bea254bb68de75fec835e5cd8ab2e04189f7a6a5c0b45de6be"
+      },
+      "src/rdm/v51/rdm_v51_optional.h": {
+        "symbols": [
+          "rdm_v51_responder"
+        ],
+        "sha256": "56309dd2a77fbf8d2c5be8433f41de8f44b03cc1716b9e2cd62a1efb4f73688a"
+      },
+      "src/rdm/v51/rdm_v51_owner.c": {
+        "symbols": [
+          "rdm_v51_owner"
+        ],
+        "sha256": "3085dcc97ab4f3b81e98ab24627156c56573fa6fdce86d62553e7c6efdb96ba6"
+      },
+      "src/rdm/v51/rdm_v51_owner.h": {
+        "symbols": [
+          "rdm_v51_cap_probe",
+          "rdm_v51_discovery"
+        ],
+        "sha256": "bf766b53c0bc95cd2341975a4e36ccef56f423f3f9f2682bfda3a974b354962f"
+      },
+      "src/rdm/v51/rdm_v51_providers.c": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "6cbfc694ff050d8918ebd4c1921c76be125341f8528190fb48745935c6744b45"
+      },
+      "src/rdm/v51/rdm_v51_providers.h": {
+        "symbols": [
+          "rdm_v51_responder"
+        ],
+        "sha256": "3ed99a751e9e1749c8485f60efbc672c7a7982b9044a85c3fe43d01c678b2f52"
+      },
+      "src/rdm/v51/rdm_v51_responder.c": {
+        "symbols": [
+          "rdm_v51_responder",
+          "rdm_v51_shapes",
+          "rdm_v51_wire"
+        ],
+        "sha256": "bbdcaf03808966b43d1f92082e947bfbda393c3f2f98aed2a9137059ba975b54"
+      },
+      "src/rdm/v51/rdm_v51_shapes.c": {
+        "symbols": [
+          "rdm_v51_shapes"
+        ],
+        "sha256": "ed36e6ed8246d465b128a51ffd00c264f86b35b8f18332124bd66eb33b3c964b"
+      },
+      "src/rdm/v51/rdm_v51_status.h": {
+        "symbols": [
+          "rdm_v51_responder"
+        ],
+        "sha256": "5b4a6ca71702f356cb171415cd58ac9b4ca3bff4d7f035366ae1002e7fa42dbd"
+      },
+      "src/rdm/v51/rdm_v51_transaction.c": {
+        "symbols": [
+          "rdm_v51_shapes",
+          "rdm_v51_transaction",
+          "rdm_v51_wire"
+        ],
+        "sha256": "0483c09887cec60df7f9450219d8609d080e01ce3c29b1865661729df877f2d9"
+      },
+      "src/rdm/v51/rdm_v51_wire.c": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "8db30d9a92b195da8f8fe3628429f2987f2d6203d88d8552c4e2b8ef324ce46e"
+      },
+      "src/rdm/v51/sensor_subscribe_native.inc": {
+        "symbols": [
+          "rdm_v51_responder"
+        ],
+        "sha256": "4e95f1fea673b008cf843865a1b33a5bcfffabcd84628424d40d13142cb5699d"
+      },
+      "src/rdm/v51/tags_native.inc": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "2b28d97277b91cfffcd2d1e28a75b341970a7c6337c7af4e1cfda27393c6cdfc"
+      },
+      "src/rdm/v51/v51_packed.cmake": {
+        "symbols": [
+          "rdm_v51_responder",
+          "rdm_v51_shapes",
+          "rdm_v51_wire"
+        ],
+        "sha256": "812bda97a78cf55e7008b39463459efecc4d5b34dec192f3fd7ad388ca40af5b"
+      },
+      "src/rdm/v51/v51_sensor.cmake": {
+        "symbols": [
+          "rdm_v51_responder",
+          "rdm_v51_shapes",
+          "rdm_v51_wire"
+        ],
+        "sha256": "7db06ee71bc7f390701bd0cf4e550b7a6754ab2e679325436b64ca7864411f82"
+      },
+      "src/rdm/v51/v51_session.cmake": {
+        "symbols": [
+          "rdm_v51_cap_probe",
+          "rdm_v51_discovery",
+          "rdm_v51_owner",
+          "rdm_v51_responder",
+          "rdm_v51_shapes",
+          "rdm_v51_transaction",
+          "rdm_v51_wire"
+        ],
+        "sha256": "e40a5786ca0139fa5a3f65af2a4bcdff665717a2445da1db3aca1206fb152352"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx.cpp": {
+        "symbols": [
+          "rdm_v51_wire"
+        ],
+        "sha256": "3cbc812b9b5a2d543b1db7ec9d5112bf812dd0a319b6f5e2e5ffea4681369b85"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx_controller_owner.h": {
+        "symbols": [
+          "rdm_v51_owner"
+        ],
+        "sha256": "3b3dcf0782d9d2f9ed5ccbae36782da6e80fe1f4a5901439f2d07ca53ca00f58"
+      }
+    },
+    "historical_calls": []
+  },
+  "17/tests/step_cases.inc": {
+    "sha256": "042800b4d86a5178a63a205165b5e5266524e72f5ae6defcc02bca2cb0c39864",
+    "production": {
+      "src/rdm/v51/discovery_native.inc": {
+        "symbols": [
+          "rdm_v51_discover_step",
+          "v51_disc_init",
+          "v51_disc_inventory_t",
+          "v51_discovery_t",
+          "v51_range_t"
+        ],
+        "sha256": "3b6b859f7ce9b4808d2553fa6d5b4d50ff2827fdc7f493d761aaccfd06cf66c3"
+      },
+      "src/rdm/v51/native_session.h": {
+        "symbols": [
+          "rdm_v51_discover_step",
+          "v51_disc_inventory_t",
+          "v51_discovery_t",
+          "v51_range_t"
+        ],
+        "sha256": "0fc544eaef336fb19167b92c92f63c4b0c7cb26f53fddaa1f3fd1b08f025a8ab"
+      },
+      "src/rdm/v51/rdm_v51_discovery.c": {
+        "symbols": [
+          "v51_disc_init",
+          "v51_disc_inventory_t",
+          "v51_discovery_t",
+          "v51_range_t"
+        ],
+        "sha256": "3ec52c3eb19b7b382fd23d0fc77cf58d4dc5f82650bdab8064e085e018e92eb6"
+      },
+      "src/rdm/v51/rdm_v51_discovery.h": {
+        "symbols": [
+          "v51_disc_init",
+          "v51_disc_inventory_t",
+          "v51_discovery_t",
+          "v51_range_t"
+        ],
+        "sha256": "98a5d32f5b003a21c07d42874f191aee8f78ce9e9c3f6b34981dbbaf7045efc1"
+      },
+      "src/rdm/v51/rdm_v51_owner.c": {
+        "symbols": [
+          "v51_disc_init",
+          "v51_disc_inventory_t",
+          "v51_range_t"
+        ],
+        "sha256": "3085dcc97ab4f3b81e98ab24627156c56573fa6fdce86d62553e7c6efdb96ba6"
+      },
+      "src/rdm/v51/rdm_v51_owner.h": {
+        "symbols": [
+          "v51_discovery_t",
+          "v51_range_t"
+        ],
+        "sha256": "bf766b53c0bc95cd2341975a4e36ccef56f423f3f9f2682bfda3a974b354962f"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx_controller_owner.h": {
+        "symbols": [
+          "rdm_v51_discover_step"
+        ],
+        "sha256": "3b3dcf0782d9d2f9ed5ccbae36782da6e80fe1f4a5901439f2d07ca53ca00f58"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx_static_controller.h": {
+        "symbols": [
+          "v51_range_t"
+        ],
+        "sha256": "f204c2143a3a6c918e863ffebe93fe72ddf5798b6dfcfa981650a1f158284524"
+      }
+    },
+    "historical_calls": []
+  },
+  "17/tests/test_owner.c": {
+    "sha256": "873cba67f7023a8d5e07d6fbbf62be969465540564d7fa79d5478f6e73e8d084",
+    "production": {
+      "src/rdm/v51/discovery_native.inc": {
+        "symbols": [
+          "v51_disc_action_t",
+          "v51_disc_take",
+          "v51_range_t"
+        ],
+        "sha256": "3b6b859f7ce9b4808d2553fa6d5b4d50ff2827fdc7f493d761aaccfd06cf66c3"
+      },
+      "src/rdm/v51/native_controller.c": {
+        "symbols": [
+          "v51_tx_action_t",
+          "v51_tx_complete",
+          "v51_tx_reply_t",
+          "v51_tx_take"
+        ],
+        "sha256": "2f761a7541bad8572f9170586009b256c2cb87361bf8263ea066f160accb839f"
+      },
+      "src/rdm/v51/native_controller.h": {
+        "symbols": [
+          "v51_tx_action_t",
+          "v51_tx_reply_t"
+        ],
+        "sha256": "139f8f033a8687ddd6627b7b909cb9d719e4ff5935003dbd3bd31dbab148c413"
+      },
+      "src/rdm/v51/native_session.h": {
+        "symbols": [
+          "v51_range_t"
+        ],
+        "sha256": "0fc544eaef336fb19167b92c92f63c4b0c7cb26f53fddaa1f3fd1b08f025a8ab"
+      },
+      "src/rdm/v51/rdm_v51_cap_probe.c": {
+        "symbols": [
+          "v51_caps_accept",
+          "v51_tx_cancel",
+          "v51_tx_release",
+          "v51_tx_request_t",
+          "v51_tx_slot_t"
+        ],
+        "sha256": "b360c647169773519aeb72fedd1a31c55439295c268bac07767477be9cb983f6"
+      },
+      "src/rdm/v51/rdm_v51_cap_probe.h": {
+        "symbols": [
+          "v51_tx_request_t"
+        ],
+        "sha256": "40148138ba924c5302daa1a2f5b47f0a7dbb8631e88a289801f7b9cc29443f4b"
+      },
+      "src/rdm/v51/rdm_v51_discovery.c": {
+        "symbols": [
+          "v51_disc_action_t",
+          "v51_disc_take",
+          "v51_range_t"
+        ],
+        "sha256": "3ec52c3eb19b7b382fd23d0fc77cf58d4dc5f82650bdab8064e085e018e92eb6"
+      },
+      "src/rdm/v51/rdm_v51_discovery.h": {
+        "symbols": [
+          "v51_disc_action_t",
+          "v51_disc_take",
+          "v51_range_t"
+        ],
+        "sha256": "98a5d32f5b003a21c07d42874f191aee8f78ce9e9c3f6b34981dbbaf7045efc1"
+      },
+      "src/rdm/v51/rdm_v51_owner.c": {
+        "symbols": [
+          "rdm_v51_owner",
+          "v51_owner_entry_t",
+          "v51_owner_forget",
+          "v51_owner_init",
+          "v51_owner_lookup",
+          "v51_owner_scan_begin",
+          "v51_owner_scan_finish",
+          "v51_owner_submit",
+          "v51_owner_t",
+          "v51_range_t",
+          "v51_tx_request_t",
+          "v51_tx_slot_t"
+        ],
+        "sha256": "3085dcc97ab4f3b81e98ab24627156c56573fa6fdce86d62553e7c6efdb96ba6"
+      },
+      "src/rdm/v51/rdm_v51_owner.h": {
+        "symbols": [
+          "v51_owner_entry_t",
+          "v51_owner_forget",
+          "v51_owner_init",
+          "v51_owner_lookup",
+          "v51_owner_scan_begin",
+          "v51_owner_scan_finish",
+          "v51_owner_submit",
+          "v51_owner_t",
+          "v51_range_t",
+          "v51_tx_request_t",
+          "v51_tx_slot_t"
+        ],
+        "sha256": "bf766b53c0bc95cd2341975a4e36ccef56f423f3f9f2682bfda3a974b354962f"
+      },
+      "src/rdm/v51/rdm_v51_responder.c": {
+        "symbols": [
+          "v51_caps_accept"
+        ],
+        "sha256": "bbdcaf03808966b43d1f92082e947bfbda393c3f2f98aed2a9137059ba975b54"
+      },
+      "src/rdm/v51/rdm_v51_responder.h": {
+        "symbols": [
+          "v51_caps_accept"
+        ],
+        "sha256": "79b53f8886c3194fc28b85d4f4738c8f9fcebd7da14af23e8d4f59bd9e3b7efb"
+      },
+      "src/rdm/v51/rdm_v51_transaction.c": {
+        "symbols": [
+          "v51_tx_action_t",
+          "v51_tx_cancel",
+          "v51_tx_complete",
+          "v51_tx_release",
+          "v51_tx_reply_t",
+          "v51_tx_request_t",
+          "v51_tx_slot_t",
+          "v51_tx_take"
+        ],
+        "sha256": "0483c09887cec60df7f9450219d8609d080e01ce3c29b1865661729df877f2d9"
+      },
+      "src/rdm/v51/rdm_v51_transaction.h": {
+        "symbols": [
+          "v51_tx_action_t",
+          "v51_tx_cancel",
+          "v51_tx_complete",
+          "v51_tx_release",
+          "v51_tx_reply_t",
+          "v51_tx_request_t",
+          "v51_tx_slot_t",
+          "v51_tx_take"
+        ],
+        "sha256": "e3076e5008bc7c315587304b9dc3bef2c7aef98a79137be93a099699574ccef5"
+      },
+      "src/rdm/v51/v51_session.cmake": {
+        "symbols": [
+          "rdm_v51_owner"
+        ],
+        "sha256": "e40a5786ca0139fa5a3f65af2a4bcdff665717a2445da1db3aca1206fb152352"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx_controller_owner.h": {
+        "symbols": [
+          "rdm_v51_owner",
+          "v51_owner_entry_t",
+          "v51_owner_init",
+          "v51_owner_scan_finish",
+          "v51_owner_submit",
+          "v51_owner_t",
+          "v51_tx_action_t",
+          "v51_tx_release",
+          "v51_tx_request_t",
+          "v51_tx_slot_t",
+          "v51_tx_take"
+        ],
+        "sha256": "3b3dcf0782d9d2f9ed5ccbae36782da6e80fe1f4a5901439f2d07ca53ca00f58"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx_static_controller.h": {
+        "symbols": [
+          "v51_owner_entry_t",
+          "v51_owner_scan_begin",
+          "v51_owner_t",
+          "v51_range_t",
+          "v51_tx_action_t",
+          "v51_tx_cancel",
+          "v51_tx_reply_t",
+          "v51_tx_request_t",
+          "v51_tx_slot_t"
+        ],
+        "sha256": "f204c2143a3a6c918e863ffebe93fe72ddf5798b6dfcfa981650a1f158284524"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx_static_rdm_entity.h": {
+        "symbols": [
+          "v51_owner_submit",
+          "v51_owner_t",
+          "v51_tx_cancel",
+          "v51_tx_release",
+          "v51_tx_request_t"
+        ],
+        "sha256": "1ab6777a99b80a2f5d86d2622d08bab7b56305b1e5094491cc694df4617bbdc5"
+      }
+    },
+    "historical_calls": []
+  },
+  "17/tests/test_word.cpp": {
+    "sha256": "fdc87badc819225ab233324ea8807cc52e46c513b00634e9542b8e0a80b34ff3",
+    "production": {
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx_word.h": {
+        "sha256": "c13851e7590dcf7bf89dee52781cbd71d966d9e679e2aa87fbe39b5c86889190",
+        "basis": "direct include"
+      }
+    },
+    "historical_calls": []
+  },
+  "17/tests/test_word_config.py": {
+    "sha256": "c81e3109b41d80b061caf8b26ebf58d87033475943650921a32f77604c739247",
+    "production": {
+      "../ESPHome_fork_v5-next/esphome/components/dmx/__init__.py": {
+        "sha256": "f65a52b2667add4aa17de4fb7134b8ab7988ee5052edb81ba45b388046feed09",
+        "basis": "AST validation functions"
+      }
+    },
+    "historical_calls": []
+  },
+  "18/tests/check_off.py": {
+    "sha256": "8792e95d9619c40125d19def3a859f2c7bdc32bef5fb345b6ae0e342ed42a327",
+    "production": {
+      "src/rdm/v51/capability_native.inc": {
+        "symbols": [
+          "ESP_DMX_V51_HIRES"
+        ],
+        "sha256": "0a417a380f59c0345954e66c4a86a36870c85b758b023c0fd17095a6550281fa"
+      },
+      "src/rdm/v51/native_channel.h": {
+        "symbols": [
+          "ESP_DMX_V51_CHANNEL"
+        ],
+        "sha256": "00f92154825519ae33390a6bdd56c6019304b54ef6bdba897c0253b485b85f75"
+      },
+      "src/rdm/v51/native_packed.h": {
+        "symbols": [
+          "ESP_DMX_V51_PACKED"
+        ],
+        "sha256": "df7281465c740132600e609951a39c229ab3c546e0dd7e89d8bef8bab8488eb2"
+      },
+      "src/rdm/v51/native_pml.h": {
+        "symbols": [
+          "ESP_DMX_V51_PML"
+        ],
+        "sha256": "7bba12ca89080d8854a9b2befa16c34bb139533698e00a9d529f2d2ec4f29118"
+      },
+      "src/rdm/v51/native_sensor.h": {
+        "symbols": [
+          "ESP_DMX_V51_SENSOR_SUBSCRIBE"
+        ],
+        "sha256": "850a83da1bd5d5293c9216f6d77c19a9ec933bf378968443c81f32e08f931608"
+      },
+      "src/rdm/v51/native_session.h": {
+        "symbols": [
+          "ESP_DMX_V51_HIRES",
+          "ESP_DMX_V51_SESSION"
+        ],
+        "sha256": "0fc544eaef336fb19167b92c92f63c4b0c7cb26f53fddaa1f3fd1b08f025a8ab"
+      },
+      "src/rdm/v51/native_status.h": {
+        "symbols": [
+          "ESP_DMX_V51_STATUS"
+        ],
+        "sha256": "6f4632702a9e69e6f0104e1fb54dcf7fce7f79e0da042961264de6f0573073c5"
+      },
+      "src/rdm/v51/v51_packed.cmake": {
+        "symbols": [
+          "ESP_DMX_V51_PACKED"
+        ],
+        "sha256": "812bda97a78cf55e7008b39463459efecc4d5b34dec192f3fd7ad388ca40af5b"
+      },
+      "src/rdm/v51/v51_pml.cmake": {
+        "symbols": [
+          "ESP_DMX_V51_PML"
+        ],
+        "sha256": "372b29f93ca2459163fbce6198ac09e93f10d04681602946eefb8d268e90a23f"
+      },
+      "src/rdm/v51/v51_sensor.cmake": {
+        "symbols": [
+          "ESP_DMX_V51_SENSOR_SUBSCRIBE"
+        ],
+        "sha256": "7db06ee71bc7f390701bd0cf4e550b7a6754ab2e679325436b64ca7864411f82"
+      },
+      "src/rdm/v51/v51_session.cmake": {
+        "symbols": [
+          "ESP_DMX_V51_HIRES",
+          "ESP_DMX_V51_SESSION"
+        ],
+        "sha256": "e40a5786ca0139fa5a3f65af2a4bcdff665717a2445da1db3aca1206fb152352"
+      },
+      "src/rdm/v51/v51_status.cmake": {
+        "symbols": [
+          "ESP_DMX_V51_STATUS"
+        ],
+        "sha256": "5dabcdc0b772179ab7a13b656b4cea2a698e9e9c2f1f87f57e11ce6913b45489"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx.cpp": {
+        "symbols": [
+          "DMX_HAS_AUTO_TX",
+          "DMX_HAS_RECEIVE_INTO",
+          "ESP_DMX_V51_CHANNEL",
+          "ESP_DMX_V51_PML",
+          "ESP_DMX_V51_STATUS"
+        ],
+        "sha256": "3cbc812b9b5a2d543b1db7ec9d5112bf812dd0a319b6f5e2e5ffea4681369b85"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx.h": {
+        "symbols": [
+          "DMX_HAS_AUTO_TX",
+          "ESP_DMX_V51_CHANNEL",
+          "ESP_DMX_V51_PML",
+          "ESP_DMX_V51_STATUS"
+        ],
+        "sha256": "240c79b4670d9b84a17bae55e4faa2eac1135e700ff2437c865d63d12dae8518"
+      }
+    },
+    "historical_calls": [],
+    "scope": "Host runner, release gate or syntax check; evidence belongs to referenced targets"
+  },
+  "18/tests/syntax_native.sh": {
+    "sha256": "c5226d71020613a9e42cf7c769396241d10ef4b402e92f0ac9c167f3ddec8164",
+    "production": {},
+    "historical_calls": [],
+    "scope": "Host runner, release gate or syntax check; evidence belongs to referenced targets"
+  },
+  "18/tools/build_smoke.sh": {
+    "sha256": "a2324f392ba2c5be1b4b56ab8ac64c23aa9907c18869d6c7645571d20d1f6623",
+    "production": {
+      "src/rdm/v51/descriptions_native.inc": {
+        "symbols": [
+          "rdm_v51_register_description"
+        ],
+        "sha256": "be8116d45f4b8e5b36fd9ddf91f1405e767354ea5e2da626127f476f1139f753"
+      },
+      "src/rdm/v51/dimmer_native.inc": {
+        "symbols": [
+          "v51_dimmer_backend_set"
+        ],
+        "sha256": "b48f22e6771002b66d69bc3113e9e0943b8ee7325713ffd9b715cfab2d3a400c"
+      },
+      "src/rdm/v51/discovery_native.inc": {
+        "symbols": [
+          "rdm_v51_discover_step"
+        ],
+        "sha256": "3b6b859f7ce9b4808d2553fa6d5b4d50ff2827fdc7f493d761aaccfd06cf66c3"
+      },
+      "src/rdm/v51/native_descriptions.h": {
+        "symbols": [
+          "ESP_DMX_V51_DESCRIPTIONS",
+          "rdm_v51_register_description"
+        ],
+        "sha256": "85914b2559038534f52704770aca8b736ce978e9b1ac611d852d4e9422d50c65"
+      },
+      "src/rdm/v51/native_dimmer.h": {
+        "symbols": [
+          "ESP_DMX_V51_DIMMER_BACKEND",
+          "rdm_v51_dimmer"
+        ],
+        "sha256": "292f1bb02c457d876dd3e6c6040c889f5d291d5aa4d065c40e3cf557b66a4bfe"
+      },
+      "src/rdm/v51/native_nsc.h": {
+        "symbols": [
+          "ESP_DMX_V51_NSC",
+          "rdm_v51_register_nsc"
+        ],
+        "sha256": "a247678ff7a823cfc6dc3214ec43bad5fa30aa9b9732b6efcc52017a77a02556"
+      },
+      "src/rdm/v51/native_session.h": {
+        "symbols": [
+          "rdm_v51_discover_step"
+        ],
+        "sha256": "0fc544eaef336fb19167b92c92f63c4b0c7cb26f53fddaa1f3fd1b08f025a8ab"
+      },
+      "src/rdm/v51/native_tags.h": {
+        "symbols": [
+          "rdm_v51_register_tags"
+        ],
+        "sha256": "2b3df4115c8f37903807f72e5946a21baafb5ab3e0ecc7d13bbcde6d6815c4c1"
+      },
+      "src/rdm/v51/nsc_native.inc": {
+        "symbols": [
+          "rdm_v51_register_nsc"
+        ],
+        "sha256": "f8dade7dd45c1d08808a8ca98d0eb4e00c87bae986bf1a183d7071dead486e43"
+      },
+      "src/rdm/v51/rdm_v51_dimmer.c": {
+        "symbols": [
+          "rdm_v51_dimmer",
+          "v51_dimmer_backend_set"
+        ],
+        "sha256": "fb39aca2d6657d557a7021a0f4f563b48cf39b4e88a66efdd112e5bde7d03d48"
+      },
+      "src/rdm/v51/rdm_v51_dimmer.h": {
+        "symbols": [
+          "v51_dimmer_backend_set"
+        ],
+        "sha256": "e9d4d25257321ca070b64daf25504d319f8698e726938713e23847c4604906c6"
+      },
+      "src/rdm/v51/rdm_v51_owner.c": {
+        "symbols": [
+          "rdm_v51_owner",
+          "v51_owner_init"
+        ],
+        "sha256": "3085dcc97ab4f3b81e98ab24627156c56573fa6fdce86d62553e7c6efdb96ba6"
+      },
+      "src/rdm/v51/rdm_v51_owner.h": {
+        "symbols": [
+          "v51_owner_init"
+        ],
+        "sha256": "bf766b53c0bc95cd2341975a4e36ccef56f423f3f9f2682bfda3a974b354962f"
+      },
+      "src/rdm/v51/tags_native.inc": {
+        "symbols": [
+          "rdm_v51_register_tags"
+        ],
+        "sha256": "2b28d97277b91cfffcd2d1e28a75b341970a7c6337c7af4e1cfda27393c6cdfc"
+      },
+      "src/rdm/v51/v51_session.cmake": {
+        "symbols": [
+          "ESP_DMX_V51_DESCRIPTIONS",
+          "ESP_DMX_V51_DIMMER_BACKEND",
+          "ESP_DMX_V51_OWNER",
+          "rdm_v51_dimmer",
+          "rdm_v51_owner"
+        ],
+        "sha256": "e40a5786ca0139fa5a3f65af2a4bcdff665717a2445da1db3aca1206fb152352"
+      },
+      "src/rdm/v51/v51_tags.cmake": {
+        "symbols": [
+          "ESP_DMX_V51_NSC",
+          "ESP_DMX_V51_TAGS"
+        ],
+        "sha256": "f3a1ced893b62c704a43797eb8bc95712a1156da2a92c502d6a6f61c01258759"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx.cpp": {
+        "symbols": [
+          "ESP_DMX_V51_OWNER"
+        ],
+        "sha256": "3cbc812b9b5a2d543b1db7ec9d5112bf812dd0a319b6f5e2e5ffea4681369b85"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx.h": {
+        "symbols": [
+          "ESP_DMX_V51_OWNER"
+        ],
+        "sha256": "240c79b4670d9b84a17bae55e4faa2eac1135e700ff2437c865d63d12dae8518"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx_controller_owner.h": {
+        "symbols": [
+          "ESP_DMX_V51_OWNER",
+          "rdm_v51_discover_step",
+          "rdm_v51_owner",
+          "v51_owner_init"
+        ],
+        "sha256": "3b3dcf0782d9d2f9ed5ccbae36782da6e80fe1f4a5901439f2d07ca53ca00f58"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx_static_controller.h": {
+        "symbols": [
+          "ESP_DMX_V51_OWNER"
+        ],
+        "sha256": "f204c2143a3a6c918e863ffebe93fe72ddf5798b6dfcfa981650a1f158284524"
+      },
+      "../ESPHome_fork_v5-next/esphome/components/dmx/dmx_static_rdm_entity.h": {
+        "symbols": [
+          "ESP_DMX_V51_OWNER"
+        ],
+        "sha256": "1ab6777a99b80a2f5d86d2622d08bab7b56305b1e5094491cc694df4617bbdc5"
+      }
+    },
+    "historical_calls": [],
+    "scope": "Host runner, release gate or syntax check; evidence belongs to referenced targets"
+  },
+  "18/tools/host_regression.sh": {
+    "sha256": "e21c80a4a20fb759760ce7ba383074589588285143046770d489d76fd941f0c9",
+    "production": {},
+    "historical_calls": [],
+    "scope": "Host runner, release gate or syntax check; evidence belongs to referenced targets"
+  }
+}

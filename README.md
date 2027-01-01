@@ -68,6 +68,10 @@ This fork is maintained with ESPHome integration as a primary goal. It includes 
 
 The implementation aims to preserve the original ESP-DMX public API and existing functionality wherever possible while improving the internal receive architecture and expanding hardware support.
 
+ESP-IDF applications can use the [optional v5.2-v5.4 provider contracts and standalone examples](docs/r186-89-integration.md)
+without ESPHome. They are development features, disabled by default; the
+application supplies networking, firmware trust and upstream transport policy.
+
 ## Testing and verification
 
 **Development preview — planned v5.0.0, not released.** This documentation describes the functional baseline [791f135f](https://github.com/KoenBreeman/esp_dmx/commit/791f135ff056286979f97c5ecdae488588de55e5). The version metadata still reports 4.1.0. See the [changelog](CHANGELOG.md) and [migration guide](MIGRATION.md) for changed receive semantics and remaining release work.
