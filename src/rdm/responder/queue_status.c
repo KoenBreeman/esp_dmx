@@ -6,12 +6,31 @@
 #include "rdm/lease_access.h"
 #include "rdm/responder/include/utils.h"
 #include "rdm/responder/include/queue_internal.h"
+#ifdef ESP_DMX_V51_HIRES
+#include "rdm/v51/native_session.h"
+#endif
+#if defined(ESP_DMX_V51_HIRES) || defined(ESP_DMX_V51_UNICODE)
+#include "rdm/v51/rdm_v51_wire.h"
+#endif
 
 static uint8_t rdm_queue_count_wire(const rdm_queue_t *queue, bool pop) {
   const size_t count = queue->count - (pop && queue->count > 0);
   return count > UINT8_MAX ? UINT8_MAX : count;
 }
 
+#ifdef ESP_DMX_V51_UNICODE
+/* A queued wire image is immutable until TX_DONE. Never pop or replace
+ * LAST when a legacy poll cannot represent its Unicode-only payload. */
+static bool v51_queue_text_compatible(const rdm_header_t *h,const rdm_queue_reply_t *r){
+  size_t prefix,limit;
+  if(r->cc!=RDM_CC_GET_COMMAND_RESPONSE||
+      (r->type!=RDM_RESPONSE_TYPE_ACK&&r->type!=RDM_RESPONSE_TYPE_ACK_OVERFLOW))return true;
+  if(r->pid==0x0651u)return rdm_v51_tag_page_text_valid(r->pd,r->pdl,(h->message_count&1u)!=0);
+  if(!rdm_v51_label_layout(r->pid,&prefix,&limit))return true;
+  return r->type==RDM_RESPONSE_TYPE_ACK&&
+      rdm_v51_label_response(r->pid,r->pd,r->pdl,(h->message_count&1u)!=0);
+}
+#endif
 static size_t rdm_queue_encode(dmx_port_t dmx_num, dmx_driver_t *driver,
     const rdm_header_t *request, const rdm_queue_reply_t *record, bool pop) {
   const rdm_header_t response = {
@@ -33,6 +52,10 @@ static size_t rdm_queue_encode(dmx_port_t dmx_num, dmx_driver_t *driver,
 static size_t rdm_queue_stage(dmx_port_t dmx_num, dmx_driver_t *driver,
     const rdm_header_t *request, const rdm_queue_reply_t *record, bool pop) {
   rdm_queue_t *queue = driver->rdm.queue;
+#ifdef ESP_DMX_V51_UNICODE
+  if(!v51_queue_text_compatible(request,record))
+    return rdm_write_nack_reason(dmx_num,request,RDM_NR_FORMAT_ERROR);
+#endif
   const size_t written = rdm_queue_encode(dmx_num, driver, request, record, pop);
   if (written == (size_t)26 + record->pdl) {
     queue->pending = *record;
@@ -63,6 +86,10 @@ static bool rdm_queue_capture(dmx_driver_t *driver, size_t written,
   return true;
 }
 
+#ifdef ESP_DMX_V51_STATUS
+#include "rdm/v51/status_native.inc"
+#endif
+
 static size_t rdm_rhd_get_queued_message(
     dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
     const rdm_header_t *header, const dmx_rx_lease_t *lease) {
@@ -88,10 +115,29 @@ static size_t rdm_rhd_get_queued_message(
     return rdm_write_ack(dmx_num, &status_request, NULL, NULL, 0);
   }
   if (queue->busy) return rdm_write_nack_reason(dmx_num, header, RDM_NR_HARDWARE_FAULT);
+#ifdef ESP_DMX_V51_STATUS
+  v51_native_status_t *status_owner = v51_status_owner(driver);
+  if (status_owner) {
+    if (!v51_status_current(dmx_num, driver, header, lease) ||
+        !v51_status_confirm_previous(&status_owner->status, status_type))
+      return SIZE_MAX;
+  }
+#endif
   queue->busy = true;
   queue->staged = queue->staged_pop = false;
 
   if (status_type == RDM_STATUS_GET_LAST_MESSAGE && queue->last_valid) {
+#ifdef ESP_DMX_V51_UNICODE
+    if(!v51_queue_text_compatible(header,&queue->last))
+      return rdm_write_nack_reason(dmx_num,header,RDM_NR_FORMAT_ERROR);
+#endif
+#ifdef ESP_DMX_V51_STATUS
+    if (status_owner) {
+      size_t n = v51_status_replay(dmx_num, driver, header, &queue->last);
+      status_owner->queued_replay = n != SIZE_MAX;
+      return n;
+    }
+#endif
     return rdm_queue_encode(dmx_num, driver, header, &queue->last, false);
   }
   rdm_queue_reply_t reply = {.pid = RDM_PID_STATUS_MESSAGE,
@@ -102,6 +148,10 @@ static size_t rdm_rhd_get_queued_message(
     return rdm_queue_stage(dmx_num, driver, header, &reply, false);
   }
   if (!queue->count) {
+#ifdef ESP_DMX_V51_STATUS
+    if (status_owner)
+      return v51_status_stage_page(dmx_num, driver, header, status_owner, status_type, false);
+#endif
     if (status_type == RDM_STATUS_NONE)
       return rdm_queue_stage(dmx_num, driver, header, &reply, false);
     const rdm_parameter_definition_t *status = rdm_definition_get(
@@ -115,6 +165,9 @@ static size_t rdm_rhd_get_queued_message(
     return rdm_queue_stage(dmx_num, driver, header, &reply, false);
   }
 
+#ifdef ESP_DMX_V51_STATUS
+  if (status_owner) driver->rdm.supported.next = 0;
+#endif
   const rdm_queue_entry_t *entry = &queue->data[queue->tail];
   if (entry->cc != 0) {
     reply = (rdm_queue_reply_t){.pid = entry->pid, .sub_device = entry->sub_device,
@@ -139,6 +192,13 @@ static size_t rdm_rhd_get_queued_message(
     request.message_len = 24;
     size_t written = legacy->get.handler(dmx_num, legacy, &request, NULL);
     if (!rdm_queue_capture(driver, written, header, entry->pid, &reply)) return 0;
+#ifdef ESP_DMX_V51_UNICODE
+    size_t prefix,limit;
+    if(!(header->message_count&1u)&&reply.type==RDM_RESPONSE_TYPE_NACK_REASON&&
+        reply.pdl==2&&reply.pd[0]==0&&reply.pd[1]==RDM_NR_FORMAT_ERROR&&
+        rdm_v51_label_layout(reply.pid,&prefix,&limit))
+      return written; /* Keep notification for Unicode-capable poll. */
+#endif
     return rdm_queue_stage(dmx_num, driver, header, &reply, true);
   }
 
@@ -228,6 +288,14 @@ size_t rdm_defer_response(dmx_port_t dmx_num, const rdm_header_t *header,
   if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return 0;
   rdm_queue_t *q = driver->rdm.queue;
   size_t written = 0;
+#ifdef ESP_DMX_V51_HIRES
+  rdm_v51_timer_wire_t wire;
+  if (!rdm_v51_timer_encode(delay_ms,header->message_count,
+                             rdm_v51_flags_locked(driver),&wire)) {
+    xSemaphoreGiveRecursive(driver->mux);
+    return 0;
+  }
+#endif
   if (q && driver->is_enabled && !q->busy && !q->provisional &&
       q->active_request == header && header->pid &&
       header->pid != RDM_PID_QUEUED_MESSAGE && header->pid != RDM_PID_STATUS_MESSAGE &&
@@ -235,18 +303,28 @@ size_t rdm_defer_response(dmx_port_t dmx_num, const rdm_header_t *header,
     if (q->count + q->reserved < q->max_size) {
       rdm_deferred_t *item = calloc(1, sizeof(*item));
       if (item && (item->entry.pd = malloc(RDM_PD_SIZE_MAX)) != NULL) {
+#ifndef ESP_DMX_V51_HIRES
         const uint16_t units = (delay_ms + 99u) / 100u;
+#endif
         item->entry.pid = header->pid;
         item->entry.cc = header->cc | 1;
         item->entry.sub_device = header->sub_device;
+#ifdef ESP_DMX_V51_CONTROLS
+        item->owner_sub_device = header->sub_device;
+#endif
         item->entry.priority = UINT8_MAX;
         item->token = (++timer_sequence[dmx_num] << 8) | (dmx_num + 1u);
         q->provisional = item;
         ++q->reserved;
         const rdm_queue_reply_t timer = {
           .pid = header->pid, .cc = item->entry.cc, .sub_device = header->sub_device,
+#ifdef ESP_DMX_V51_HIRES
+          .type = wire.response_type, .pdl = 2,
+          .pd = {wire.pd[0],wire.pd[1]}
+#else
           .type = RDM_RESPONSE_TYPE_ACK_TIMER, .pdl = 2,
           .pd = {(uint8_t)(units >> 8), (uint8_t)units}
+#endif
         };
         if (rdm_queue_encode(dmx_num, driver, header, &timer, false) == sizeof(q->timer_frame)) {
           written = sizeof(q->timer_frame);

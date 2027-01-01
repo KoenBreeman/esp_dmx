@@ -1,6 +1,9 @@
 #include "rdm/responder/include/dmx_setup.h"
 
 #include <string.h>
+#ifdef ESP_DMX_V51_UNICODE
+#include "rdm/v51/rdm_v51_wire.h"
+#endif
 
 #include "dmx/hal/include/nvs.h"
 #include "dmx/include/device.h"
@@ -79,6 +82,10 @@ static size_t rdm_rhd_get_dmx_personality_description(
   pd.personality_num = personality_num;
   pd.footprint = dmx_get_footprint(dmx_num, personality_num);
   const char *desc = dmx_get_personality_description(dmx_num, personality_num);
+#ifdef ESP_DMX_V51_UNICODE
+  if (desc && !rdm_v51_label_store(pd.description, desc, strnlen(desc, RDM_ASCII_SIZE_MAX)))
+    return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
+#else
   size_t desc_len = 0;
   if (desc != NULL) {
     while (desc_len < RDM_ASCII_SIZE_MAX && desc[desc_len] != '\0') {
@@ -86,6 +93,7 @@ static size_t rdm_rhd_get_dmx_personality_description(
     }
     memcpy(pd.description, desc, desc_len);
   }
+#endif
 
   const size_t pdl = sizeof(pd);
   return rdm_write_ack(dmx_num, header, definition->get.response.format, &pd,
@@ -269,9 +277,9 @@ bool rdm_register_dmx_personality_description(
 
 static size_t start_address_footprint(dmx_port_t port, rdm_sub_device_t sd) {
   rdm_dmx_personality_t personality;
-  if (sd != RDM_SUB_DEVICE_ROOT &&
-      dmx_parameter_copy(port, sd, RDM_PID_DMX_PERSONALITY, &personality,
-                         sizeof(personality)) == sizeof(personality)) {
+  if (sd != RDM_SUB_DEVICE_ROOT) {
+    if (dmx_parameter_copy(port, sd, RDM_PID_DMX_PERSONALITY, &personality,
+                           sizeof(personality)) != sizeof(personality)) return 0;
     return personality.current ? dmx_get_footprint(port, personality.current) : 0;
   }
   const uint8_t current = dmx_get_current_personality(port);
@@ -408,3 +416,31 @@ bool rdm_set_dmx_start_address(dmx_port_t dmx_num, uint16_t dmx_start_address) {
   xSemaphoreGiveRecursive(mux);
   return stored;
 }
+
+#ifdef ESP_DMX_V51_PACKED
+#include "rdm/v51/packed_address_provider.inc"
+#endif
+
+#ifdef ESP_DMX_V51_CONTROLS
+#include "rdm/v51/native_controls.h"
+dmx_parameter_t *rdm_v51_native_block_entry_locked(dmx_port_t port,rdm_sub_device_t sd,
+                                                  uint16_t *footprint,uint16_t *address) {
+  dmx_driver_t *d=dmx_driver[port];
+  if (!sd || !footprint || !address) return NULL;
+  dmx_parameter_t *p=dmx_entry_locked(dmx_device_find(d,sd),RDM_PID_DMX_START_ADDRESS);
+  if (!p || !p->data || p->callback || p->size!=sizeof(uint16_t) || !p->definition ||
+      p->definition->get.handler!=rdm_rhd_get_set_start_address ||
+      p->definition->set.handler!=rdm_rhd_get_set_start_address ||
+      p->definition->validate_all!=start_address_validate_all || p->definition->apply_all ||
+      p->definition->personalities ||
+      (p->type!=DMX_PARAMETER_TYPE_DYNAMIC && p->type!=DMX_PARAMETER_TYPE_NON_VOLATILE &&
+       p->type!=DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED)) return NULL;
+  size_t n=start_address_footprint(port,sd);
+  if (!n || n>512) return NULL;
+  *footprint=(uint16_t)n;
+  taskENTER_CRITICAL(DMX_SPINLOCK(port));
+  memcpy(address,p->data,sizeof(*address));
+  taskEXIT_CRITICAL(DMX_SPINLOCK(port));
+  return p;
+}
+#endif

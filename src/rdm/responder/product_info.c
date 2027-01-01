@@ -1,6 +1,9 @@
 #include "include/product_info.h"
 
 #include <string.h>
+#ifdef ESP_DMX_V51_UNICODE
+#include "rdm/v51/rdm_v51_wire.h"
+#endif
 
 #include "dmx/hal/include/nvs.h"
 #include "dmx/include/device.h"
@@ -241,8 +244,14 @@ bool rdm_register_device_label(dmx_port_t dmx_num, const char *device_label,
     }
 
     // Allocate parameter data
+#ifdef ESP_DMX_V51_UNICODE
+    char init_value[RDM_ASCII_SIZE_MAX];
+    if (!rdm_v51_label_store(init_value, device_label, strnlen(device_label, RDM_ASCII_SIZE_MAX)))
+      goto done;
+#else
     char init_value[RDM_ASCII_SIZE_MAX];
     strncpy(init_value, device_label, 32);
+#endif
     if (!dmx_parameter_add(dmx_num, RDM_SUB_DEVICE_ROOT, pid,
                            DMX_PARAMETER_TYPE_NON_VOLATILE, init_value,
                            sizeof(init_value))) {
@@ -293,10 +302,21 @@ bool rdm_set_device_label(dmx_port_t dmx_num, const char *device_label,
   DMX_CHECK(dmx_driver_is_installed(dmx_num), 0, "driver is not installed");
 
   const rdm_pid_t pid = RDM_PID_DEVICE_LABEL;
+#ifdef ESP_DMX_V51_UNICODE
+  char label[RDM_ASCII_SIZE_MAX];
+  if (!size || !rdm_v51_label_store(label, device_label, size)) return false;
+  dmx_driver_t *driver = dmx_driver[dmx_num];
+  if (!xSemaphoreTakeRecursive(driver->mux, portMAX_DELAY)) return false;
+  const bool ok = dmx_parameter_size(dmx_num, RDM_SUB_DEVICE_ROOT, pid) == sizeof(label) &&
+      dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, label, sizeof(label)) == sizeof(label);
+  xSemaphoreGiveRecursive(driver->mux);
+  if (!ok) return false;
+#else
   if (!dmx_parameter_set(dmx_num, RDM_SUB_DEVICE_ROOT, pid, device_label,
                          size)) {
     return false;
   }
+#endif
   rdm_queue_push(dmx_num, pid);
 
   return true;
@@ -320,6 +340,12 @@ bool rdm_register_software_version_label(dmx_port_t dmx_num,
             RDM_ASCII_SIZE_MAX) {
       goto done;
     }
+#ifdef ESP_DMX_V51_UNICODE
+    size_t visible;
+    if (!rdm_v51_text_valid((const uint8_t *)software_version_label,
+                            strnlen(software_version_label, RDM_ASCII_SIZE_MAX), true, false, &visible))
+      goto done;
+#endif
 
     // Add the parameter as a non-const, dynamic variable
     char pd[RDM_ASCII_SIZE_MAX];
@@ -387,6 +413,12 @@ bool rdm_register_manufacturer_label(dmx_port_t dmx_num,
             RDM_ASCII_SIZE_MAX) {
       goto done;
     }
+#ifdef ESP_DMX_V51_UNICODE
+    size_t visible;
+    if (!rdm_v51_text_valid((const uint8_t *)manufacturer_label,
+                            strnlen(manufacturer_label, RDM_ASCII_SIZE_MAX), true, false, &visible))
+      goto done;
+#endif
 
     // Add the parameter as a static variable
     const size_t size = strnlen(manufacturer_label, RDM_ASCII_SIZE_MAX);
@@ -450,6 +482,12 @@ bool rdm_register_device_model_description(dmx_port_t dmx_num,
             RDM_ASCII_SIZE_MAX) {
       goto done;
     }
+#ifdef ESP_DMX_V51_UNICODE
+    size_t visible;
+    if (!rdm_v51_text_valid((const uint8_t *)device_model_description,
+                            strnlen(device_model_description, RDM_ASCII_SIZE_MAX), true, false, &visible))
+      goto done;
+#endif
 
     // Add the parameter as a non-const, dynamic variable
     char pd[RDM_ASCII_SIZE_MAX];
@@ -617,3 +655,7 @@ bool rdm_set_language(dmx_port_t dmx_num, const char *language) {
 
   return true;
 }
+
+#ifdef ESP_DMX_V51_METADATA
+#include "rdm/v51/metadata_native.inc"
+#endif

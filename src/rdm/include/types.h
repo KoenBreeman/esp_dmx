@@ -364,6 +364,10 @@ enum {
   /** @brief The proxy buffer is full and cannot store any more queued message
      or status message responses.*/
   RDM_NR_PROXY_BUFFER_FULL = 0x000a,
+  RDM_NR_ACTION_NOT_SUPPORTED = 0x000b,
+  RDM_NR_ENDPOINT_NUMBER_INVALID = 0x000c,
+  RDM_NR_INVALID_ENDPOINT_MODE = 0x000d,
+  RDM_NR_UNKNOWN_UID = 0x000e,
   RDM_NR_ALL_CALL_SET_FAIL = 0x0020
 };
 
@@ -489,6 +493,9 @@ typedef enum rdm_ds_t {
   RDM_DS_UNSIGNED_DWORD = 0x07,
   /** @brief Data is an array of signed 32-bit words.*/
   RDM_DS_SIGNED_DWORD = 0x08,
+#ifdef ESP_DMX_V51_DESCRIPTIONS
+  RDM_DS_ENUMERATION = 0x12,
+#endif
 
   // Manufacturer Specific Data Types: 0x80-0xdf
 } rdm_ds_t;

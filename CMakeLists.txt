@@ -75,3 +75,132 @@ idf_component_register(
   INCLUDE_DIRS "src"
   REQUIRES ${ESP_DMX_REQUIRES}
 )
+
+# Optional, default-OFF v5.1 sensor subscription. Existing target is unchanged when OFF.
+include("${CMAKE_CURRENT_LIST_DIR}/src/rdm/v51/v51_sensor.cmake")
+
+include("${CMAKE_CURRENT_LIST_DIR}/src/rdm/v51/v51_status.cmake")
+
+include("${CMAKE_CURRENT_LIST_DIR}/src/rdm/v51/v51_pml.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/src/rdm/v51/v51_packed.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/src/rdm/v51/v51_session.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/src/rdm/v51/v51_tags.cmake")
+
+option(ESP_DMX_ENABLE_V51_CHANNEL "Experimental v5.1 owned channel setter" OFF)
+if(ESP_DMX_ENABLE_V51_CHANNEL)
+  target_compile_definitions(${COMPONENT_LIB} PUBLIC ESP_DMX_V51_CHANNEL=1)
+endif()
+
+option(ESP_DMX_ENABLE_V51_DIAGNOSTICS "Experimental RDM diagnostics and unit-number providers" OFF)
+if(ESP_DMX_ENABLE_V51_DIAGNOSTICS)
+  target_compile_definitions(${COMPONENT_LIB} PUBLIC ESP_DMX_V51_DIAGNOSTICS=1)
+endif()
+
+option(ESP_DMX_ENABLE_V51_METADATA "Experimental product and slot metadata providers" OFF)
+if(ESP_DMX_ENABLE_V51_METADATA)
+  if(NOT ESP_DMX_ENABLE_V51_SESSION)
+    message(FATAL_ERROR "V51_METADATA requires V51_SESSION")
+  endif()
+  target_compile_definitions(${COMPONENT_LIB} PUBLIC ESP_DMX_V51_METADATA=1)
+endif()
+
+option(ESP_DMX_ENABLE_V51_CONTROLS "Experimental transactional factory/block/identify owners" OFF)
+if(ESP_DMX_ENABLE_V51_CONTROLS)
+  if(NOT ESP_DMX_ENABLE_V51_SESSION)
+    message(FATAL_ERROR "V51_CONTROLS requires V51_SESSION")
+  endif()
+  target_compile_definitions(${COMPONENT_LIB} PUBLIC ESP_DMX_V51_CONTROLS=1)
+  target_sources(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src/rdm/v51/rdm_v51_controls.c")
+  target_sources(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src/rdm/v51/identify_operation.c")
+  if(NOT ESP_DMX_ENABLE_V51_DESCRIPTIONS)
+    target_sources(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src/rdm/v51/rdm_v51_optional.c")
+  endif()
+endif()
+
+option(ESP_DMX_ENABLE_V52_NETWORK "Experimental read-only IPv4 owner" OFF)
+if(ESP_DMX_ENABLE_V52_NETWORK)
+  if(NOT ESP_DMX_ENABLE_V51_SESSION)
+    message(FATAL_ERROR "V52_NETWORK requires V51_SESSION")
+  endif()
+  target_compile_definitions(${COMPONENT_LIB} PUBLIC ESP_DMX_V52_NETWORK=1)
+  target_sources(${COMPONENT_LIB} PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/src/rdm/v52/rdm_v52_ipv4.c"
+    "${CMAKE_CURRENT_LIST_DIR}/src/rdm/v52/rdm_v52_owner.c")
+endif()
+
+option(ESP_DMX_ENABLE_V52_FIXTURE "Experimental atomic fixture metadata" OFF)
+if(ESP_DMX_ENABLE_V52_FIXTURE)
+  if(NOT ESP_DMX_ENABLE_V51_METADATA)
+    message(FATAL_ERROR "V52_FIXTURE requires V51_METADATA")
+  endif()
+  target_compile_definitions(${COMPONENT_LIB} PUBLIC ESP_DMX_V52_FIXTURE=1)
+endif()
+
+option(ESP_DMX_ENABLE_V52_NETWORK_SET "Experimental owner-verified IPv4 SET responder" OFF)
+if(ESP_DMX_ENABLE_V52_NETWORK_SET)
+  if(NOT ESP_DMX_ENABLE_V52_NETWORK)
+    message(FATAL_ERROR "V52_NETWORK_SET requires V52_NETWORK")
+  endif()
+  target_compile_definitions(${COMPONENT_LIB} PUBLIC ESP_DMX_V52_NETWORK_SET=1)
+  target_sources(${COMPONENT_LIB} PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/src/rdm/v52/rdm_v52_apply.c")
+endif()
+
+# Offline owner/codec building blocks only; no automatic PID advertisement.
+option(ESP_DMX_ENABLE_V53_TRANSFER_CORE "Experimental owner-side transfer core" OFF)
+if(ESP_DMX_ENABLE_V53_TRANSFER_CORE)
+  target_sources(${COMPONENT_LIB} PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/src/rdm/v53/rdm_v53_transfer.c")
+endif()
+
+option(ESP_DMX_ENABLE_V54_INVENTORY_CORE "Experimental endpoint-inventory codec" OFF)
+if(ESP_DMX_ENABLE_V54_INVENTORY_CORE)
+  target_sources(${COMPONENT_LIB} PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/src/rdm/v54/rdm_v54_inventory.c"
+    "${CMAKE_CURRENT_LIST_DIR}/src/rdm/v54/rdm_v54_continuation.c"
+    "${CMAKE_CURRENT_LIST_DIR}/src/rdm/v51/rdm_v51_continuation.c")
+endif()
+
+option(ESP_DMX_ENABLE_V54_NATIVE_INVENTORY "Experimental root inventory provider" OFF)
+if(ESP_DMX_ENABLE_V54_NATIVE_INVENTORY)
+  if(NOT ESP_DMX_ENABLE_V54_INVENTORY_CORE)
+    message(FATAL_ERROR "V54_NATIVE_INVENTORY requires V54_INVENTORY_CORE")
+  endif()
+  target_compile_definitions(${COMPONENT_LIB} PUBLIC ESP_DMX_V54_NATIVE_INVENTORY=1)
+endif()
+
+option(ESP_DMX_ENABLE_V54_PROPERTIES "Experimental gateway property codecs and owner providers" OFF)
+if(ESP_DMX_ENABLE_V54_PROPERTIES)
+  if(NOT ESP_DMX_ENABLE_V54_INVENTORY_CORE OR NOT ESP_DMX_ENABLE_V51_SESSION)
+    message(FATAL_ERROR "V54_PROPERTIES requires V54_INVENTORY_CORE and V51_SESSION")
+  endif()
+  target_compile_definitions(${COMPONENT_LIB} PUBLIC ESP_DMX_V54_PROPERTIES=1)
+  target_sources(${COMPONENT_LIB} PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/src/rdm/v54/rdm_v54_properties.c")
+endif()
+
+option(ESP_DMX_ENABLE_V54_NATIVE_PROPERTIES "Experimental root gateway property provider" OFF)
+if(ESP_DMX_ENABLE_V54_NATIVE_PROPERTIES)
+  if(NOT ESP_DMX_ENABLE_V54_PROPERTIES OR NOT ESP_DMX_ENABLE_V54_NATIVE_INVENTORY)
+    message(FATAL_ERROR "V54_NATIVE_PROPERTIES requires V54_PROPERTIES and V54_NATIVE_INVENTORY")
+  endif()
+  target_compile_definitions(${COMPONENT_LIB} PUBLIC ESP_DMX_V54_NATIVE_PROPERTIES=1)
+endif()
+
+option(ESP_DMX_ENABLE_V54_CONTROLLER_INVENTORY "Experimental gateway controller inventory" OFF)
+if(ESP_DMX_ENABLE_V54_CONTROLLER_INVENTORY)
+  if(NOT ESP_DMX_ENABLE_V54_INVENTORY_CORE OR NOT ESP_DMX_ENABLE_V51_SESSION)
+    message(FATAL_ERROR "V54_CONTROLLER_INVENTORY requires V54_INVENTORY_CORE and V51_SESSION")
+  endif()
+  target_compile_definitions(${COMPONENT_LIB} PUBLIC ESP_DMX_V54_CONTROLLER_INVENTORY=1)
+  target_sources(${COMPONENT_LIB} PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/src/rdm/v54/rdm_v54_controller.c")
+endif()
+
+option(ESP_DMX_ENABLE_V54_NATIVE_POLICY "Experimental native downstream status policy owner" OFF)
+if(ESP_DMX_ENABLE_V54_NATIVE_POLICY)
+  if(NOT ESP_DMX_ENABLE_V54_PROPERTIES)
+    message(FATAL_ERROR "V54_NATIVE_POLICY requires V54_PROPERTIES")
+  endif()
+  target_compile_definitions(${COMPONENT_LIB} PUBLIC ESP_DMX_V54_NATIVE_POLICY=1)
+endif()

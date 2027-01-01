@@ -9,7 +9,34 @@
 #include "rdm/include/types.h"
 #include "rdm/include/uid.h"
 #include "rdm/lease_access.h"
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+#include "rdm/v51/native_diagnostics.h"
+#endif
+#ifdef ESP_DMX_V51_CONTROLS
+#include "rdm/v51/native_controls.h"
+#endif
+#ifdef ESP_DMX_V51_TAGS
+#include "rdm/v51/native_tags_internal.h"
+#endif
 #include "rdm/responder/include/queue_internal.h"
+#if defined(ESP_DMX_V51_HIRES) || defined(ESP_DMX_V51_UNICODE)
+#include "rdm/v51/native_session.h"
+#ifdef ESP_DMX_V51_UNICODE
+#include "rdm/v51/rdm_v51_wire.h"
+#endif
+#endif
+#ifdef ESP_DMX_V51_CHANNEL
+#include "rdm/v51/native_channel.h"
+#endif
+#ifdef ESP_DMX_V54_NATIVE_INVENTORY
+#include "rdm/v54/native_inventory.h"
+#endif
+#ifdef ESP_DMX_V54_NATIVE_PROPERTIES
+#include "rdm/v54/native_properties.h"
+#endif
+#ifdef ESP_DMX_V54_NATIVE_POLICY
+#include "rdm/v54/native_policy.h"
+#endif
 
 #if CONFIG_DMX_RDM_TRACE_DEPTH > 0
 /* Single writer under the responder mutex. Only publication and one-record
@@ -241,10 +268,88 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
   // Source UID + port identify the controller; sub-device is part of the key.
   // TN is echoed by each response, not used as a continuation index.
   driver->rdm.supported.staged = false;
-  if ((header.pid != RDM_PID_SUPPORTED_PARAMETERS &&
-       header.pid != RDM_PID_SUPPORTED_PARAMETERS_ENHANCED) ||
+#ifdef ESP_DMX_V51_STATUS
+  const bool v51_status_request = (header.pid == RDM_PID_STATUS_MESSAGE ||
+      header.pid == RDM_PID_QUEUED_MESSAGE) && rdm_v51_status_enabled_locked(driver);
+#endif
+#ifdef ESP_DMX_V51_PML
+  const bool v51_pml_request = header.pid == 0x0053u;
+#endif
+#ifdef ESP_DMX_V51_PACKED
+  const bool v51_packed_request = header.pid == 0x0058u || header.pid == 0x0059u;
+#endif
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+  const bool v51_test_data_request=header.pid==0x0016u;
+#endif
+#ifdef ESP_DMX_V54_NATIVE_INVENTORY
+  const bool v54_list_request = (header.pid == 0x0900u || header.pid == 0x090bu) &&
+      rdm_v54_inventory_enabled_locked(driver, header.pid);
+#endif
+  if ((header.pid != RDM_PID_SUPPORTED_PARAMETERS
+#ifdef ESP_DMX_V54_NATIVE_INVENTORY
+       && !v54_list_request
+#endif
+#ifdef ESP_DMX_V51_METADATA
+       && header.pid != 0x0070u && header.pid != 0x0120u && header.pid != 0x0122u
+#endif
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+       && !v51_test_data_request
+#endif
+       &&
+       header.pid != RDM_PID_SUPPORTED_PARAMETERS_ENHANCED
+#ifdef ESP_DMX_V51_TAGS
+       && header.pid != 0x0651u
+#endif
+#ifdef ESP_DMX_V51_SENSOR_SUBSCRIBE
+       && header.pid != 0x0034u
+#endif
+#ifdef ESP_DMX_V51_STATUS
+       && !v51_status_request
+#endif
+#ifdef ESP_DMX_V51_PML
+       && !v51_pml_request
+#endif
+#ifdef ESP_DMX_V51_PACKED
+       && !v51_packed_request
+#endif
+       ) ||
       driver->rdm.supported.pid != header.pid ||
-      header.cc != RDM_CC_GET_COMMAND || header.pdl != 0 ||
+      header.cc != RDM_CC_GET_COMMAND ||
+#ifdef ESP_DMX_V54_NATIVE_INVENTORY
+      (v54_list_request ? header.pdl != (header.pid == 0x090bu ? 2 : 0) : (
+#endif
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+      (v51_test_data_request ? header.pdl != 2 : (
+#endif
+#ifdef ESP_DMX_V51_PACKED
+      header.pdl != (v51_packed_request ? (header.pid == 0x0058u ? 8 : 6) :
+#ifdef ESP_DMX_V51_PML
+                     v51_pml_request ? 2 :
+#endif
+#ifdef ESP_DMX_V51_STATUS
+                     v51_status_request ? 1 :
+#endif
+                     0)
+#else
+#ifdef ESP_DMX_V51_PML
+      header.pdl != (v51_pml_request ? 2 :
+#ifdef ESP_DMX_V51_STATUS
+                     v51_status_request ? 1 :
+#endif
+                     0)
+#elif defined(ESP_DMX_V51_STATUS)
+      header.pdl != (v51_status_request ? 1 : 0)
+#else
+      header.pdl != 0
+#endif
+#endif
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+      ))
+#endif
+#ifdef ESP_DMX_V54_NATIVE_INVENTORY
+      ))
+#endif
+      ||
       header.sub_device >= RDM_SUB_DEVICE_MAX || answerless ||
       !rdm_uid_is_eq(&driver->rdm.supported.source, &header.src_uid) ||
       !rdm_uid_is_eq(&driver->rdm.supported.destination, &header.dest_uid) ||
@@ -268,12 +373,36 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
       header.sub_device != RDM_SUB_DEVICE_ALL) {
     packet_size = rdm_write_nack_reason(
         dmx_num, &header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+#ifdef ESP_DMX_V51_PACKED
+  } else if (v51_packed_request &&
+             (header.sub_device == RDM_SUB_DEVICE_ALL ||
+              (header.pid == 0x0058u && header.sub_device != RDM_SUB_DEVICE_ROOT))) {
+    packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+#endif
+#ifdef ESP_DMX_V51_SESSION
+  } else if (header.pid == 0x0056u && header.sub_device != RDM_SUB_DEVICE_ROOT) {
+    packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+#endif
+#ifdef ESP_DMX_V54_NATIVE_PROPERTIES
+  } else if (header.sub_device != RDM_SUB_DEVICE_ROOT &&
+             rdm_v54_property_enabled_locked(driver,header.pid)) {
+    packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
+#endif
   } else if (header.pdl > RDM_PD_SIZE_MAX) {
     packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_FORMAT_ERROR);
   } else if ((header.cc == RDM_CC_GET_COMMAND ||
               header.cc == RDM_CC_SET_COMMAND) &&
-             (header.message_count & 0x03u)) {
+             (header.message_count & 0x03u)
+#if defined(ESP_DMX_V51_HIRES) || defined(ESP_DMX_V51_UNICODE)
+             && (header.message_count & 0x03u & ~rdm_v51_flags_locked(driver))
+#endif
+             ) {
     packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_DATA_OUT_OF_RANGE);
+#ifdef ESP_DMX_V51_UNICODE
+  } else if (header.cc == RDM_CC_SET_COMMAND && header.pid == RDM_PID_DEVICE_LABEL &&
+             !rdm_v51_label_request_valid(dmx_num,&header,current_lease)) {
+    packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_FORMAT_ERROR);
+#endif
   } else if (header.cc == RDM_CC_GET_COMMAND &&
              (header.sub_device == RDM_SUB_DEVICE_ALL ||
               (header.sub_device != RDM_SUB_DEVICE_ROOT &&
@@ -288,6 +417,43 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     // Validate that the subdevice exists for non-root, non-all requests
     packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_SUB_DEVICE_OUT_OF_RANGE);
   } else if (header.sub_device == RDM_SUB_DEVICE_ALL) {
+#ifdef ESP_DMX_V54_NATIVE_POLICY
+    if(rdm_v54_policy_all_enabled_locked(driver,header.pid)){
+      packet_size=rdm_v54_policy_all_locked(dmx_num,driver,&header,current_lease,answerless);
+      if(packet_size==SIZE_MAX)packet_size=0;
+    }else
+#endif
+#ifdef ESP_DMX_V51_CONTROLS
+    if (header.pid == RDM_PID_IDENTIFY_DEVICE && rdm_v51_identify_all_owned_locked(driver)) {
+      rdm_queue_t *const q = driver->rdm.queue;
+      if (q && !answerless) q->active_request = &header;
+      packet_size = rdm_v51_identify_all_locked(dmx_num, driver, &header, current_lease, answerless);
+      if (q) q->active_request = NULL;
+      if (packet_size == SIZE_MAX) packet_size = 0;
+    } else
+    if(rdm_v51_control_all_enabled_locked(driver,header.pid)){
+      packet_size=rdm_v51_control_all_locked(dmx_num,driver,&header,current_lease,answerless);
+      if(packet_size==SIZE_MAX)packet_size=0;
+    }else
+#endif
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+    if(header.pid==0x0016u&&rdm_v51_test_data_all_enabled_locked(driver)){
+      packet_size=rdm_v51_test_data_all_locked(dmx_num,driver,&header,current_lease,answerless);
+      if(packet_size==SIZE_MAX)packet_size=0;
+    }else
+#endif
+#ifdef ESP_DMX_V51_TAGS
+    if(rdm_v51_tags_all_enabled_locked(driver,header.pid)){
+      packet_size=rdm_v51_tags_set_locked(dmx_num,driver,&header,current_lease,answerless);
+      if(packet_size==SIZE_MAX)packet_size=0;
+    }else
+#endif
+#ifdef ESP_DMX_V51_STATUS
+    if (header.pid == RDM_PID_CLEAR_STATUS_ID && rdm_v51_clear_enabled_locked(driver)) {
+      packet_size = rdm_v51_clear_status_locked(dmx_num, driver, &header, current_lease, answerless);
+      if (packet_size == SIZE_MAX) packet_size = 0;
+    } else
+#endif
     packet_size = rdm_set_all_locked(dmx_num, driver, &header, current_lease,
                                      answerless);
   } else {
@@ -347,11 +513,90 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
           if (q->provisional &&
               (packet_size != sizeof(q->timer_frame) ||
                memcmp(q->timer_frame, driver->dmx.data, sizeof(q->timer_frame)) != 0)) {
+#ifdef ESP_DMX_V51_CONTROLS
+            if (header.pid == RDM_PID_IDENTIFY_DEVICE)
+              rdm_v51_identify_timer_finished_locked(driver, q->provisional->token, false);
+#endif
             rdm_timer_finish_locked(q, false);
             packet_size = rdm_write_nack_reason(dmx_num, &header, RDM_NR_HARDWARE_FAULT);
           }
         }
         // Validate the response
+#ifdef ESP_DMX_V51_CONTROLS
+        if((header.pid==0x0090u||header.pid==0x0140u||header.pid==0x1050u||
+            (header.pid==RDM_PID_IDENTIFY_DEVICE && rdm_v51_identify_owned_locked(entry)))&&packet_size==SIZE_MAX)
+          packet_size=0;
+        else
+#endif
+#ifdef ESP_DMX_V51_METADATA
+        if((header.pid==0x0070u||header.pid==0x0120u||header.pid==0x0122u)&&packet_size==SIZE_MAX){
+          packet_size=0;driver->rdm.supported.staged=false;
+        }else
+#endif
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+        if((header.pid==0x0015u||header.pid==0x0016u||header.pid==0x0656u)&&packet_size==SIZE_MAX){
+          packet_size=0;driver->rdm.supported.staged=false;
+        }else
+#endif
+#ifdef ESP_DMX_V51_NSC
+        if(header.pid==0x0017u&&packet_size==SIZE_MAX)packet_size=0;
+        else
+#endif
+#ifdef ESP_DMX_V51_TAGS
+        if(header.pid>=0x0651u&&header.pid<=0x0655u&&packet_size==SIZE_MAX){
+          packet_size=0;driver->rdm.supported.staged=false;driver->rdm.supported.next=0;
+        }else
+#endif
+#ifdef ESP_DMX_V51_CHANNEL
+        if (header.cc == RDM_CC_SET_COMMAND && def->set.handler == rdm_v51_channel_set &&
+            packet_size == SIZE_MAX) {
+          packet_size = 0;
+          driver->rdm.supported.staged = false;
+          driver->rdm.supported.next = 0;
+        } else
+#endif
+#ifdef ESP_DMX_V51_SENSOR_SUBSCRIBE
+        if (header.pid == 0x0034u && packet_size == SIZE_MAX) {
+          packet_size = 0; /* Explicit stale/encoding DROP, not hardware fault. */
+          driver->rdm.supported.staged = false;
+          driver->rdm.supported.next = 0;
+        } else
+#endif
+#ifdef ESP_DMX_V51_STATUS
+        if ((v51_status_request ||
+             ((header.pid == RDM_PID_CLEAR_STATUS_ID ||
+               header.pid == RDM_PID_SUB_DEVICE_STATUS_REPORT_THRESHOLD) &&
+              rdm_v51_status_enabled_locked(driver))) &&
+            packet_size == SIZE_MAX) {
+          packet_size = 0;
+          driver->rdm.supported.staged = false;
+          driver->rdm.supported.next = 0;
+        } else
+#endif
+#ifdef ESP_DMX_V51_PML
+        if (v51_pml_request && packet_size == SIZE_MAX) {
+          packet_size = 0;
+          driver->rdm.supported.staged = false;
+          driver->rdm.supported.next = 0;
+        } else
+#endif
+#ifdef ESP_DMX_V51_PACKED
+        if (v51_packed_request && packet_size == SIZE_MAX) {
+          packet_size = 0;
+          driver->rdm.supported.staged = false;
+          driver->rdm.supported.next = 0;
+        } else
+#endif
+#ifdef ESP_DMX_V54_NATIVE_POLICY
+        if(packet_size==SIZE_MAX&&rdm_v54_policy_enabled_locked(driver,header.sub_device,header.pid)){
+          packet_size=0;
+        }else
+#endif
+#ifdef ESP_DMX_V54_NATIVE_PROPERTIES
+        if (packet_size == SIZE_MAX && rdm_v54_property_enabled_locked(driver,header.pid)) {
+          packet_size = 0;
+        } else
+#endif
         if (header.pid == RDM_PID_DISC_UNIQUE_BRANCH &&
             ((packet_size > 0 && packet_size < 17) || packet_size > 24)) {
           // Invalid RDM_CC_DISC_COMMAND_RESPONSE packet size
@@ -421,9 +666,26 @@ static bool rdm_send_response_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_
     driver->rdm.supported.next = driver->rdm.supported.staged_next;
     driver->rdm.supported.limit = driver->rdm.supported.staged_limit;
   }
+#ifdef ESP_DMX_V51_SENSOR_SUBSCRIBE
+  if (header.pid == 0x0034u && !response_sent)
+    driver->rdm.supported.next = 0;
+#endif
+#ifdef ESP_DMX_V54_NATIVE_INVENTORY
+  /* Never append a continuation after an unconfirmed inventory response. */
+  if (v54_list_request && !response_sent)
+    driver->rdm.supported.next = 0;
+#endif
   driver->rdm.supported.staged = false;
-  if (driver->rdm.queue && driver->rdm.queue->provisional)
+  if (driver->rdm.queue && driver->rdm.queue->provisional) {
+#ifdef ESP_DMX_V51_CONTROLS
+    if (header.pid == RDM_PID_IDENTIFY_DEVICE && !response_sent)
+      rdm_v51_identify_timer_finished_locked(driver, driver->rdm.queue->provisional->token, false);
+#endif
     rdm_timer_finish_locked(driver->rdm.queue, response_sent);
+  }
+#ifdef ESP_DMX_V51_STATUS
+  if (v51_status_request) rdm_v51_status_finish_locked(driver, response_sent);
+#endif
   rdm_queue_finish_locked(driver, response_sent);
 
   // ALL SET handlers may update multiple devices, so there is no single device

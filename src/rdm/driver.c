@@ -10,6 +10,11 @@
 #include "rdm/include/driver.h"
 #include "rdm/include/uid.h"
 #include "rdm/lease_access.h"
+#include "rdm/uart_rx.h"
+#ifdef ESP_DMX_V51_HIRES
+#include "rdm/responder/include/queue_internal.h"
+#include "rdm/v51/native_session.h"
+#endif
 
 #include "esp_idf_version.h"
 #include <stdlib.h>
@@ -166,9 +171,23 @@ static size_t rdm_format_encode(void *restrict dest,
   return encoded;
 }
 
-static bool DMX_ISR_ATTR rdm_read_header_impl(const uint8_t *data, size_t frame_size,
+#if defined(ESP_DMX_V51_SENSOR_SUBSCRIBE) || defined(ESP_DMX_V51_PACKED)
+#ifdef ESP_DMX_V51_SENSOR_SUBSCRIBE
+#include "rdm/v51/native_sensor.h"
+#endif
+#ifdef ESP_DMX_V51_PACKED
+#include "rdm/v51/native_packed.h"
+#endif
+/* Encode using the existing task-context codec. Does not write TX data. */
+bool rdm_v51_encode_sensor_pd(const rdm_sensor_value_t *value,uint8_t out[9]) {
+  _Static_assert(sizeof(rdm_sensor_value_t)==9,"SENSOR_VALUE wire shape");
+  return value && out && rdm_format_encode(out,"bwwww$",value,sizeof(*value),9,false)==9;
+}
+#endif
+
+static rdm_uart_rx_result_t DMX_ISR_ATTR rdm_read_header_impl(const uint8_t *data, size_t frame_size,
                                              rdm_header_t *header) {
-  if (data == NULL || header == NULL || frame_size == 0) return false;
+  if (data == NULL || header == NULL || frame_size == 0) return RDM_RX_INVALID;
 
   uint16_t checksum = 0;
 
@@ -176,12 +195,17 @@ static bool DMX_ISR_ATTR rdm_read_header_impl(const uint8_t *data, size_t frame_
   if (frame_size >= 26 && data[0] == RDM_SC && data[1] == RDM_SUB_SC) {
     // Verify checksum
     const uint8_t message_len = data[2];
-    if (message_len < 24 || message_len != 24 + data[23] || frame_size < (size_t)message_len + 2) return false;
+    if (message_len < 24 || message_len != 24 + data[23] || frame_size < (size_t)message_len + 2)
+      return RDM_RX_INVALID;
     for (int i = 0; i < message_len; ++i) {
       checksum += data[i];
     }
     if (checksum != (((uint16_t)data[message_len] << 8) | data[message_len + 1])) {
-      return false;
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+      return RDM_RX_BAD_CHECKSUM;
+#else
+      return RDM_RX_INVALID;
+#endif
     }
 
     // Copy the header without function calls for IRAM ISR
@@ -197,18 +221,18 @@ static bool DMX_ISR_ATTR rdm_read_header_impl(const uint8_t *data, size_t frame_
       header->pid = bswap16(header->pid);
     }
 
-    return true;
+    return RDM_RX_VALID;
   } else if (*data == RDM_PREAMBLE || *data == RDM_DELIMITER) {
     // Get and verify the preamble length (must be <= 7 bytes)
     int preamble_len = 0;
     for (; preamble_len <= 7 && (size_t)preamble_len + 1 < frame_size; ++preamble_len) {
       if (data[preamble_len] == RDM_DELIMITER) break;
-      if (data[preamble_len] != RDM_PREAMBLE) return false;
+      if (data[preamble_len] != RDM_PREAMBLE) return RDM_RX_INVALID;
     }
     if (preamble_len > 7 ||
         frame_size < (size_t)preamble_len + 17 ||
         data[preamble_len] != RDM_DELIMITER) {
-      return false;
+      return RDM_RX_INVALID;
     }
     data += preamble_len + 1;
 
@@ -217,7 +241,7 @@ static bool DMX_ISR_ATTR rdm_read_header_impl(const uint8_t *data, size_t frame_
     for (int i = 0; i < 16; i += 2) {
       if ((data[i] & 0xaa) != 0xaa ||
           (data[i + 1] & 0x55) != 0x55) {
-        return false;
+        return RDM_RX_INVALID;
       }
     }
 
@@ -226,7 +250,7 @@ static bool DMX_ISR_ATTR rdm_read_header_impl(const uint8_t *data, size_t frame_
       checksum += data[i];
     }
     if (checksum != (((data[12] & data[13]) << 8) | (data[14] & data[15]))) {
-      return false;
+      return RDM_RX_INVALID;
     }
 
     // Copy the header without function calls for IRAM ISR
@@ -254,22 +278,23 @@ static bool DMX_ISR_ATTR rdm_read_header_impl(const uint8_t *data, size_t frame_
       header->pdl = 0;
     }
 
-    return true;
+    return RDM_RX_VALID;
   }
 
-  return false;
+  return RDM_RX_INVALID;
 }
 
 bool rdm_read_header_from_data(const uint8_t *data, size_t frame_size,
                                rdm_header_t *header) {
-  return rdm_read_header_impl(data, frame_size, header);
+  return rdm_read_header_impl(data, frame_size, header) == RDM_RX_VALID;
 }
 
 bool rdm_read_header_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
                      rdm_header_t *header) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, false);
   if (!rdm_rx_lease_lock(_dmx_driver_guard.driver, lease)) return false;
-  bool valid = rdm_read_header_impl(rdm_get_rx_data(_dmx_driver_guard.driver, lease), lease != NULL ? lease->metadata.size : 0, header);
+  bool valid = rdm_read_header_impl(rdm_get_rx_data(_dmx_driver_guard.driver, lease),
+                                   lease != NULL ? lease->metadata.size : 0, header) == RDM_RX_VALID;
   if (lease != NULL)
     xSemaphoreGiveRecursive(_dmx_driver_guard.driver->mux);
   return valid;
@@ -277,12 +302,12 @@ bool rdm_read_header_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
 
 /* UART ISR-only entrypoint. The UART teardown disables and synchronizes its
  * ISR before driver storage is released; task callers must use the guarded API. */
-bool DMX_ISR_ATTR rdm_read_header_isr(dmx_port_t dmx_num, size_t frame_size,
+rdm_uart_rx_result_t DMX_ISR_ATTR rdm_read_header_isr(dmx_port_t dmx_num, size_t frame_size,
                                       rdm_header_t *header) {
-  if (dmx_num >= DMX_NUM_MAX) return false;
+  if (dmx_num >= DMX_NUM_MAX) return RDM_RX_INVALID;
   dmx_driver_t *driver = dmx_driver[dmx_num];
-  return driver != NULL &&
-      rdm_read_header_impl(driver->rx_staging_data, frame_size, header);
+  return driver != NULL ? rdm_read_header_impl(driver->rx_staging_data, frame_size, header) :
+                          RDM_RX_INVALID;
 }
 
 size_t rdm_read_pd_with_lease(dmx_port_t dmx_num, const dmx_rx_lease_t *lease,
@@ -351,8 +376,15 @@ size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
                   header->sub_device == RDM_SUB_DEVICE_ALL ||
                   header->response_type == RDM_RESPONSE_TYPE_NACK_REASON,
               0, "header->sub_device error");
-    DMX_CHECK(rdm_response_type_is_valid(header->response_type), 0,
-              "header->response_type error");
+    const bool response_type_valid =
+        rdm_response_type_is_valid(header->response_type)
+#ifdef ESP_DMX_V51_HIRES
+        || (header->response_type == 4u && header->pdl == 2 &&
+            (header->cc == RDM_CC_GET_COMMAND_RESPONSE ||
+             header->cc == RDM_CC_SET_COMMAND_RESPONSE))
+#endif
+        ;
+    DMX_CHECK(response_type_valid, 0, "header->response_type error");
   }
   DMX_CHECK(rdm_format_is_valid(format), 0, "format is invalid");
   DMX_CHECK(header->pdl == 0 || (format != NULL && pd != NULL), 0,
@@ -365,6 +397,20 @@ size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
     return 0;
   }
 
+#ifdef ESP_DMX_V51_HIRES
+  if (!rdm_cc_is_request(header->cc) && header->response_type == 4u) {
+    const rdm_queue_t *q = driver->rdm.queue;
+    const rdm_header_t *req = q ? q->active_request : NULL;
+    if (!req || !q->provisional || !(req->message_count & 2u) ||
+        !(rdm_v51_flags_locked(driver) & 2u) ||
+        header->pid != req->pid || header->sub_device != req->sub_device ||
+        header->cc != (req->cc | 1u) || header->tn != req->tn ||
+        !rdm_uid_is_eq(&header->dest_uid,&req->src_uid)) {
+      xSemaphoreGiveRecursive(driver->mux);
+      return 0;
+    }
+  }
+#endif
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
   const TaskHandle_t owner_task = xTaskGetCurrentTaskHandle();
 
@@ -506,6 +552,12 @@ size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
   return written;
 }
 
+#ifdef ESP_DMX_V51_UNICODE
+size_t rdm_v51_encode_label(uint8_t out[231],const char *format,const void *pd,size_t pdl){
+  if(!out||pdl>231||(!pd&&pdl)||(!format&&pdl))return SIZE_MAX;
+  return pdl?rdm_format_encode(out,format,pd,pdl,231,false):0;
+}
+#endif
 bool rdm_format_is_valid(const char *format) {
   if (format == NULL) {
     return true;

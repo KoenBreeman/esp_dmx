@@ -16,22 +16,21 @@ const rdm_uid_t *rdm_uid_get(dmx_port_t port) {
   return &hm_driver.uid;
 }
 bool dmx_driver_is_accessible(dmx_port_t port) { return port == 0; }
+#if !defined(DMX_TEST_REAL_QUEUE) && \
+    ((!defined(DMX_TEST_V51_R164) && !defined(DMX_TEST_V51_R165) && !defined(DMX_TEST_V51_R166)) || !defined(ESP_DMX_V51_CONTROLS))
 uint8_t rdm_queue_size(dmx_port_t port) { (void)port; return 0; }
 bool rdm_queue_push(dmx_port_t port, rdm_pid_t pid) {
   (void)port;
   queued_pid = pid;
   return true;
 }
+#endif
 size_t dmx_nvs_get(dmx_port_t port, rdm_sub_device_t sd, rdm_pid_t pid,
                    void *data, size_t size) {
   (void)port; (void)sd; (void)pid; (void)data; (void)size;
   return 0;
 }
-bool dmx_nvs_set(dmx_port_t port, rdm_sub_device_t sd, rdm_pid_t pid,
-                const void *data, size_t size) {
-  (void)port; (void)sd; (void)pid; (void)data; (void)size;
-  return true;
-}
+#include "responder_nvs_set.inc"
 size_t dmx_send_num_with_reason(dmx_port_t port, size_t size, const char **why) {
   (void)port;
   *why = NULL;
@@ -119,6 +118,11 @@ static void address(void) {
   CHECK(response_word() == 503);
   assert(dmx_device_add(0, 1));
   assert(rdm_subdevice_parameter_clone(0, 1, RDM_PID_DMX_START_ADDRESS));
+  request(RDM_CC_GET_COMMAND, RDM_PID_DMX_START_ADDRESS, 1, NULL, 0);
+  expect_response(RDM_RESPONSE_TYPE_ACK, 2);
+  CHECK(response_word() == DMX_START_ADDRESS_NONE);
+  address_request(1, 1);
+  expect_nack(RDM_NR_DATA_OUT_OF_RANGE);
   assert(rdm_subdevice_parameter_clone(0, 1, RDM_PID_DMX_PERSONALITY));
   address_request(1, 504);
   expect_nack(RDM_NR_DATA_OUT_OF_RANGE);
@@ -296,8 +300,16 @@ static void reset_and_discovery(void) {
   }
   cleanup();
 }
+#ifdef DMX_TEST_V51_NATIVE
+#include "native_v51_cases.inc"
+#endif
+
 int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IONBF, 0);
+#ifdef DMX_TEST_V51_NATIVE
+  native_v51_cases();
+  return tf_finish(0,0,0);
+#endif
   if (argc > 1 && !strcmp(argv[1], "null")) {
     TF_RUN(language_null);
   } else {

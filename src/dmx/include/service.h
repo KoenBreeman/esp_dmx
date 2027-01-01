@@ -202,6 +202,10 @@ typedef struct dmx_driver_t {
   dmx_rx_lease_t rx_pending_rdm_lease;
   TaskHandle_t rx_pending_rdm_owner;
   bool rx_pending_rdm_valid;
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+  uint16_t comms_short, comms_length, comms_checksum;
+  bool comms_enabled, comms_counted, comms_tail_eligible;
+#endif
   uint8_t rx_staging_data[DMX_PACKET_SIZE_MAX];
   uint8_t rx_snapshot_data[DMX_PACKET_SIZE_MAX];
   size_t rx_snapshot_size;
@@ -243,6 +247,11 @@ typedef struct dmx_driver_t {
       size_t limit; /* Stable registry-prefix length for this transfer. */
       size_t staged_next;
       size_t staged_limit;
+#ifdef ESP_DMX_V54_NATIVE_INVENTORY
+      /* Metadata for the existing shared cursor, no second cursor or lease. */
+      uint64_t inventory_generation, inventory_deadline_us;
+      uint16_t inventory_endpoint;
+#endif
       /* Inclusive manufacturer range. Zero keeps per-device enumeration. */
       rdm_pid_t shared_first;
       rdm_pid_t shared_last;
@@ -252,8 +261,12 @@ typedef struct dmx_driver_t {
       size_t sub_capacity;
     } supported;
     struct rdm_queue_t *queue;  /* Owned by root QUEUED_MESSAGE parameter. */
+#ifdef ESP_DMX_V51_CONTROLS
+    struct v51_identify_binding *identify;
+    bool identify_quiesced;
+#endif
   } rdm;
-  
+
   // DMX sniffer configuration
   struct dmx_driver_sniffer_t {
     bool is_enabled;
@@ -305,6 +318,12 @@ static inline bool rdm_parameter_applies(
 
 /* Roll back an unpublished root registration while holding mux. */
 void dmx_parameter_discard_last_root_locked(dmx_driver_t *driver, rdm_pid_t pid);
+#if defined(ESP_DMX_V51_TAGS) || defined(ESP_DMX_V51_DESCRIPTIONS) || defined(ESP_DMX_V51_DIAGNOSTICS) || defined(ESP_DMX_V51_METADATA) || defined(ESP_DMX_V51_CONTROLS) || defined(ESP_DMX_V52_NETWORK) || defined(ESP_DMX_V54_NATIVE_POLICY)
+void dmx_parameter_discard_provider_tail_locked(dmx_driver_t *,dmx_device_t *,rdm_pid_t);
+#ifdef ESP_DMX_V52_NETWORK
+void dmx_parameter_discard_network_locked(dmx_driver_t *, uint16_t);
+#endif
+#endif
 
 /* Catalog entries are sorted by PID. Caller owns mux. */
 // Caller holds the recursive driver mutex. The list owns all devices.
@@ -452,7 +471,7 @@ bool dmx_device_remove(dmx_port_t dmx_num, dmx_device_num_t device_num);
 
 /**
  * @brief Gets a pointer to the desired device, if it exists.
- * 
+ *
  * @param dmx_num The DMX port number.
  * @param device_num The sub-device number.
  * @return A pointer to the device, or NULL on failure.
@@ -483,7 +502,7 @@ bool dmx_parameter_add(dmx_port_t dmx_num, dmx_device_num_t device_num,
 
 /**
  * @brief Gets a pointer to the desired parameter, if it exists.
- * 
+ *
  * @param dmx_num The DMX port number.
  * @param device_num The sub-device number.
  * @param pid The parameter ID.

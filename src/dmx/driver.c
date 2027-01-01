@@ -14,6 +14,7 @@
 #include "rdm/include/types.h"
 #include "rdm/responder/include/utils.h"
 #include "rdm/responder/include/queue_internal.h"
+#include "rdm/v51/native_controls.h"
 
 #include "esp_mac.h"  // TODO: Make this hardware agnostic
 
@@ -588,6 +589,9 @@ bool dmx_driver_delete(dmx_port_t dmx_num) {
   }
 
   // Release raw queue payloads before freeing the root parameter storage.
+#ifdef ESP_DMX_V51_CONTROLS
+  rdm_v51_identify_reset_locked(driver);
+#endif
   rdm_queue_reset_locked(driver);
   driver->rdm.queue = NULL;
 
@@ -705,7 +709,12 @@ bool dmx_driver_disable(dmx_port_t dmx_num) {
   }
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
-  if (ret) rdm_queue_reset_locked(driver);
+  if (ret) {
+#ifdef ESP_DMX_V51_CONTROLS
+    rdm_v51_identify_reset_locked(driver);
+#endif
+    rdm_queue_reset_locked(driver);
+  }
   xSemaphoreGiveRecursive(driver->mux);
 
   if (ret) {

@@ -85,6 +85,19 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
                         const char *format, void *pd, size_t size,
                         rdm_ack_t *ack);
 
+/* Internal v5.1 transport view; same physical send/receive path.
+ * valid only after matched response, PD copy, lease release, TX restore.
+ * Flags must already have been negotiated by the single logical owner. */
+typedef struct {
+  rdm_header_t header;
+  int64_t received_us;
+  bool valid;
+  bool no_response;
+  uint8_t pd[RDM_PD_SIZE_MAX];
+} rdm_raw_reply_t;
+bool rdm_send_request_raw(dmx_port_t dmx_num, const rdm_request_t *request,
+                          uint8_t negotiated_flags, rdm_raw_reply_t *reply);
+
 /**
  * @brief Get the transaction number of the RDM controller. This number is
  * included in every RDM controller request. It is incremented after every RDM

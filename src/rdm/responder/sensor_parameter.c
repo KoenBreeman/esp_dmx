@@ -15,6 +15,10 @@ typedef struct rdm_sensors_t {
   rdm_sensor_value_t sensor_value[];
 } rdm_sensors_t;
 
+#ifdef ESP_DMX_V51_SENSOR_SUBSCRIBE
+#include "rdm/v51/sensor_subscribe_native.inc"
+#endif
+
 static rdm_sensors_t *rdm_get_sensors(dmx_port_t dmx_num,
                                       rdm_sub_device_t sub_device) {
   return dmx_parameter_get_data(dmx_num, sub_device, RDM_PID_SENSOR_VALUE);
@@ -541,3 +545,7 @@ bool rdm_sensor_definition_get(
   xSemaphoreGiveRecursive(driver->mux);
   return valid;
 }
+
+#ifdef ESP_DMX_V51_PACKED
+#include "rdm/v51/packed_sensor_provider.inc"
+#endif

@@ -8,6 +8,7 @@
 #include "dmx/include/driver.h"
 #include "dmx/include/service.h"
 #include "rdm/include/driver.h"
+#include "rdm/v51/native_controls.h"
 
 int dmx_sub_device_get_count(dmx_port_t dmx_num) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
@@ -222,7 +223,11 @@ size_t dmx_parameter_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
   }
 
   dmx_parameter_t *entry = dmx_entry_locked(dmx_device_find(driver, sub_device), pid);
-  if (entry == NULL || entry->data == NULL) {
+  if (entry == NULL || entry->data == NULL
+#ifdef ESP_DMX_V51_CONTROLS
+      || (pid == RDM_PID_IDENTIFY_DEVICE && rdm_v51_identify_owned_locked(entry))
+#endif
+  ) {
     xSemaphoreGiveRecursive(driver->mux);
     return 0;
   }

@@ -1,6 +1,12 @@
+#ifdef ESP_DMX_V51_PACKED
+#include "rdm/v51/native_packed.h"
+#endif
 #include "include/rdm_info.h"
 
 #include <string.h>
+#ifdef ESP_DMX_V51_UNICODE
+#include "rdm/v51/rdm_v51_wire.h"
+#endif
 
 #include "dmx/include/driver.h"
 #include "dmx/include/service.h"
@@ -139,6 +145,9 @@ static size_t rdm_rhd_get_supported_parameters(
       if (rdm_parameter_applies(def, personality)) {
         if (def->pid_cc == RDM_CC_GET || def->pid_cc == RDM_CC_GET_SET) flags |= 1;
         if (def->pid_cc == RDM_CC_SET || def->pid_cc == RDM_CC_GET_SET) flags |= 2;
+#ifdef ESP_DMX_V51_PACKED
+        flags |= rdm_v51_packed_flags_locked(driver, sub_device, pid);
+#endif
       }
       if (!sub_device && root->next) {
         const size_t j = rdm_sub_pid_lower_bound(driver, pid);
@@ -218,8 +227,20 @@ static size_t rdm_rhd_get_parameter_description(
   pd.min_value = requested_definition->min_value;
   pd.max_value = requested_definition->max_value;
   pd.default_value = requested_definition->default_value;
+#ifdef ESP_DMX_V51_UNICODE
+  if (requested_definition->description &&
+      strnlen(requested_definition->description,RDM_ASCII_SIZE_MAX)>32)
+    return rdm_write_nack_reason(dmx_num,header,RDM_NR_FORMAT_ERROR);
+#endif
+#ifdef ESP_DMX_V51_UNICODE
+  if (requested_definition->description &&
+      !rdm_v51_label_store(pd.description, requested_definition->description,
+                          strnlen(requested_definition->description, RDM_ASCII_SIZE_MAX)))
+    return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
+#else
   if (requested_definition->description)
     strncpy(pd.description, requested_definition->description, RDM_ASCII_SIZE_MAX - 1);
+#endif
 
   return rdm_write_ack(dmx_num, header, definition->get.response.format, &pd,
                        sizeof(pd));
@@ -374,3 +395,27 @@ done:
   xSemaphoreGiveRecursive(driver->mux);
   return result;
 }
+
+#ifdef ESP_DMX_V51_PML
+#include "rdm/v51/pml_native.inc"
+#endif
+
+#ifdef ESP_DMX_V51_SESSION
+#include "rdm/v51/capability_native.inc"
+#endif
+
+#ifdef ESP_DMX_V51_TAGS
+#include "rdm/v51/tags_native.inc"
+#endif
+
+#ifdef ESP_DMX_V51_NSC
+#include "rdm/v51/nsc_native.inc"
+#endif
+
+#ifdef ESP_DMX_V51_DESCRIPTIONS
+#include "rdm/v51/descriptions_native.inc"
+#endif
+
+#ifdef ESP_DMX_V51_DIMMER_BACKEND
+#include "rdm/v51/dimmer_native.inc"
+#endif

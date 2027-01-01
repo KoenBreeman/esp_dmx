@@ -200,6 +200,11 @@ bool rdm_callback_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
 bool rdm_subdevice_parameter_clone(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                                    rdm_pid_t pid);
 
+
+#ifdef ESP_DMX_V51_UNICODE
+bool rdm_v51_label_request_valid(dmx_port_t,const rdm_header_t *,const dmx_rx_lease_t *);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

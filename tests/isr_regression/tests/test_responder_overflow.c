@@ -14,17 +14,14 @@ void dmx_uart_txfifo_reset(dmx_port_t p) { (void)p; }
 #include "lifecycle_extract.inc"
 
 static size_t tx_size, tx_calls;
-static bool fail_start, fail_done, fail_nvs;
+static bool fail_start, fail_done;
 static uint8_t tn;
 static const rdm_parameter_definition_t *normal_def;
 static rdm_parameter_definition_t bad_def;
 const rdm_uid_t *rdm_uid_get(dmx_port_t p) { (void)p; return &hm_driver.uid; }
 bool dmx_driver_is_accessible(dmx_port_t p) { return p == 0; }
 uint8_t rdm_queue_size(dmx_port_t p) { (void)p; return 3; }
-bool dmx_nvs_set(dmx_port_t p, rdm_sub_device_t s, rdm_pid_t pid,
-                 const void *data, size_t n) {
-  (void)p; (void)s; (void)pid; (void)data; (void)n; return !fail_nvs;
-}
+#include "responder_nvs_set.inc"
 size_t dmx_send_num_with_reason(dmx_port_t p, size_t n, const char **reason) {
   *reason = NULL;
   (void)p; tx_size = n; ++tx_calls; return fail_start ? 0 : n;

@@ -8,6 +8,7 @@
 
 #include "dmx/include/driver.h"
 #include "rdm/responder/include/queue_internal.h"
+#include "rdm/v51/native_controls.h"
 
 static bool dmx_parameter_data_is_owned(uint8_t type) {
   return type == DMX_PARAMETER_TYPE_DYNAMIC ||
@@ -52,18 +53,61 @@ static void set_root_membership_locked(dmx_driver_t *driver, rdm_pid_t pid,
     driver->rdm.supported.sub_pids[i].in_root = present;
 }
 
-void dmx_parameter_discard_last_root_locked(dmx_driver_t *driver, rdm_pid_t pid) {
+static void discard_root_at_locked(dmx_driver_t *driver, size_t index) {
   dmx_device_t *root = &driver->device.root;
-  if (root->parameter_count == 0) return;
   const size_t last = root->parameter_count - 1;
-  dmx_parameter_t *parameter = root->parameters[last];
-  if (parameter->pid != pid) return;
+  dmx_parameter_t *parameter = root->parameters[index];
+  if (index != last)
+    memmove(root->parameters + index, root->parameters + index + 1,
+            (last - index) * sizeof(*root->parameters));
   root->parameters[last] = NULL;
   --root->parameter_count;
   ++driver->device.registration_generation;
-  set_root_membership_locked(driver, pid, false);
+  set_root_membership_locked(driver, parameter->pid, false);
   dmx_parameter_destroy(parameter);
 }
+
+void dmx_parameter_discard_last_root_locked(dmx_driver_t *driver, rdm_pid_t pid) {
+  const dmx_device_t *root = &driver->device.root;
+  if (root->parameter_count && root->parameters[root->parameter_count - 1]->pid == pid)
+    discard_root_at_locked(driver, root->parameter_count - 1);
+}
+
+#ifdef ESP_DMX_V52_NETWORK
+void dmx_parameter_discard_network_locked(dmx_driver_t *driver, uint16_t mask) {
+  dmx_device_t *root = &driver->device.root;
+  for (size_t i = root->parameter_count; i; --i) {
+    rdm_pid_t pid = root->parameters[i - 1]->pid;
+    if (pid >= 0x700 && pid <= 0x70d && (mask & (1u << (pid - 0x700))))
+      discard_root_at_locked(driver, i - 1);
+  }
+  driver->rdm.supported.next = 0;
+  driver->rdm.supported.staged = false;
+}
+#endif
+
+#if defined(ESP_DMX_V51_TAGS) || defined(ESP_DMX_V51_DESCRIPTIONS) || defined(ESP_DMX_V51_DIAGNOSTICS) || defined(ESP_DMX_V51_METADATA) || defined(ESP_DMX_V51_CONTROLS) || defined(ESP_DMX_V52_NETWORK) || defined(ESP_DMX_V54_NATIVE_POLICY)
+/* Roll back only entries just appended by native tag registration under mux. */
+void dmx_parameter_discard_provider_tail_locked(dmx_driver_t *d,dmx_device_t *dev,rdm_pid_t pid) {
+  if(dev==&d->device.root){dmx_parameter_discard_last_root_locked(d,pid);return;}
+  if(!dev->parameter_count)return;
+  size_t last=dev->parameter_count-1;
+  dmx_parameter_t *p=dev->parameters[last];
+  if(p->pid!=pid)return;
+  if(p->definition){
+    size_t i=rdm_sub_pid_lower_bound(d,pid);
+    rdm_sub_pid_t *u=d->rdm.supported.sub_pids;
+    if(i<d->rdm.supported.sub_count&&u[i].pid==pid&&--u[i].devices==0){
+      --d->rdm.supported.sub_count;
+      memmove(u+i,u+i+1,(d->rdm.supported.sub_count-i)*sizeof(*u));
+    }
+  }
+  dev->parameters[last]=NULL;dev->parameter_count--;
+  ++d->device.registration_generation;
+  d->rdm.supported.next=0;d->rdm.supported.staged=false;
+  dmx_parameter_destroy(p);
+}
+#endif
 
 static void dmx_device_destroy(dmx_device_t *device) {
   if (device == NULL) {
@@ -251,11 +295,20 @@ bool dmx_device_remove(dmx_port_t dmx_num, dmx_device_num_t device_num) {
   if (driver->device.preparing_set_all || driver->device.nvs_commit_active ||
       previous->next == NULL ||
       previous->next->next != NULL ||
+#ifdef ESP_DMX_V51_STATUS
+      !rdm_v51_status_can_remove_locked(driver) ||
+#endif
       !rdm_queue_device_removed_locked(driver->rdm.queue, device_num)) {
     xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
 
+#ifdef ESP_DMX_V51_STATUS
+  rdm_v51_status_removed_locked(driver, device_num);
+#endif
+#ifdef ESP_DMX_V51_CONTROLS
+  rdm_v51_identify_removed_locked(driver, device_num);
+#endif
   dmx_device_t *removed = previous->next;
   previous->next = NULL;
   driver->device.tail = previous == &driver->device.root ? NULL : previous;

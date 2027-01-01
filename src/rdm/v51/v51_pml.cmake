@@ -1,0 +1,6 @@
+option(ESP_DMX_ENABLE_V51_PML "Experimental v5.1 channel metadata" OFF)
+if(ESP_DMX_ENABLE_V51_PML)
+  target_compile_definitions(${COMPONENT_LIB} PUBLIC ESP_DMX_V51_PML=1)
+  target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
+  target_sources(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/rdm_v51_pml.c")
+endif()

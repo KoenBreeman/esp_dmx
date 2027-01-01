@@ -12,7 +12,7 @@ void hm_after_isr_unlock(void);
 #undef taskEXIT_CRITICAL_ISR
 #define taskEXIT_CRITICAL_ISR(l) ((void)(l), hm_after_isr_unlock())
 #endif
-extern bool rdm_read_header_isr(dmx_port_t, size_t, rdm_header_t *);
+#include "rdm/uart_rx.h"
 dmx_rx_ready_callback_t hm_cb_dummy;
 #include "isr_extract.inc"
 

@@ -147,6 +147,9 @@ size_t rdm_write(dmx_port_t dmx_num, const rdm_header_t *header,
  * @return false if it is not valid.
  */
 bool rdm_format_is_valid(const char *format);
+#ifdef ESP_DMX_V51_UNICODE
+size_t rdm_v51_encode_label(uint8_t out[231],const char *format,const void *pd,size_t pdl);
+#endif
 
 #ifdef __cplusplus
 }

@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "dmx/include/service.h"
+#ifdef ESP_DMX_V51_STATUS
+#include "rdm/v51/native_status.h"
+#endif
 
 typedef struct {
   rdm_pid_t pid;
@@ -28,7 +31,18 @@ typedef struct rdm_deferred {
   struct rdm_deferred *next;
   uint64_t token;
   rdm_queue_entry_t entry;
+#ifdef ESP_DMX_V51_CONTROLS
+  rdm_sub_device_t owner_sub_device; // May differ from the wire ALL address.
+#endif
 } rdm_deferred_t;
+
+static inline rdm_sub_device_t rdm_deferred_owner(const rdm_deferred_t *item) {
+#ifdef ESP_DMX_V51_CONTROLS
+  return item->owner_sub_device;
+#else
+  return item->entry.sub_device;
+#endif
+}
 
 typedef struct rdm_queue_t {
   const rdm_header_t *active_request;
@@ -84,11 +98,11 @@ static inline bool rdm_queue_device_removed_locked(rdm_queue_t *q,
                                                     rdm_sub_device_t sd) {
   if (!q) return true;
   if ((q->active_request && q->active_request->sub_device == sd) ||
-      (q->provisional && q->provisional->entry.sub_device == sd)) return false;
+      (q->provisional && rdm_deferred_owner(q->provisional) == sd)) return false;
   const uint8_t reason[] = {0, RDM_NR_SUB_DEVICE_OUT_OF_RANGE};
   rdm_deferred_t **link = &q->waiting;
   while (*link) {
-    if ((*link)->entry.sub_device != sd) {
+    if (rdm_deferred_owner(*link) != sd) {
       link = &(*link)->next;
       continue;
     }
@@ -144,6 +158,9 @@ static inline void rdm_queue_finish_locked(dmx_driver_t *driver, bool sent) {
 static inline void rdm_queue_reset_locked(dmx_driver_t *driver) {
   rdm_queue_t *queue = driver->rdm.queue;
   if (!queue) return;
+#ifdef ESP_DMX_V51_STATUS
+  rdm_v51_status_reset_locked(driver);
+#endif
   queue->active_request = NULL;
   rdm_timer_finish_locked(queue, false);
   while (queue->waiting) {

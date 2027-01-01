@@ -6,6 +6,18 @@
 #include "dmx/include/driver.h"
 #include "dmx/include/service.h"
 #include "rdm/include/uid.h"
+#include "rdm/v51/native_controls.h"
+#ifdef ESP_DMX_V51_UNICODE
+#include "rdm/v51/rdm_v51_wire.h"
+bool rdm_v51_label_request_valid(dmx_port_t port,const rdm_header_t *h,const dmx_rx_lease_t *lease){
+  uint8_t pd[32];size_t visible;
+  if(h->pdl>sizeof(pd)|| (h->pdl&&rdm_read_pd_with_lease(port,lease,"b",pd,h->pdl)!=h->pdl))return false;
+  return rdm_v51_text_valid(pd,h->pdl,(h->message_count&1u)!=0,true,&visible);
+}
+#endif
+#ifdef ESP_DMX_V51_SENSOR_SUBSCRIBE
+#include "rdm/v51/native_sensor.h"
+#endif
 
 static size_t rdm_write_ack_chunk(dmx_port_t dmx_num, const rdm_header_t *header,
                                   const char *format, const void *pd, size_t pdl,
@@ -21,6 +33,27 @@ static size_t rdm_write_ack_chunk(dmx_port_t dmx_num, const rdm_header_t *header
   assert(format != NULL || pd == NULL);
   assert(pd != NULL || pdl == 0);
   assert(dmx_driver_is_installed(dmx_num));
+
+#ifdef ESP_DMX_V51_UNICODE
+  uint8_t encoded_label[231];
+  size_t prefix,limit;
+  if(header->cc==RDM_CC_GET_COMMAND&&rdm_v51_label_layout(header->pid,&prefix,&limit)){
+    /* The legacy encoder's a token caps strings at 32 bytes. Reject
+     * oversize or truncated Unicode before publishing any response. */
+    size_t exact=SIZE_MAX;
+    if(format&&strpbrk(format,"aA")&&pdl){
+      if(pdl<prefix||!pd)return rdm_write_nack_reason(dmx_num,header,RDM_NR_FORMAT_ERROR);
+      size_t visible=strnlen((const char *)pd+prefix,pdl-prefix);
+      if(visible>limit)return rdm_write_nack_reason(dmx_num,header,RDM_NR_FORMAT_ERROR);
+      exact=prefix+visible;
+    }
+    size_t n=rdm_v51_encode_label(encoded_label,format,pd,pdl);
+    if(response_type!=RDM_RESPONSE_TYPE_ACK||n==SIZE_MAX||(exact!=SIZE_MAX&&n!=exact)||
+        !rdm_v51_label_response(header->pid,encoded_label,n,(header->message_count&1u)!=0))
+      return rdm_write_nack_reason(dmx_num,header,RDM_NR_FORMAT_ERROR);
+    pdl=n;pd=n?encoded_label:NULL;format=n?"b":NULL;
+  }
+#endif
 
   // Build the response header
   rdm_header_t response_header = {
@@ -243,6 +276,24 @@ static dmx_parameter_t *find_participant(dmx_device_t *device, rdm_pid_t pid) {
   return NULL;
 }
 
+#if defined(ESP_DMX_V51_PACKED) || defined(ESP_DMX_V51_CHANNEL) || defined(ESP_DMX_V51_DIAGNOSTICS) || defined(ESP_DMX_V51_CONTROLS)
+/* Common owned-entry commit; no callbacks or NVS I/O. */
+static inline void rdm_commit_owned_under_spin(dmx_driver_t *driver,
+    dmx_parameter_t *entry, const void *value, size_t size) {
+  memcpy(entry->data, value, size);
+  if (entry->type == DMX_PARAMETER_TYPE_NON_VOLATILE) {
+    entry->type = DMX_PARAMETER_TYPE_NON_VOLATILE_STAGED;
+    ++driver->device.parameter_count.staged;
+  }
+}
+static inline void rdm_commit_owned_locked(dmx_port_t port, dmx_driver_t *driver,
+    dmx_parameter_t *entry, const void *value, size_t size) {
+  taskENTER_CRITICAL(DMX_SPINLOCK(port));
+  rdm_commit_owned_under_spin(driver, entry, value, size);
+  taskEXIT_CRITICAL(DMX_SPINLOCK(port));
+}
+#endif
+
 size_t rdm_set_all_locked(dmx_port_t port, dmx_driver_t *driver,
                           const rdm_header_t *header,
                           const dmx_rx_lease_t *lease, bool answerless) {
@@ -316,6 +367,9 @@ size_t rdm_set_all_locked(dmx_port_t port, dmx_driver_t *driver,
       const rdm_nr_t result = def->validate_all(port, device->num, value, write_size);
       if (result != 0) {
         failure = sensor ? result : RDM_NR_ALL_CALL_SET_FAIL;
+#ifdef ESP_DMX_V51_SENSOR_SUBSCRIBE
+        if (header->pid == 0x0034u) failure = result;
+#endif
         break;
       }
     }
@@ -351,6 +405,9 @@ size_t rdm_set_all_locked(dmx_port_t port, dmx_driver_t *driver,
         def->apply_all(port, device->num, value, write_size);
         continue;
       }
+#if defined(ESP_DMX_V51_PACKED) || defined(ESP_DMX_V51_CHANNEL)
+      rdm_commit_owned_locked(port, driver, entry, value, write_size);
+#else
       taskENTER_CRITICAL(DMX_SPINLOCK(port));
       memcpy(entry->data, value, write_size);
       if (entry->type == DMX_PARAMETER_TYPE_NON_VOLATILE) {
@@ -358,6 +415,7 @@ size_t rdm_set_all_locked(dmx_port_t port, dmx_driver_t *driver,
         ++driver->device.parameter_count.staged;
       }
       taskEXIT_CRITICAL(DMX_SPINLOCK(port));
+#endif
     }
     ++driver->device.value_generation;
     if (header->pid == RDM_PID_DMX_PERSONALITY) {
@@ -391,6 +449,13 @@ static bool rdm_sub_pid_reserve_locked(dmx_driver_t *driver,
   return true;
 }
 
+#if defined(ESP_DMX_V51_SENSOR_SUBSCRIBE) || defined(ESP_DMX_V51_STATUS) || defined(ESP_DMX_V51_PML) || defined(ESP_DMX_V51_PACKED)
+/* Explicit opt-in; caller already owns mux and driver lifetime. */
+bool rdm_v51_reserve_sub_pid_locked(dmx_driver_t *driver,rdm_pid_t pid) {
+  return rdm_sub_pid_reserve_locked(driver,pid);
+}
+#endif
+
 bool rdm_definition_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
                         rdm_pid_t pid,
                         const rdm_parameter_definition_t *definition) {
@@ -400,6 +465,9 @@ bool rdm_definition_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
          definition->pid_cc <= RDM_CC_GET_SET);
   assert((definition->ds >= RDM_DS_NOT_DEFINED &&
           definition->ds <= RDM_DS_SIGNED_DWORD) ||
+#ifdef ESP_DMX_V51_DESCRIPTIONS
+         definition->ds == RDM_DS_ENUMERATION ||
+#endif
          (definition->ds >= 0x80 && definition->ds <= 0xdf));
   assert(rdm_format_is_valid(definition->get.request.format) &&
          rdm_format_is_valid(definition->get.response.format));
@@ -427,7 +495,11 @@ bool rdm_definition_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
     return false;
   }
   dmx_parameter_t *entry = dmx_parameter_get_entry(dmx_num, sub_device, pid);
-  if (entry == NULL) {
+  if (entry == NULL
+#ifdef ESP_DMX_V51_CONTROLS
+      || (pid == RDM_PID_IDENTIFY_DEVICE && rdm_v51_identify_owned_locked(entry))
+#endif
+  ) {
     xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
@@ -494,7 +566,11 @@ bool rdm_callback_set(dmx_port_t dmx_num, rdm_sub_device_t sub_device,
     return false;
   }
   dmx_parameter_t *entry = dmx_entry_locked(dmx_device_find(driver, sub_device), pid);
-  if (entry == NULL) {
+  if (entry == NULL
+#ifdef ESP_DMX_V51_CONTROLS
+      || (pid == RDM_PID_IDENTIFY_DEVICE && rdm_v51_identify_owned_locked(entry))
+#endif
+  ) {
     xSemaphoreGiveRecursive(driver->mux);
     return false;
   }
@@ -525,7 +601,11 @@ bool rdm_subdevice_parameter_clone(dmx_port_t dmx_num, rdm_sub_device_t sub_devi
     goto done;
   }
   dmx_parameter_t *root_entry = dmx_entry_locked(&driver->device.root, pid);
-  if (root_entry == NULL) {
+  if (root_entry == NULL
+#ifdef ESP_DMX_V51_CONTROLS
+      || (pid == RDM_PID_IDENTIFY_DEVICE && rdm_v51_identify_owned_locked(root_entry))
+#endif
+  ) {
     goto done;
   }
 
@@ -583,3 +663,34 @@ done:
   return success;
 }
 
+#ifdef ESP_DMX_V51_PACKED
+#include "rdm/v51/packed_native.inc"
+#endif
+
+#ifdef ESP_DMX_V51_CHANNEL
+#include "rdm/v51/channel_native.inc"
+#endif
+
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+#include "rdm/v51/diagnostics_native.inc"
+#endif
+
+#ifdef ESP_DMX_V51_CONTROLS
+#include "rdm/v51/controls_native.inc"
+#endif
+
+#ifdef ESP_DMX_V52_NETWORK
+#include "rdm/v52/network_native.inc"
+#endif
+
+#ifdef ESP_DMX_V54_NATIVE_INVENTORY
+#include "rdm/v54/inventory_native.inc"
+#endif
+
+#ifdef ESP_DMX_V54_NATIVE_PROPERTIES
+#include "rdm/v54/properties_native.inc"
+#endif
+
+#ifdef ESP_DMX_V54_NATIVE_POLICY
+#include "rdm/v54/policy_native.inc"
+#endif

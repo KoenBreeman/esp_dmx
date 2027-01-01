@@ -50,9 +50,10 @@ static void rdm_controller_finish(dmx_port_t dmx_num,
   xSemaphoreGive(driver->rx_request_ready);
 }
 
-size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
+static size_t rdm_send_request_impl(dmx_port_t dmx_num, const rdm_request_t *request,
                         const char *format, void *pd, size_t size,
-                        rdm_ack_t *ack) {
+                        rdm_ack_t *ack, uint8_t flags, rdm_raw_reply_t *raw) {
+  if (raw != NULL) memset(raw, 0, sizeof(*raw));
   if (ack != NULL) {
     memset(ack, 0, sizeof(*ack));
     ack->err = DMX_ERR_TIMEOUT;
@@ -66,6 +67,10 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   if (request == NULL || request->pdl > RDM_PD_SIZE_MAX) {
     return 0;
   }
+  if (raw != NULL &&
+      (!request->dest_uid || rdm_uid_is_broadcast(request->dest_uid) ||
+       (request->cc != RDM_CC_GET_COMMAND && request->cc != RDM_CC_SET_COMMAND) ||
+       (flags & ~0x03u))) return 0;
   assert(request->dest_uid != NULL);
   if (request->sub_device > RDM_SUB_DEVICE_WIRE_MAX &&
       (request->sub_device != RDM_SUB_DEVICE_ALL ||
@@ -156,7 +161,7 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
       .message_len = 24 + request->pdl,
       .tn = rdm_get_transaction_num(dmx_num),
       .port_id = dmx_num + 1,
-      .message_count = 0,
+      .message_count = flags,
       .sub_device = request->sub_device,
       .cc = request->cc,
       .pid = request->pid,
@@ -267,6 +272,7 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
     }
   }
   bool start_pending = driver->controller_start_deadline_us != 0;
+  bool window_observed = start_pending || delay <= 0;
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
   while (start_pending) {
@@ -280,6 +286,7 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
     }
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     if (!signaled && driver->controller_start_deadline_us != 0) {
+      window_observed = false;
       dmx_timer_cancel(dmx_num, DMX_TIMER_CONTROLLER_SOP);
       driver->controller_start_deadline_us = 0;
     }
@@ -290,8 +297,8 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   }
   /* Also check activity already observed before the task was scheduled. */
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
-  activity_seen = driver->controller_start_observed_us > 0 &&
-                  driver->controller_start_observed_us <= deadline;
+  const int64_t observed_start = driver->controller_start_observed_us;
+  activity_seen = observed_start > 0 && observed_start <= deadline;
   const int64_t dub_start = driver->controller_dub_start_observed_us;
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
   const bool timely_dub_activity = discovery_request &&
@@ -299,8 +306,13 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
       dub_start <= deadline;
   if (!activity_seen ||
       xTaskCheckForTimeOut(&response_timeout, &remaining_ticks)) {
-    if (!rdm_restore_tx_buffer(dmx_num, driver, old_data, packet_size)) {
+    const bool restored = rdm_restore_tx_buffer(dmx_num, driver, old_data, packet_size);
+    if (!restored) {
       ESP_LOGE(TAG, "Failed to restore TX buffer after response start timeout");
+    }
+    if (raw != NULL && restored && window_observed && tx_done_observed_us > 0 && observed_start == 0 &&
+        dmx_timer_get_micros_since_boot() >= deadline) {
+      raw->no_response = true;
     }
     rdm_controller_finish(dmx_num, driver);
     if (ack != NULL && timely_dub_activity) {
@@ -435,17 +447,27 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
       /* GET QUEUED_MESSAGE retrieves an actual queued response, not a
        * PID encoded as a word. It may be a GET or SET response for a
        * different PID/sub-device. Keep the transaction and both UID checks. */
+      /* Explicit raw STATUS LAST may replay a prior QUEUED response.
+       * Do not change legacy matching or broaden normal STATUS GET. */
+      const bool status_last = raw != NULL &&
+          request_header.pid == RDM_PID_STATUS_MESSAGE &&
+          request->pdl == 1 && request->pd != NULL && request->format != NULL &&
+          (strcmp(request->format, "b") == 0 || strcmp(request->format, "b$") == 0) &&
+          *(const uint8_t *)request->pd == RDM_STATUS_GET_LAST_MESSAGE;
       const bool queued_response =
-          request_header.pid == RDM_PID_QUEUED_MESSAGE &&
+          (request_header.pid == RDM_PID_QUEUED_MESSAGE || status_last) &&
           request_header.cc == RDM_CC_GET_COMMAND &&
           request_header.sub_device == RDM_SUB_DEVICE_ROOT &&
-          header.pid != 0 && header.pid != RDM_PID_QUEUED_MESSAGE &&
+          header.pid != 0 &&
+          (header.pid != RDM_PID_QUEUED_MESSAGE ||
+           (status_last && header.response_type == RDM_RESPONSE_TYPE_NACK_REASON)) &&
           (header.cc == RDM_CC_GET_COMMAND_RESPONSE ||
            header.cc == RDM_CC_SET_COMMAND_RESPONSE) &&
           (header.sub_device <= RDM_SUB_DEVICE_WIRE_MAX ||
            (header.sub_device == RDM_SUB_DEVICE_ALL &&
             header.cc == RDM_CC_SET_COMMAND_RESPONSE)) &&
-          header.response_type != RDM_RESPONSE_TYPE_ACK_TIMER;
+          header.response_type != RDM_RESPONSE_TYPE_ACK_TIMER &&
+          (raw == NULL || header.response_type != 0x04u);
       response_valid =
           header.tn == request_header.tn &&
           (same_command || queued_response) &&
@@ -453,12 +475,14 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
           header.dest_uid.dev_id == request_header.src_uid.dev_id &&
           header.src_uid.man_id == request_header.dest_uid.man_id &&
           header.src_uid.dev_id == request_header.dest_uid.dev_id &&
-          rdm_response_type_is_valid(header.response_type);
+          (rdm_response_type_is_valid(header.response_type) ||
+           (raw != NULL && (flags & 0x02u) && header.response_type == 0x04u));
     }
 
     if (response_valid && !discovery_request &&
         (header.response_type == RDM_RESPONSE_TYPE_ACK_TIMER ||
-         header.response_type == RDM_RESPONSE_TYPE_NACK_REASON)) {
+         header.response_type == RDM_RESPONSE_TYPE_NACK_REASON ||
+         header.response_type == 0x04u)) {
       response_valid = header.pdl == 2;
     }
 
@@ -536,6 +560,15 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   }
 
   bool pd_valid = true;
+  if (raw != NULL) {
+    raw->header = header;
+    raw->received_us = response_lease.metadata.completion_observed_us;
+    /* Copy exact network order bytes using the existing lease decoder.
+     * Always own a full 231-byte destination, including timer/NACK PD. */
+    pd_valid = raw->received_us > 0 &&
+        (header.pdl == 0 || rdm_read_pd_with_lease(dmx_num, &response_lease,
+            "b", raw->pd, sizeof(raw->pd)) == header.pdl);
+  }
   // Copy ACK and ACK_OVERFLOW parameter data into the output.
   if ((header.response_type == RDM_RESPONSE_TYPE_ACK ||
        header.response_type == RDM_RESPONSE_TYPE_ACK_OVERFLOW) &&
@@ -574,7 +607,7 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
   }
 
   // Release the response lease after all header and PD reads are complete.
-  dmx_pool_release_lease(dmx_num, &response_lease);
+  const bool lease_released = dmx_pool_release_lease(dmx_num, &response_lease);
 
   // Restore TX data without changing the bus direction.
   const bool restored =
@@ -589,10 +622,11 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
     }
     return 0;
   }
-  if (!pd_valid) {
+  if (!pd_valid || (raw != NULL && !lease_released)) {
     if (ack != NULL) ack->type = RDM_RESPONSE_TYPE_INVALID;
     return 0;
   }
+  if (raw != NULL) raw->valid = true;
   if (header.response_type == RDM_RESPONSE_TYPE_ACK) {
     if (header.pdl == 0) {
       return 1;
@@ -603,6 +637,19 @@ size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
 
     return 0;
   }
+}
+
+size_t rdm_send_request(dmx_port_t dmx_num, const rdm_request_t *request,
+                        const char *format, void *pd, size_t size, rdm_ack_t *ack) {
+  return rdm_send_request_impl(dmx_num, request, format, pd, size, ack, 0, NULL);
+}
+
+bool rdm_send_request_raw(dmx_port_t dmx_num, const rdm_request_t *request,
+                          uint8_t negotiated_flags, rdm_raw_reply_t *reply) {
+  if (reply == NULL) return false;
+  (void)rdm_send_request_impl(dmx_num, request, NULL, NULL, 0, NULL,
+                              negotiated_flags, reply);
+  return reply->valid;
 }
 
 uint32_t rdm_get_transaction_num(dmx_port_t dmx_num) {

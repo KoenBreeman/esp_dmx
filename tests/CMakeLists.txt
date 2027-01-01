@@ -163,6 +163,9 @@ set_property(TARGET rx_into_lifecycle_test APPEND_STRING PROPERTY LINK_FLAGS
     " -Wl,--gc-sections,--wrap=memcpy,--wrap=xSemaphoreTake,--wrap=dmx_driver_lease_released")
 # Register all tests
 enable_testing()
+add_executable(v51_identify_operations v51_identify_operations.c
+    ../src/rdm/v51/identify_operation.c)
+add_test(NAME v51_identify_operations COMMAND v51_identify_operations)
 add_test(NAME rx_into_lifecycle_test COMMAND rx_into_lifecycle_test)
 
 add_test(
@@ -216,3 +219,11 @@ add_test(NAME driver_semaphore_allocation_test
     COMMAND driver_semaphore_allocation_test)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/rx_runtime_tests.cmake")
+
+add_executable(v53_snapshot v53_snapshot.c ../src/rdm/v53/rdm_v53_transfer.c)
+target_include_directories(v53_snapshot PRIVATE ../src/rdm/v53)
+add_test(NAME v53_snapshot COMMAND v53_snapshot)
+
+add_executable(v54_route v54_route.c ../src/rdm/v54/rdm_v54_inventory.c)
+target_include_directories(v54_route PRIVATE ../src/rdm/v54)
+add_test(NAME v54_route COMMAND v54_route)

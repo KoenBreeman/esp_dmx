@@ -17,9 +17,8 @@
 #include "endian.h"
 #include "rdm/include/driver.h"
 
-/* Private ISR-only entrypoint; deliberately not declared in a public header. */
-extern bool rdm_read_header_isr(dmx_port_t dmx_num, size_t frame_size, rdm_header_t *header);
 #include "rdm/include/uid.h"
+#include "rdm/uart_rx.h"
 
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
 #include "hal/uart_periph.h"
@@ -131,6 +130,16 @@ enum {
   RDM_TYPE_IS_UNKNOWN,      // The packet is RDM, but it is unclear what type it is.
 };
 
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+static inline __attribute__((always_inline)) bool comms_destination(const dmx_driver_t *driver) {
+  const uint8_t *p = driver->rx_staging_data + 3;
+  const uint16_t man = (p[0] << 8) | p[1];
+  const uint32_t dev = ((uint32_t)p[2] << 24) | (p[3] << 16) | (p[4] << 8) | p[5];
+  return (man == driver->uid.man_id && (dev == driver->uid.dev_id || dev == UINT32_MAX)) ||
+         (man == UINT16_MAX && dev == UINT32_MAX);
+}
+#endif
+
 static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
   dmx_driver_t *const driver = arg;
   const dmx_port_t dmx_num = driver->dmx_num;
@@ -179,6 +188,21 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
         // even on the first byte of the next frame.
         dmx_uart_rxfifo_reset(dmx_num);
         dmx_uart_clear_interrupt(dmx_num, rx_flags | DMX_INTR_RX_ERR);
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+        // E1.20 10.2.1: only classify an unambiguous responder boundary.
+        if (driver->comms_enabled && !driver->is_controller && !fifo_pending &&
+            !driver->comms_counted && driver->dmx.progress == DMX_PROGRESS_IN_DATA &&
+            dmx_head > 0 && driver->rx_staging_data[0] == RDM_SC) {
+          if (dmx_head < 9) {
+            if (driver->comms_short != UINT16_MAX) ++driver->comms_short;
+          } else if (dmx_head != driver->rx_staging_data[2] + 2 &&
+                     comms_destination(driver) && driver->comms_length != UINT16_MAX) {
+            ++driver->comms_length;
+          }
+        }
+        driver->comms_counted = false;
+        driver->comms_tail_eligible = false;
+#endif
         driver->rx_dmx_at_capacity = false;
         driver->rx_request_observed_us = 0;
         driver->rx_request_sequence = 0;
@@ -313,6 +337,16 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
         // Read into the private RX staging buffer.
         dmx_uart_read_rxfifo(dmx_num, &driver->rx_staging_data[dmx_head], &read_len);
 
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+        // A validated prefix may already be leased. Count its tail once,
+        // without changing publication, pool ownership or the captured data.
+        if (read_len > 0 && driver->comms_tail_eligible &&
+            driver->dmx.progress == DMX_PROGRESS_COMPLETE &&
+            driver->dmx.status == DMX_STATUS_IDLE && !driver->is_controller) {
+          if (driver->comms_length != UINT16_MAX) ++driver->comms_length;
+          driver->comms_tail_eligible = false;
+        }
+#endif
         /* TX_DONE arms DUB capture without BREAK (IDLE + IN_DATA).
          * A non-RDM prefix there is not a DMX start code: accepting it
          * would reserve a DMX slot and a subsequent BREAK could publish
@@ -488,7 +522,7 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
           rdm_header_t temp_header;
           if (bad_delimiter ||
-              !rdm_read_header_isr(dmx_num, (size_t)dmx_head, &temp_header)) {
+              rdm_read_header_isr(dmx_num, (size_t)dmx_head, &temp_header) != RDM_RX_VALID) {
             const bool expected_dub = driver->is_controller &&
                 driver->controller_owner != NULL &&
                 driver->dmx.last_controller_pid == RDM_PID_DISC_UNIQUE_BRANCH &&
@@ -539,9 +573,25 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
             break;
           } else {
             rdm_header_t temp_header;
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+            const bool diagnose = driver->comms_enabled && !driver->is_controller &&
+                                  !driver->comms_counted && dmx_head == msg_len + 2;
+#endif
             taskEXIT_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
-            const bool valid_header =
+            const rdm_uart_rx_result_t header_result =
                 rdm_read_header_isr(dmx_num, (size_t)dmx_head, &temp_header);
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+            bool bad_checksum = header_result == RDM_RX_BAD_CHECKSUM;
+            // A PDL mismatch fails parsing before the checksum is evaluated.
+            // Keep the historical diagnostic for that case only.
+            if (diagnose && header_result == RDM_RX_INVALID &&
+                msg_len != 24 + driver->rx_staging_data[23]) {
+              unsigned sum = 0;
+              for (unsigned i = 0; i < msg_len; ++i) sum += driver->rx_staging_data[i];
+              const uint8_t *cs = driver->rx_staging_data + msg_len;
+              bad_checksum = sum != ((unsigned)cs[0] << 8 | cs[1]);
+            }
+#endif
             taskENTER_CRITICAL_ISR(DMX_SPINLOCK(dmx_num));
             // Staging is ISR-private. The shared capture can still end
             // while decoding, through TX commit or task-side turnaround.
@@ -550,7 +600,14 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
                 driver->dmx.head != dmx_head) {
               break;
             }
-            if (!valid_header) {
+            if (header_result != RDM_RX_VALID) {
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+              if (driver->comms_enabled && !driver->is_controller && !driver->comms_counted &&
+                  dmx_head == msg_len + 2 && bad_checksum && comms_destination(driver)) {
+                if (driver->comms_checksum != UINT16_MAX) ++driver->comms_checksum;
+                driver->comms_counted = true;
+              }
+#endif
               rdm_type = RDM_TYPE_IS_NOT_RDM;
               // Abort active pool buffer if one is reserved
               uint8_t active_index = driver->rx_active_index;
@@ -562,7 +619,9 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
             } else {
               bool responder_sent_last;
               const rdm_cc_t cc = driver->rx_staging_data[20];
-              const rdm_pid_t *pid = (rdm_pid_t *)&driver->rx_staging_data[21];
+              // Wire PID starts at odd offset 21. Avoid an unaligned typed load.
+              const rdm_pid_t pid = (driver->rx_staging_data[21] << 8) |
+                                    driver->rx_staging_data[22];
               const rdm_uid_t *uid_ptr = (rdm_uid_t *)&driver->rx_staging_data[3];
               const rdm_uid_t dest_uid = {
                   .man_id = bswap16(uid_ptr->man_id),
@@ -582,9 +641,9 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
               if (!responder_sent_last) {
                 driver->dmx.controller_eop_timestamp = now;
                 driver->rx_request_observed_us = now;
-                driver->dmx.last_controller_pid = bswap16(*pid);
+                driver->dmx.last_controller_pid = pid;
               } else {
-                driver->dmx.last_responder_pid = bswap16(*pid);
+                driver->dmx.last_responder_pid = pid;
               }
 
               driver->dmx.responder_sent_last = responder_sent_last;
@@ -634,6 +693,18 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
         if (dmx_rx_pool_publish_isr(&driver->rx_pool, rx_index, &metadata)) {
           rx_frame_published = pdTRUE;
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+          driver->comms_tail_eligible = false;
+          if (driver->comms_enabled && !driver->is_controller && err == DMX_OK &&
+              start_code == RDM_SC && dmx_head >= 26 && comms_destination(driver)) {
+            // The same FIFO drain may already have included the tail.
+            if (dmx_head > driver->rx_staging_data[2] + 2) {
+              if (driver->comms_length != UINT16_MAX) ++driver->comms_length;
+            } else {
+              driver->comms_tail_eligible = true;
+            }
+          }
+#endif
           if (err == DMX_OK && (rdm_type == RDM_TYPE_IS_REQUEST ||
                                 rdm_type == RDM_TYPE_IS_BROADCAST)) {
             driver->rx_request_sequence =
@@ -755,6 +826,9 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 
           /* A discovery response has no BREAK. Arm capture, but do not reserve
            * or count a dropped frame unless actual response bytes arrive. */
+#ifdef ESP_DMX_V51_DIAGNOSTICS
+          driver->comms_tail_eligible = false;
+#endif
           driver->rx_active_index = DMX_RX_POOL_INVALID_INDEX;
           progress = DMX_PROGRESS_IN_DATA;
           driver->dmx.head = 0;

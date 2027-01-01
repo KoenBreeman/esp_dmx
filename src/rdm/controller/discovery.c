@@ -59,6 +59,46 @@ bool rdm_send_disc_un_mute(dmx_port_t dmx_num, const rdm_uid_t *dest_uid,
   return rdm_send_request(dmx_num, &request, format, mute, sizeof(*mute), ack);
 }
 
+#ifdef ESP_DMX_V51_SESSION
+/* Shared native ownership for legacy and paced discovery when enabled. */
+static bool v51_discovery_claim(dmx_port_t dmx_num,dmx_driver_t *driver) {
+  if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
+    return false;
+  }
+
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+
+  const bool claimed =
+      driver->is_enabled &&
+      driver->discovery_owner == NULL &&
+      driver->controller_owner == NULL &&
+#ifdef DMX_HAS_AUTO_TX
+      (driver->automatic || driver->dmx.status != DMX_STATUS_SENDING);
+#else
+      driver->dmx.status != DMX_STATUS_SENDING;
+#endif
+
+  if (claimed) {
+    driver->discovery_owner = xTaskGetCurrentTaskHandle();
+  }
+
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  xSemaphoreGiveRecursive(driver->mux);
+
+  if (!claimed) {
+    return false;
+  }
+  return true;
+}
+static void v51_discovery_release(dmx_port_t dmx_num,dmx_driver_t *driver) {
+  taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  driver->discovery_owner = NULL;
+  taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
+  xSemaphoreGive(driver->rx_mixed_ready);
+  xSemaphoreGive(driver->rx_request_ready);
+}
+#endif
+
 int rdm_discover_with_callback(dmx_port_t dmx_num, rdm_disc_cb_t cb,
                                void *context) {
   DMX_DRIVER_GUARD_OR_RETURN(dmx_num, 0);
@@ -77,6 +117,9 @@ int rdm_discover_with_callback_bounded(dmx_port_t dmx_num, rdm_disc_cb_t cb,
 
   dmx_driver_t *const driver = _dmx_driver_guard.driver;
 
+#ifdef ESP_DMX_V51_SESSION
+  if (!v51_discovery_claim(dmx_num,driver)) return 0;
+#else
   if (!xSemaphoreTakeRecursive(driver->mux, 0)) {
     return 0;
   }
@@ -104,6 +147,8 @@ int rdm_discover_with_callback_bounded(dmx_port_t dmx_num, rdm_disc_cb_t cb,
     return 0;
   }
 
+#endif
+
   // Allocate the instruction stack. The max binary tree depth is 49.
 #ifdef CONFIG_RDM_STATIC_DISCOVERY_INSTRUCTIONS
   static rdm_disc_unique_branch_t stacks[DMX_NUM_MAX][49];
@@ -112,11 +157,15 @@ int rdm_discover_with_callback_bounded(dmx_port_t dmx_num, rdm_disc_cb_t cb,
   rdm_disc_unique_branch_t *stack;
   stack = malloc(sizeof(rdm_disc_unique_branch_t) * 49);
   if (stack == NULL) {
+#ifdef ESP_DMX_V51_SESSION
+    v51_discovery_release(dmx_num,driver);
+#else
     taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
     driver->discovery_owner = NULL;
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
     xSemaphoreGive(driver->rx_mixed_ready);
     xSemaphoreGive(driver->rx_request_ready);
+#endif
     return 0;
   }
 #endif
@@ -208,12 +257,17 @@ finish:
   free(stack);
 #endif
 
+#ifdef ESP_DMX_V51_SESSION
+  v51_discovery_release(dmx_num,driver);
+#else
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
   driver->discovery_owner = NULL;
   taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
 
   xSemaphoreGive(driver->rx_mixed_ready);
   xSemaphoreGive(driver->rx_request_ready);
+
+#endif
 
   return num_found;
 }
@@ -242,3 +296,7 @@ int rdm_discover_devices_simple(dmx_port_t dmx_num, rdm_uid_t *uids,
 
   return found;
 }
+
+#ifdef ESP_DMX_V51_SESSION
+#include "rdm/v51/discovery_native.inc"
+#endif
