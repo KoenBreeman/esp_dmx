@@ -16,6 +16,23 @@ The library provides synchronous and asynchronous DMX communication through hard
 
 This fork extends the original implementation with the following features and improvements.
 
+## Development roadmap (v5-next)
+
+This branch contains development previews, not released versions. The planned
+v5.0.0 release is maintained separately under feature freeze. See the
+[release roadmap](ROADMAP.md) for scope, dependencies and validation gates.
+
+| Planned release | Focus |
+| --- | --- |
+| v5.0.0 | Buffered RX, timing, reliability and lifecycle |
+| v5.1.0 | RDM core, controller transactions and subdevices |
+| v5.2.0 | Owner-backed RDM network configuration |
+| v5.3.0 | Generic File Transfer codecs and transfer ownership |
+| v5.4.0 | Inventory, endpoints and routing ownership |
+
+Each release requires independent review and validation. Historical host and
+firmware results below do not establish acceptance of the full v5-next branch.
+
 ## Key Features
 
 ### DMX communication
@@ -74,7 +91,7 @@ application supplies networking, firmware trust and upstream transport policy.
 
 ## Testing and verification
 
-**Development preview — planned v5.0.0, not released.** This documentation describes the functional baseline [791f135f](https://github.com/KoenBreeman/esp_dmx/commit/791f135ff056286979f97c5ecdae488588de55e5). The version metadata still reports 4.1.0. See the [changelog](CHANGELOG.md) and [migration guide](MIGRATION.md) for changed receive semantics and remaining release work.
+**Historical v5.0.0 development baseline — not a release claim.** The following verification evidence describes the functional baseline [791f135f](https://github.com/KoenBreeman/esp_dmx/commit/791f135ff056286979f97c5ecdae488588de55e5). The version metadata still reports 4.1.0. See the [changelog](CHANGELOG.md) and [migration guide](MIGRATION.md) for changed receive semantics and remaining release work.
 
 The current functional baseline passed all seven ESP-DMX CI workflows.
 Host regressions exercise production receive, pool, RDM controller
@@ -889,7 +906,7 @@ ANSI-ESTA E1.11 DMX512-A specifies that DMX devices be electrically isolated fro
 
 ## To Do
 
-For a list of planned features, see the [esp_dmx GitHub Projects](https://github.com/users/someweisguy/projects/5) page.
+For this fork’s planned releases and validation gates, see [ROADMAP.md](ROADMAP.md). The original upstream project also maintains its [esp_dmx GitHub Projects](https://github.com/users/someweisguy/projects/5) page.
 
 ## Appendix
 
@@ -986,9 +1003,9 @@ The current CI verification covers conventional UART targets. Runtime testing of
 
 ### Testing and Verification
 
-#### Current development verification
+#### Historical development verification (v5.0.0 baseline)
 
-The current functional baseline is commit
+The functional baseline for the following historical results is commit
 [`791f135f`](https://github.com/KoenBreeman/esp_dmx/commit/791f135ff056286979f97c5ecdae488588de55e5).
 
 - All seven ESP-DMX GitHub Actions workflows passed at this revision,
